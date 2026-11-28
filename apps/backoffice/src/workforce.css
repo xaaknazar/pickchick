@@ -801,6 +801,12 @@
     padding: 4pt 6pt;
     text-align: left;
   }
+  /* Бухгалтер-калькулятор (28.11): the sheets size their columns by the header, not by the
+     generic td:first-child (34 %) and td:last-child (215 px) of the screen tables. */
+  .sp-print-root .count-sheet td,
+  .sp-print-root .costing-sheet td {
+    width: auto;
+  }
 }
 /* Lane bo-ui2 step 4: a field with a note under it (no supplier of the kind yet) no longer
    stretches the field beside it in the request editor. */

@@ -263,8 +263,9 @@ test('commands: only through the P1 schema, manager only, behind BACKOFFICE_DISC
   assert.equal(P1_COMMAND_PERMISSIONS.discount_state, 'discounts.write');
   assert.deepEqual(P1_COMMAND_FLAGS.discount_save, ['discountsEnabled']);
   assert.deepEqual(P1_COMMAND_FLAGS.discount_state, ['discountsEnabled']);
-  // The permission: the manager only, the last P1 permission, listed only when asked for.
-  assert.equal(BACKOFFICE_P1_PERMISSIONS.at(-1), 'discounts.write');
+  // The permission: the manager only, listed only when asked for. It was the last P1 permission
+  // until the calculator (28.11) appended stock_records.write after it.
+  assert.deepEqual(BACKOFFICE_P1_PERMISSIONS.slice(-2), ['discounts.write', 'stock_records.write']);
   assert.deepEqual(
     Object.fromEntries(
       ['manager', 'shift_manager', 'accountant', 'analyst'].map((r) => [

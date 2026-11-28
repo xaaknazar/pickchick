@@ -111,6 +111,7 @@ test('P1 permission: storno by the manager and the accountant, listed only when 
       'manager_shifts.template',
       'staff.positions',
       'discounts.write',
+      'stock_records.write',
     ],
   );
   assert.equal(BACKOFFICE_PERMISSIONS.includes('stock.reverse'), false);
