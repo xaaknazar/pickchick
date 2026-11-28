@@ -291,6 +291,7 @@ export const RIGHTS_TEXT: Record<string, string> = {
   'staff.assign': 'Расстановку ведут управляющий и начальник смены.',
   'staff.assign_override': 'Поставить сотрудника не по должности может только управляющий.',
   'records.write': 'Изменять записи может управляющий точки.',
+  'stock_records.write': 'Ингредиенты и техкарты ведут управляющий и бухгалтер-калькулятор.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the
@@ -491,7 +492,14 @@ export class OperationsModel {
   }
   async execute(command: Data, reason: string) {
     if (this.busy || this.pending) throw new ApiError('PENDING');
-    if (!permitted(this.data, commandPermission(command))) throw new ApiError('FORBIDDEN');
+    // Бухгалтер-калькулятор (28.11): a server with the flag lists stock_records.write for the
+    // ingredients and recipes; without it records.write decides, as before.
+    const stockRecord =
+      command['type'] === 'save' &&
+      (command['kind'] === 'ingredient' || command['kind'] === 'recipe') &&
+      permitted(this.data, 'stock_records.write');
+    if (!stockRecord && !permitted(this.data, commandPermission(command)))
+      throw new ApiError('FORBIDDEN');
     const pending = {
       actor: this.actor,
       branch: this.branch,

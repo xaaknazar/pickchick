@@ -247,7 +247,7 @@ export class Backoffice {
       grant.role,
       this.options.rolesEnabled === true,
     );
-    requirePermission(resolved.role, need);
+    requirePermission(resolved.role, need, this.options.calculatorEnabled === true);
     return {
       ...actor,
       role: grant.role,
@@ -657,6 +657,10 @@ export class Backoffice {
                   ...(staffPositions ? (['staff.positions'] as const) : []),
                   // Discounts (step 7): the editor, while the 075 rights are there.
                   ...(p1.discounts === true ? (['discounts.write'] as const) : []),
+                  // Бухгалтер-калькулятор (28.11): ingredients and recipes apart from records.
+                  ...(this.options.calculatorEnabled === true
+                    ? (['stock_records.write'] as const)
+                    : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
                 // step 5: the staff assignment, while it is available.
@@ -664,6 +668,7 @@ export class Backoffice {
                   ...(p2.supply === true ? SUPPLY_PERMISSIONS : []),
                   ...(p2.staff_assignment === true ? STAFF_ASSIGNMENT_PERMISSIONS : []),
                 ],
+                this.options.calculatorEnabled === true,
               ),
             }
           : {};
@@ -1179,7 +1184,10 @@ export class Backoffice {
       ? p2Permissions[0]!
       : c0.type in P1_COMMAND_PERMISSIONS
         ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
-        : commandPermission(c0 as z.infer<typeof Request>['command']);
+        : commandPermission(
+            c0 as z.infer<typeof Request>['command'],
+            this.options.calculatorEnabled === true,
+          );
     try {
       return await transaction(this.pool, async (db) => {
         const actor = await this.scope(db, token, branch, permission);

@@ -89,6 +89,12 @@ export const BACKOFFICE_P1_PERMISSIONS = [
    * cashier applies them later with the shift manager's PIN (P1 of the pos lane).
    */
   'discounts.write',
+  /**
+   * Ingredients and recipes (техкарты): save (BACKOFFICE_CALCULATOR_ENABLED). Without the flag a
+   * save of either kind needs records.write as before; with it the manager and the accountant
+   * (бухгалтер-калькулятор) save them, and records.write keeps the rest of the catalog.
+   */
+  'stock_records.write',
 ] as const;
 export type BackofficeP1Permission = (typeof BACKOFFICE_P1_PERMISSIONS)[number];
 /**
@@ -194,11 +200,31 @@ export function effectiveRole(
 ): BackofficeEffectiveRole {
   return grant === 'manager' ? 'manager' : ((rolesEnabled ? designation : null) ?? 'analyst');
 }
-export function can(role: BackofficeEffectiveRole, permission: BackofficeAnyPermission): boolean {
+/**
+ * Owner decision 28.11.2026 (BACKOFFICE_CALCULATOR_ENABLED, default off): the accountant is the
+ * бухгалтер-калькулятор of iiko, who also counts the stock, writes off, records production, keeps
+ * the ingredients and recipes and the menu-stock links (approval stays with the manager) and
+ * retries the consumption queue. Never part of the matrices above: with the flag off every role
+ * keeps exactly the rights of today.
+ */
+export const CALCULATOR_ACCOUNTANT_PERMISSIONS: readonly BackofficeAnyPermission[] = Object.freeze([
+  'stock.waste',
+  'stock.count',
+  'stock.production',
+  'stock_records.write',
+  'menu_links.write',
+  'consumption.write',
+] as const);
+export function can(
+  role: BackofficeEffectiveRole,
+  permission: BackofficeAnyPermission,
+  calculator = false,
+): boolean {
   return (
     (ROLE_PERMISSIONS[role] as readonly string[]).includes(permission) ||
     (P1_ROLE_PERMISSIONS[role] as readonly string[]).includes(permission) ||
-    (P2_ROLE_PERMISSIONS[role] as readonly string[]).includes(permission)
+    (P2_ROLE_PERMISSIONS[role] as readonly string[]).includes(permission) ||
+    (calculator && role === 'accountant' && CALCULATOR_ACCOUNTANT_PERMISSIONS.includes(permission))
   );
 }
 /**
@@ -210,14 +236,15 @@ export function permissionsOf(
   role: BackofficeEffectiveRole,
   p1: readonly BackofficeP1Permission[] = [],
   p2: readonly BackofficeP2Permission[] = [],
+  calculator = false,
 ): BackofficeAnyPermission[] {
   return [
-    ...BACKOFFICE_PERMISSIONS.filter((permission) => can(role, permission)),
+    ...BACKOFFICE_PERMISSIONS.filter((permission) => can(role, permission, calculator)),
     ...BACKOFFICE_P1_PERMISSIONS.filter(
-      (permission) => p1.includes(permission) && can(role, permission),
+      (permission) => p1.includes(permission) && can(role, permission, calculator),
     ),
     ...BACKOFFICE_P2_PERMISSIONS.filter(
-      (permission) => p2.includes(permission) && can(role, permission),
+      (permission) => p2.includes(permission) && can(role, permission, calculator),
     ),
   ];
 }
@@ -228,8 +255,9 @@ export function permissionsOf(
 export function requirePermission(
   role: BackofficeEffectiveRole,
   permission: BackofficeAnyPermission,
+  calculator = false,
 ): void {
-  if (can(role, permission)) return;
+  if (can(role, permission, calculator)) return;
   throw new BackofficeError(
     'FORBIDDEN',
     role === 'shift_manager' || role === 'accountant' ? 'ROLE_FORBIDDEN' : undefined,
@@ -237,9 +265,15 @@ export function requirePermission(
 }
 
 /** The permission a POST .../commands command needs (one place, also for the UI matrix test). */
-export function commandPermission(command: z.infer<typeof Command>): BackofficePermission {
+export function commandPermission(
+  command: z.infer<typeof Command>,
+  calculator = false,
+): BackofficePermission | 'stock_records.write' {
   switch (command.type) {
     case 'save':
+      return calculator && (command.kind === 'ingredient' || command.kind === 'recipe')
+        ? 'stock_records.write'
+        : 'records.write';
     case 'publish':
     case 'deliver_station_plan':
       return 'records.write';

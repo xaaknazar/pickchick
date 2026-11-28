@@ -26,6 +26,7 @@ import {
   inventoryCsv,
   consumptionReportCsv,
   consumptionSourceLabel,
+  countSheetGroups,
   signedQuantity,
   varianceReportCsv,
   type QuickTile,
@@ -695,6 +696,22 @@ export class InventoryView {
     if (callbacks.can('stock.count'))
       toolbar.append(
         button('Инвентаризация', () => callbacks.stock('count'), 'button', 'op-count'),
+      );
+    // Бухгалтер-калькулятор (28.11): a paper sheet for the count, blind or with the book balance.
+    if (callbacks.can('stock.count'))
+      toolbar.append(
+        button(
+          'Бланк для пересчёта',
+          () => printCountSheet(data.stock, false),
+          'button subtle',
+          'op-count-sheet',
+        ),
+        button(
+          'Бланк с остатками',
+          () => printCountSheet(data.stock, true),
+          'button subtle',
+          'op-count-sheet-book',
+        ),
       );
     if (callbacks.keyCount)
       toolbar.append(
@@ -1819,4 +1836,58 @@ export class InventoryView {
     );
     draw();
   }
+}
+
+/** The printed count sheet (only it is printed: workforce.css @media print, .sp-print-root). */
+function printCountSheet(stock: Data[], withBook: boolean) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'count-sheet';
+  const now = almatyDateTime(new Date().toISOString());
+  root.append(
+    el(
+      'h1',
+      '',
+      withBook ? 'Инвентаризация: бланк с остатками' : 'Инвентаризация: бланк для пересчёта',
+    ),
+    el('p', '', `Распечатан ${now}. Остаток по учёту - на момент печати.`),
+    el('p', '', 'Дата и время пересчёта: ____________________'),
+  );
+  for (const g of countSheetGroups(stock, withBook)) {
+    root.append(el('h2', '', g.group));
+    const t = el('table');
+    const head = el('tr');
+    for (const h of [
+      '№',
+      'Позиция',
+      'Ед.',
+      ...(withBook ? ['По учёту'] : []),
+      'Факт',
+      'Примечание',
+    ])
+      head.append(el('th', '', h));
+    t.append(head);
+    g.rows.forEach((r, i) => {
+      const row = el('tr');
+      for (const cell of [String(i + 1), r.name, r.unit, ...(withBook ? [r.book] : []), '', ''])
+        row.append(el('td', '', cell));
+      t.append(row);
+    });
+    root.append(t);
+  }
+  root.append(
+    el('p', '', 'Считал: ____________________   Подпись: __________'),
+    el('p', '', 'Проверил: ____________________   Подпись: __________'),
+  );
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 60000);
 }

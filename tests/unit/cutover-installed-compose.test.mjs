@@ -10,6 +10,8 @@ import {
   PROVISION_KEYS,
   SUPPLY_COMPOSE,
   STAGE2_COMPOSE,
+  CALCULATOR_COMPOSE,
+  composeCalculator,
   composeCandidate,
   composeExpenses,
   composeFlag,
@@ -231,4 +233,19 @@ test('reconciliation flips only its own key in a compose that already carries it
     () => call(composeFlag, chain().expenses, 'reconciliation', true),
     /expected state/,
   );
+});
+
+test('calculator: compose-calculator adds only its key as "false", compose-flag flips only it', () => {
+  const { expenses } = chain();
+  const added = call(composeCalculator, expenses);
+  const data = JSON.parse(added);
+  assert.equal(data.services.api.environment[CALCULATOR_COMPOSE.calculator], 'false');
+  delete data.services.api.environment[CALCULATOR_COMPOSE.calculator];
+  assert.equal(json(data), expenses);
+  assert.throws(() => call(composeCalculator, added), /already mentions/);
+  const enabled = call(composeFlag, added, 'calculator', true);
+  assert.equal(JSON.parse(enabled).services.api.environment.BACKOFFICE_CALCULATOR_ENABLED, 'true');
+  assert.equal(call(composeFlag, enabled, 'calculator', false), added);
+  assert.throws(() => call(composeFlag, enabled, 'calculator', true), /expected state/);
+  assert.throws(() => call(composeFlag, expenses, 'calculator', true), /expected state/);
 });

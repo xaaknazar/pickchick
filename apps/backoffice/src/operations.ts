@@ -2275,7 +2275,12 @@ export class OperationsView {
     order?: (a: Entry, b: Entry) => number,
     readOnly = false,
   ) {
-    const writable = !readOnly && permitted(this.model.data, 'records.write'),
+    // Бухгалтер-калькулятор (28.11): ingredients and recipes have their own right when listed.
+    const writable =
+        !readOnly &&
+        (permitted(this.model.data, 'records.write') ||
+          ((kind === 'ingredient' || kind === 'recipe') &&
+            permitted(this.model.data, 'stock_records.write'))),
       p = panel(
         title,
         sub,
