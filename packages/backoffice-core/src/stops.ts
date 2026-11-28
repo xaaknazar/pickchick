@@ -60,6 +60,12 @@ export interface BackofficeOptions {
    */
   rolesEnabled?: boolean;
   /**
+   * BACKOFFICE_CALCULATOR_ENABLED (owner 28.11.2026): the accountant is the бухгалтер-калькулятор
+   * (roles.ts CALCULATOR_ACCOUNTANT_PERMISSIONS: counts, waste, production, ingredients, recipes,
+   * menu-stock links) and GET .../ops/costing answers. Default off: rights and views as before.
+   */
+  calculatorEnabled?: boolean;
+  /**
    * BACKOFFICE_STOCK_V2_ENABLED (cutover CC-6): waste reason codes and receipt metadata
    * (cloud074), the waste reason becomes required, GET .../ops/stock answers. Default off.
    */
@@ -113,6 +119,7 @@ export function backofficeOptions(
     stockV2Enabled: flag(env, 'BACKOFFICE_STOCK_V2_ENABLED'),
     salesReportEnabled: flag(env, 'BACKOFFICE_SALES_REPORT_ENABLED'),
     appSplashEnabled: flag(env, 'BACKOFFICE_APP_SPLASH_ENABLED'),
+    calculatorEnabled: flag(env, 'BACKOFFICE_CALCULATOR_ENABLED'),
   };
 }
 export interface StopActor {

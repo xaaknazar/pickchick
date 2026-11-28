@@ -108,6 +108,7 @@ test('BACKOFFICE_REMOTE_STOPS_ENABLED defaults off and accepts only true or fals
     stockV2Enabled: false,
     salesReportEnabled: false,
     appSplashEnabled: false,
+    calculatorEnabled: false,
   });
   assert.deepEqual(backofficeOptions({ BACKOFFICE_REMOTE_STOPS_ENABLED: 'false' }), {
     remoteStopsEnabled: false,
@@ -118,6 +119,7 @@ test('BACKOFFICE_REMOTE_STOPS_ENABLED defaults off and accepts only true or fals
     stockV2Enabled: false,
     salesReportEnabled: false,
     appSplashEnabled: false,
+    calculatorEnabled: false,
   });
   assert.deepEqual(backofficeOptions({ BACKOFFICE_REMOTE_STOPS_ENABLED: 'true' }), {
     remoteStopsEnabled: true,
@@ -128,6 +130,7 @@ test('BACKOFFICE_REMOTE_STOPS_ENABLED defaults off and accepts only true or fals
     stockV2Enabled: false,
     salesReportEnabled: false,
     appSplashEnabled: false,
+    calculatorEnabled: false,
   });
   assert.equal(
     backofficeOptions({ BACKOFFICE_MANUAL_REFUNDS_ENABLED: 'true' }).manualRefundsEnabled,

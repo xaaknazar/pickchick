@@ -34,6 +34,7 @@ import {
   type BackofficeAnyPermission,
   type BackofficeEffectiveRole,
 } from './roles.js';
+import { readCosting } from './costing.js';
 import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from './stock-v2.js';
 import { readSalesReport } from './sales-report.js';
 import { readKitchenSpeed } from './kitchen-speed.js';
@@ -122,6 +123,7 @@ export * from './guests.js';
 export * from './splash.js';
 export * from './station-plans.js';
 export * from './roles.js';
+export * from './costing.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -249,7 +251,7 @@ export class Backoffice {
       grant.role,
       this.options.rolesEnabled === true,
     );
-    requirePermission(resolved.role, need);
+    requirePermission(resolved.role, need, this.options.calculatorEnabled === true);
     return {
       ...actor,
       role: grant.role,
@@ -659,6 +661,10 @@ export class Backoffice {
                   ...(staffPositions ? (['staff.positions'] as const) : []),
                   // Discounts (step 7): the editor, while the 075 rights are there.
                   ...(p1.discounts === true ? (['discounts.write'] as const) : []),
+                  // Бухгалтер-калькулятор (28.11): ingredients and recipes apart from records.
+                  ...(this.options.calculatorEnabled === true
+                    ? (['stock_records.write'] as const)
+                    : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
                 // step 5: the staff assignment, while it is available.
@@ -666,6 +672,7 @@ export class Backoffice {
                   ...(p2.supply === true ? SUPPLY_PERMISSIONS : []),
                   ...(p2.staff_assignment === true ? STAFF_ASSIGNMENT_PERMISSIONS : []),
                 ],
+                this.options.calculatorEnabled === true,
               ),
             }
           : {};
@@ -807,6 +814,8 @@ export class Backoffice {
           ...p1,
           // Second wave (bo-ui2): after every bo-ui key, stock_p1 included.
           ...p2,
+          // Бухгалтер-калькулятор (28.11): the costing card, only while the flag is on.
+          ...(this.options.calculatorEnabled === true ? { costing: true } : {}),
         },
       };
     });
@@ -832,6 +841,8 @@ export class Backoffice {
    *   is refused (INVALID_REQUEST) and view=movement answers exactly as before.
    * - `staff-assignments` (bo-ui2 step 5, staff-assignments.ts): only while
    *   BACKOFFICE_STAFF_ASSIGNMENT_ENABLED is on; otherwise exactly the 404 of an unknown view.
+   * - `costing` (бухгалтер-калькулятор, costing.ts): only while BACKOFFICE_CALCULATOR_ENABLED is
+   *   on, for roles with finance.read; otherwise exactly the 404 of an unknown view.
    */
   async ops(token: string, branch: string, view: string, input: unknown = {}) {
     return transaction(this.pool, async (db) => {
@@ -839,6 +850,11 @@ export class Backoffice {
       const actor = await this.scope(db, token, branch);
       if (view === 'sales' && this.options.salesReportEnabled === true)
         return readSalesReport(db, branch, input, new Date());
+      // Калькуляционная карта (28.11): who reads the money reads the cost of a dish.
+      if (view === 'costing' && this.options.calculatorEnabled === true) {
+        requirePermission(actor.effective, 'finance.read', true);
+        return readCosting(db, branch, new Date());
+      }
       // «Скорость кухни» (owner 27.11): read only, every role reads.
       if (view === 'kitchen-speed') return readKitchenSpeed(db, branch, input, new Date());
       // Back-office P1 «Касса» (bo-ui, pos-day.ts): only while BACKOFFICE_POS_DAY_ENABLED is on.
@@ -1183,7 +1199,10 @@ export class Backoffice {
       ? p2Permissions[0]!
       : c0.type in P1_COMMAND_PERMISSIONS
         ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
-        : commandPermission(c0 as z.infer<typeof Request>['command']);
+        : commandPermission(
+            c0 as z.infer<typeof Request>['command'],
+            this.options.calculatorEnabled === true,
+          );
     try {
       return await transaction(this.pool, async (db) => {
         const actor = await this.scope(db, token, branch, permission);

@@ -82,6 +82,8 @@ export async function withCatalog(run, options = {}) {
     supply = false,
     stockReports = false,
     staffAssignment = false,
+    /** Бухгалтер-калькулятор (28.11, BACKOFFICE_CALCULATOR_ENABLED). */
+    calculator = false,
     workforce = false,
     /** «Расходы» (cloud077, BACKOFFICE_EXPENSES_ENABLED); `now` fixes its clock. */
     expenses = false,
@@ -123,6 +125,7 @@ export async function withCatalog(run, options = {}) {
         ...(stockReports ? { stockReportsEnabled: true } : {}),
         // Lane bo-ui2 step 5 (BACKOFFICE_STAFF_ASSIGNMENT_ENABLED, with the staff positions).
         ...(staffAssignment ? { staffAssignmentEnabled: true } : {}),
+        ...(calculator ? { calculatorEnabled: true } : {}),
         ...(guestContact ? { guestContact } : {}),
         ...(splash ? { appSplashEnabled: true } : {}),
       });

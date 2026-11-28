@@ -20,8 +20,9 @@
  *   node infra/staging/cutover-cloud-owner.mjs compose-candidate --compose <file> --sha256 <hex> --out <file>
  *   node infra/staging/cutover-cloud-owner.mjs compose-supply --compose <file> --sha256 <hex> --out <file>
  *   node infra/staging/cutover-cloud-owner.mjs compose-expenses --compose <file> --sha256 <hex> --out <file>
+ *   node infra/staging/cutover-cloud-owner.mjs compose-calculator --compose <file> --sha256 <hex> --out <file>
  *   node infra/staging/cutover-cloud-owner.mjs compose-flag <flag> <true|false> --compose <file> --sha256 <hex> --out <file>
- *   (flag: a cutover, P1, second-wave key, expenses, or reconciliation, see STAGE2_COMPOSE)
+ *   (flag: a cutover, P1, second-wave key, expenses, reconciliation or calculator)
  *
  * inspect/deploy/flag run inside the candidate API image as the cloud owner (CLOUD_DATABASE_URL
  * of pickchick_owner on pickchick_cloud), in ONE repeatable-read transaction, for the API role
@@ -81,6 +82,9 @@
  *   itself requires (stock-v2, staff-positions), and refuses to turn that one off before them.
  * - compose-expenses: a compose that already carries the second-wave keys gets
  *   BACKOFFICE_EXPENSES_ENABLED "false" in the api service; compose-flag expenses flips it.
+ * - compose-calculator: the installed compose gets BACKOFFICE_CALCULATOR_ENABLED "false" in the
+ *   api service (owner 28.11.2026, бухгалтер-калькулятор: no grants, no migration);
+ *   compose-flag calculator flips it.
  * Output is names, booleans and hashes, never row data or the connection string.
  */
 import { createHash } from 'node:crypto';
@@ -233,6 +237,11 @@ export const EXPENSES_COMPOSE = Object.freeze({ expenses: 'BACKOFFICE_EXPENSES_E
 export const STAGE2_COMPOSE = Object.freeze({
   reconciliation: 'BACKOFFICE_RECONCILIATION_ENABLED',
 });
+/**
+ * Бухгалтер-калькулятор (owner 28.11.2026): rights of the accountant and the costing view of the
+ * API, on tables it already reads. compose-calculator adds the key, compose-flag flips it.
+ */
+export const CALCULATOR_COMPOSE = Object.freeze({ calculator: 'BACKOFFICE_CALCULATOR_ENABLED' });
 export const API_ROLE = 'pickchick_app';
 /** Back-office grants on (backofficeGrants(role, true)), as in stage2-cloud-owner.mjs. */
 const BACKOFFICE_MARKER = 'bo_commands||INSERT';
@@ -1084,6 +1093,19 @@ export function composeExpenses(text, expectedSha256) {
   return result;
 }
 
+/** Installed compose plus BACKOFFICE_CALCULATOR_ENABLED "false" in the api service. */
+export function composeCalculator(text, expectedSha256) {
+  installed(text, expectedSha256);
+  const resolved = resolvedFlags(text, Object.values(CALCULATOR_COMPOSE));
+  if (resolved !== null) return resolved;
+  const key = CALCULATOR_COMPOSE.calculator;
+  guard(!text.includes(key + ':'), 'Installed compose already mentions ' + key);
+  guard(text.split('\n' + API_ANCHOR).length === 2, 'Compose database anchors differ');
+  const result = text.replace('\n' + API_ANCHOR, '\n' + line(key, 'false') + API_ANCHOR);
+  guard(result.replace(line(key, 'false'), '') === text, 'Compose changed more than the flag line');
+  return result;
+}
+
 /**
  * One cutover key flipped in the api service (and in provision where it is carried). A
  * second-wave key (SUPPLY_COMPOSE) lives in the api service only and follows the order the API
@@ -1096,7 +1118,8 @@ export function composeFlag(text, expectedSha256, flag, enabled) {
     (flag in COMPOSE_FLAGS ||
       flag in SUPPLY_COMPOSE ||
       flag in EXPENSES_COMPOSE ||
-      flag in STAGE2_COMPOSE) &&
+      flag in STAGE2_COMPOSE ||
+      flag in CALCULATOR_COMPOSE) &&
       typeof enabled === 'boolean',
     'Invalid flag',
   );
@@ -1104,7 +1127,8 @@ export function composeFlag(text, expectedSha256, flag, enabled) {
     COMPOSE_FLAGS[flag] ??
     SUPPLY_COMPOSE[flag]?.key ??
     EXPENSES_COMPOSE[flag] ??
-    STAGE2_COMPOSE[flag];
+    STAGE2_COMPOSE[flag] ??
+    CALCULATOR_COMPOSE[flag];
   const resolved = resolvedCompose(text);
   if (resolved) {
     const env = resolved.services.api.environment;
@@ -1151,7 +1175,7 @@ export function composeFlag(text, expectedSha256, flag, enabled) {
 
 // ------------------------------------------------------------------------------- command line ----
 const USAGE =
-  'Usage: cutover-cloud-owner.mjs inspect | deploy | flag <pos-sales-sync|roles|stock-v2|sales-report> <true|false> | inspect-075 | deploy-075 | p1-grants <none|pos-day,stock-v2,autoconsume,manager-shifts,staff-positions,discounts> | inspect-076 | deploy-076 | supply-grants <none|supply,staff-assignment> | inspect-077 | deploy-077 | expenses-grants <on|off> | compose-candidate --compose <file> --sha256 <hex> --out <file> | compose-supply --compose <file> --sha256 <hex> --out <file> | compose-expenses --compose <file> --sha256 <hex> --out <file> | compose-flag <flag> <true|false> --compose <file> --sha256 <hex> --out <file>';
+  'Usage: cutover-cloud-owner.mjs inspect | deploy | flag <pos-sales-sync|roles|stock-v2|sales-report> <true|false> | inspect-075 | deploy-075 | p1-grants <none|pos-day,stock-v2,autoconsume,manager-shifts,staff-positions,discounts> | inspect-076 | deploy-076 | supply-grants <none|supply,staff-assignment> | inspect-077 | deploy-077 | expenses-grants <on|off> | compose-candidate --compose <file> --sha256 <hex> --out <file> | compose-supply --compose <file> --sha256 <hex> --out <file> | compose-expenses --compose <file> --sha256 <hex> --out <file> | compose-calculator --compose <file> --sha256 <hex> --out <file> | compose-flag <flag> <true|false> --compose <file> --sha256 <hex> --out <file>';
 function composeOptions(rest) {
   const options = {};
   for (let i = 0; i < rest.length; i += 2) {
@@ -1210,7 +1234,8 @@ export function parseArguments(argv) {
   if (
     command === 'compose-candidate' ||
     command === 'compose-supply' ||
-    command === 'compose-expenses'
+    command === 'compose-expenses' ||
+    command === 'compose-calculator'
   )
     return { command, ...composeOptions(rest) };
   if (
@@ -1218,7 +1243,8 @@ export function parseArguments(argv) {
     (rest[0] in COMPOSE_FLAGS ||
       rest[0] in SUPPLY_COMPOSE ||
       rest[0] in EXPENSES_COMPOSE ||
-      rest[0] in STAGE2_COMPOSE) &&
+      rest[0] in STAGE2_COMPOSE ||
+      rest[0] in CALCULATOR_COMPOSE) &&
     ['true', 'false'].includes(rest[1])
   )
     return {
@@ -1239,7 +1265,9 @@ async function compose(args) {
         ? composeSupply(text, args.sha256)
         : args.command === 'compose-expenses'
           ? composeExpenses(text, args.sha256)
-          : composeFlag(text, args.sha256, args.flag, args.enabled);
+          : args.command === 'compose-calculator'
+            ? composeCalculator(text, args.sha256)
+            : composeFlag(text, args.sha256, args.flag, args.enabled);
   await writeFile(args.out, result, { flag: 'wx', mode: 0o600 }).catch(() => {
     throw new OwnerGuardError('Output file exists or is not writable');
   });
@@ -1252,7 +1280,8 @@ async function compose(args) {
             COMPOSE_FLAGS[args.flag] ??
             SUPPLY_COMPOSE[args.flag]?.key ??
             EXPENSES_COMPOSE[args.flag] ??
-            STAGE2_COMPOSE[args.flag],
+            STAGE2_COMPOSE[args.flag] ??
+            CALCULATOR_COMPOSE[args.flag],
           enabled: args.enabled,
         }
       : {}),

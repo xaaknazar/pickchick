@@ -668,3 +668,33 @@ export function consumptionReportCsv(report: {
     ]),
   ];
 }
+
+/**
+ * Бланк инвентаризации (owner 28.11.2026, бухгалтер-калькулятор): every used position by group
+ * and name, with the book balance only when asked (a blind count leaves it out).
+ */
+export function countSheetGroups(
+  stock: Data[],
+  withBook: boolean,
+): { group: string; rows: { name: string; unit: string; book: string }[] }[] {
+  const labels = new Map(INGREDIENT_GROUP_OPTIONS.map((g) => [g.value, g.label]));
+  const groups = new Map<string, { name: string; unit: string; book: string }[]>();
+  for (const g of INGREDIENT_GROUP_OPTIONS) groups.set(g.value, []);
+  for (const row of stock) {
+    const p = object(row['payload']);
+    if (p['active'] !== true) continue;
+    const group = labels.has(String(p['group'])) ? String(p['group']) : 'other';
+    const unit = String(p['unit'] ?? 'pcs');
+    groups.get(group)!.push({
+      name: String(p['name'] ?? ''),
+      unit: unit === 'g' ? 'кг' : unit === 'ml' ? 'л' : 'шт',
+      book: withBook ? displayQuantity(row['quantity'] ?? 0, unit) : '',
+    });
+  }
+  return [...groups]
+    .filter(([, rows]) => rows.length)
+    .map(([group, rows]) => ({
+      group: labels.get(group)!,
+      rows: rows.sort((a, b) => a.name.localeCompare(b.name, 'ru')),
+    }));
+}
