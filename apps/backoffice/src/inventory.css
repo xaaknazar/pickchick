@@ -192,3 +192,23 @@
   width: 1%;
   min-width: 0;
 }
+
+/* Бухгалтер-калькулятор (28.11): «Калькуляция», the lines of every recipe under the table. */
+.costing-composition {
+  margin-top: 20px;
+}
+.costing-composition h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.costing-lines {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+.costing-lines summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.costing-lines[open] summary {
+  margin-bottom: 8px;
+}

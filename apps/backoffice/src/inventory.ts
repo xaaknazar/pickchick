@@ -61,6 +61,14 @@ import {
   type StockReorderView,
 } from './stock-reports-model.js';
 import type { RequestForm } from './supply-model.js';
+import {
+  costingCsv,
+  costingRows,
+  costingSummary,
+  sourceLabel,
+  type CostingRow,
+  type CostingView,
+} from './costing-model.js';
 const money = (value: unknown) => {
   // Lane bo-ui audit F19: one money format with the rest of the cabinet.
   if (ui.fixes) return tenge(value);
@@ -461,6 +469,11 @@ export type InventoryCallbacks = {
    * «Закупки» on the server, `createRequest` opens a request prefilled from «К заказу» (null:
    * this role may not create one, `requestRights` says who may); without them there is no button.
    */
+  /**
+   * Бухгалтер-калькулятор (28.11, capabilities.costing): «Калькуляция», the cost of every recipe
+   * from GET .../ops/costing. Absent without the flag or for a role that does not read money.
+   */
+  costing?: () => Promise<CostingView>;
   reports?: {
     balances: () => Promise<StockBalancesView>;
     reorder: () => Promise<StockReorderView>;
@@ -605,6 +618,10 @@ export class InventoryView {
   private reorderFor = '';
   private reorderError = '';
   private reorderSelected: Set<string> | null = null;
+  private costingResult: CostingView | null = null;
+  private costingError = '';
+  private costingFor = '';
+  private costingQuery = '';
   render(data: Snapshot, callbacks: InventoryCallbacks) {
     const root = el('section', 'inventory'),
       toolbar = el('div', 'inventory-toolbar'),
@@ -634,6 +651,7 @@ export class InventoryView {
             : []),
         ...(callbacks.autoconsume ? [['sales', 'Списание по продажам']] : []),
         ['recipe', 'Техкарты'],
+        ...(callbacks.costing ? [['costing', 'Калькуляция']] : []),
         ['ingredient', callbacks.fixes ? 'Ингредиенты' : 'Номенклатура'],
       ]) {
         const b = button(
@@ -658,6 +676,8 @@ export class InventoryView {
         this.reportP1(body, this.tab, callbacks.report);
       else if (this.tab === 'report' && callbacks.report && !p1)
         this.report(body, callbacks.report);
+      else if (this.tab === 'costing' && callbacks.costing)
+        this.costing(body, data, callbacks.costing);
       else if (this.tab === 'sales' && callbacks.autoconsume)
         body.append(
           this.sales.render(callbacks.autoconsume.stamp, callbacks.autoconsume.callbacks),
@@ -666,6 +686,7 @@ export class InventoryView {
         isReportTab(this.tab) ||
         this.tab === 'sales' ||
         this.tab === 'reorder' ||
+        this.tab === 'costing' ||
         (this.tab === 'report' && p1)
       ) {
         // The server lost (or gained) stock P1 since the tab was chosen: back to the balances.
@@ -1356,6 +1377,149 @@ export class InventoryView {
   /** The draw of the shown «Остатки» or «К заказу», called again when its answer arrives. */
   private reportsDraw: (() => void) | null = null;
   /**
+   * «Калькуляция» (бухгалтер-калькулятор, 28.11): every recipe with the cost of its yield, the
+   * cost of a portion (or of 1 kg of a semi-finished good), the menu price, food cost and markup.
+   * The lines of a recipe open under it with the price each ingredient was taken at.
+   */
+  private costing(body: HTMLElement, data: Snapshot, load: () => Promise<CostingView>) {
+    const host = el('div', 'inventory-report');
+    host.dataset.testid = 'stock-costing';
+    const units = new Map(
+      data.stock.map((r) => [String(r['id']), String(object(r['payload'])['unit'] ?? '')]),
+    );
+    const draw = () => {
+      host.replaceChildren();
+      if (this.costingError) {
+        const n = el('p', 'notice error', this.costingError);
+        n.setAttribute('role', 'alert');
+        host.append(n);
+        return;
+      }
+      const v = this.costingResult;
+      if (!v) {
+        host.append(el('p', 'op-note', 'Считаем себестоимость техкарт...'));
+        return;
+      }
+      const q = this.costingQuery.trim().toLowerCase();
+      const rows = costingRows(v, (id) => units.get(id) ?? null).filter(
+        (r) => !q || r.name.toLowerCase().includes(q),
+      );
+      const s = costingSummary(rows);
+      const note = el(
+        'p',
+        'op-note',
+        `Блюд: ${s.dishes}, заготовок: ${s.semis}. Без цены хотя бы одного ингредиента: ${s.incomplete}.` +
+          (s.unpriced ? ` Блюд без цены в опубликованном меню: ${s.unpriced}.` : '') +
+          ` Расчёт на ${almatyDateTime(v.as_of)}.`,
+      );
+      note.dataset.testid = 'stock-costing-summary';
+      const files = el('div', 'inventory-report-actions');
+      files.append(
+        button(
+          'CSV',
+          () => download(`pickchick-costing-${almatyDay(new Date())}.csv`, costingCsv(rows)),
+          'button',
+          'inventory-costing-csv',
+        ),
+        button('Печать', () => printCosting(rows, v.as_of), 'button', 'inventory-costing-print'),
+      );
+      const byId = new Map(v.recipes.map((r) => [r.recipe_id, r]));
+      // The lines of every recipe under the table, full width: a nested table in a column ran off
+      // the page at 1440 px.
+      const composition = el('div', 'costing-composition');
+      composition.dataset.testid = 'stock-costing-lines';
+      composition.append(el('h3', '', 'Состав техкарт'));
+      for (const r of rows) {
+        const recipe = byId.get(r.recipe_id)!;
+        const lines = el('details', 'costing-lines');
+        lines.dataset.recipe = r.recipe_id;
+        lines.append(
+          el(
+            'summary',
+            '',
+            `${r.name}: ${recipe.lines.length} поз.` +
+              (r.complete ? '' : `, нет цены: ${r.missing.join(', ')}`),
+          ),
+          table(
+            ['Ингредиент', 'Норма', 'Цена взята', 'Сумма'],
+            recipe.lines.map((l) => [
+              l.name ?? 'Удалённый ингредиент',
+              displayQuantity(l.quantity, l.unit ?? ''),
+              sourceLabel(l.source),
+              l.cost_minor === null ? '-' : tenge(l.cost_minor),
+            ]),
+            true,
+          ),
+        );
+        composition.append(lines);
+      }
+      host.append(
+        note,
+        files,
+        table(
+          [
+            'Техкарта',
+            'Тип',
+            'Выход',
+            'Себестоимость выхода',
+            'Себестоимость единицы',
+            'Цена в меню',
+            'Фудкост',
+            'Наценка',
+            'Нет цены у',
+          ],
+          rows.map((r) => {
+            const cost = el('span', r.complete ? '' : 'op-badge bad', tenge(r.cost_minor));
+            if (!r.complete) cost.title = 'Без ингредиентов без цены';
+            return [
+              r.name,
+              r.kind,
+              r.yield_text,
+              cost,
+              `${tenge(r.unit_cost_minor)} ${r.unit_text}`,
+              r.price_minor === null
+                ? r.kind === 'Блюдо'
+                  ? 'нет в меню'
+                  : '-'
+                : tenge(r.price_minor),
+              r.food_cost ?? '-',
+              r.markup ?? '-',
+              r.missing.length ? r.missing.join(', ') : '-',
+            ];
+          }),
+          true,
+        ),
+        composition,
+        el(
+          'p',
+          'op-note',
+          'Как считается: цена ингредиента - средняя себестоимость остатка; если остатка нет - последняя закупка; если закупок не было - действующий прайс поставщика. Заготовка считается по своей техкарте. Фудкост - себестоимость порции к цене в меню, наценка - (цена - себестоимость) к себестоимости. Красная сумма - в техкарте есть ингредиент без цены, сумма без него.',
+        ),
+      );
+    };
+    const search = field('Поиск техкарты', this.costingQuery, (value) => {
+      this.costingQuery = value;
+      draw();
+    });
+    body.append(search, host);
+    if (this.costingFor !== data.as_of) {
+      this.costingFor = data.as_of;
+      this.costingResult = null;
+      this.costingError = '';
+      load().then(
+        (v) => {
+          this.costingResult = v;
+          draw();
+        },
+        () => {
+          this.costingError = 'Не удалось посчитать себестоимость. Обновите страницу.';
+          draw();
+        },
+      );
+    }
+    draw();
+  }
+  /**
    * Lane bo-ui2 step 4 «Остатки» from the server: the balance, minimum and its state in words,
    * the last count and movement, the value at average cost and at the last purchase price.
    */
@@ -1855,7 +2019,7 @@ function printCountSheet(stock: Data[], withBook: boolean) {
   );
   for (const g of countSheetGroups(stock, withBook)) {
     root.append(el('h2', '', g.group));
-    const t = el('table');
+    const t = el('table', withBook ? 'count-sheet book' : 'count-sheet');
     const head = el('tr');
     for (const h of [
       '№',
@@ -1864,8 +2028,13 @@ function printCountSheet(stock: Data[], withBook: boolean) {
       ...(withBook ? ['По учёту'] : []),
       'Факт',
       'Примечание',
-    ])
-      head.append(el('th', '', h));
+    ]) {
+      // № and the unit stay narrow so that the fact and the note have room to write by hand.
+      const th = el('th', '', h);
+      const width = ({ '№': '2.5em', 'Ед.': '3em', Позиция: '38%' } as Record<string, string>)[h];
+      if (width) th.style.width = width;
+      head.append(th);
+    }
     t.append(head);
     g.rows.forEach((r, i) => {
       const row = el('tr');
@@ -1879,6 +2048,10 @@ function printCountSheet(stock: Data[], withBook: boolean) {
     el('p', '', 'Считал: ____________________   Подпись: __________'),
     el('p', '', 'Проверил: ____________________   Подпись: __________'),
   );
+  printRoot(root);
+}
+/** Prints only `root` (workforce.css @media print, .sp-print-root) and removes it after. */
+function printRoot(root: HTMLElement) {
   document.body.append(root);
   document.documentElement.classList.add('sp-printing');
   const done = () => {
@@ -1890,4 +2063,45 @@ function printCountSheet(stock: Data[], withBook: boolean) {
   setTimeout(() => {
     if (document.documentElement.classList.contains('sp-printing')) done();
   }, 60000);
+}
+/** The printed costing sheet: one table of every recipe, as on the screen. */
+function printCosting(rows: CostingRow[], asOf: string) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'costing-sheet';
+  root.append(
+    el('h1', '', 'Калькуляция техкарт'),
+    el('p', '', `Расчёт на ${almatyDateTime(asOf)}. Суммы в тенге.`),
+  );
+  const t = el('table', 'costing-sheet');
+  const head = el('tr');
+  for (const h of [
+    'Техкарта',
+    'Тип',
+    'Выход',
+    'Себестоимость',
+    'Единица',
+    'Цена',
+    'Фудкост',
+    'Наценка',
+  ])
+    head.append(el('th', '', h));
+  t.append(head);
+  for (const r of rows) {
+    const row = el('tr');
+    for (const cell of [
+      r.name + (r.complete ? '' : ` (нет цены: ${r.missing.join(', ')})`),
+      r.kind,
+      r.yield_text,
+      tenge(r.cost_minor),
+      `${tenge(r.unit_cost_minor)} ${r.unit_text}`,
+      r.price_minor === null ? '-' : tenge(r.price_minor),
+      r.food_cost ?? '-',
+      r.markup ?? '-',
+    ])
+      row.append(el('td', '', cell));
+    t.append(row);
+  }
+  root.append(t, el('p', '', 'Проверил: ____________________   Подпись: __________'));
+  printRoot(root);
 }

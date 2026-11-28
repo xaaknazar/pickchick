@@ -654,7 +654,14 @@ export class OperationsModel {
   async opsView(
     // Lane bo-ui2 step 4: 'stock' with view=balances|reorder (stock-reports-model.ts).
     // Step 5: 'staff-assignments' (assignment-model.ts).
-    view: 'suppliers' | 'supply-requests' | 'supplier-imports' | 'stock' | 'staff-assignments',
+    // Бухгалтер-калькулятор (28.11): 'costing' (costing-model.ts).
+    view:
+      | 'suppliers'
+      | 'supply-requests'
+      | 'supplier-imports'
+      | 'stock'
+      | 'staff-assignments'
+      | 'costing',
     query: Record<string, string> = {},
   ) {
     const generation = this.generation;

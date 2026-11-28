@@ -302,6 +302,12 @@ export const allowed = (method, path) => {
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/staff-roster$`, 'i').test(pathname)
   )
     return search === undefined;
+  // Бухгалтер-калькулятор (28.11): the costing card takes no query.
+  if (
+    method === 'GET' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/costing$`, 'i').test(pathname)
+  )
+    return search === undefined;
   // Lane bo-ui step 7: the discount editor, every discount or one with its revisions.
   if (
     method === 'GET' &&
@@ -505,6 +511,8 @@ const assets = new Map([
     'assignment-model',
     // Cutover Аг4: «Внешнее меню» of «Меню и цены» (aggregator prices).
     'external-menu',
+    // Бухгалтер-калькулятор (28.11): «Калькуляция» (used only with capabilities.costing).
+    'costing-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,

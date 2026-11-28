@@ -100,6 +100,7 @@ import {
   stockReorderView,
   stockReportsAvailable,
 } from './stock-reports-model.js';
+import { costingAvailable, costingView } from './costing-model.js';
 import type { RequestForm } from './supply-model.js';
 
 export const sections = [
@@ -4125,6 +4126,15 @@ export class OperationsView {
                       rightsText(d, permission) ??
                       'У вас доступ только для просмотра. Это действие выполняет управляющий точки.',
                   },
+                },
+              }
+            : {}),
+          // Бухгалтер-калькулятор (28.11): «Калькуляция» for the roles that read the money.
+          ...(costingAvailable(d) && permitted(d, 'finance.read')
+            ? {
+                costing: async () => {
+                  const out = await this.model.opsView('costing');
+                  return costingView(out.value, out.branch);
                 },
               }
             : {}),

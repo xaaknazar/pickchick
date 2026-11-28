@@ -217,6 +217,9 @@ export function allowedPath(path: string): boolean {
   }
   if (new RegExp(`^operations/branches/${UUID}/ops/staff-roster$`).test(pathname))
     return search === undefined;
+  // Бухгалтер-калькулятор (28.11): the costing card takes no query.
+  if (new RegExp(`^operations/branches/${UUID}/ops/costing$`).test(pathname))
+    return search === undefined;
   // Lane bo-ui step 7: the discounts, or one discount with its revisions.
   if (new RegExp(`^operations/branches/${UUID}/ops/discounts$`).test(pathname)) {
     const q = new URLSearchParams(search ?? '');
