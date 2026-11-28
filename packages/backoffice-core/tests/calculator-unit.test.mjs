@@ -83,3 +83,88 @@ test('a save of an ingredient or a recipe needs stock_records.write only with th
   const publish = Command.parse({ type: 'publish', kind: 'promo', id, expected_revision: 1 });
   assert.equal(commandPermission(publish, true), 'records.write');
 });
+
+test('costing card: average, purchase and supplier costs, nested recipes, missing lines', async () => {
+  const { costRecipes } = await import('../dist/index.js');
+  const ing = (id, unit, quantity, value, extra = {}) => ({
+    id,
+    name: id,
+    unit,
+    quantity: BigInt(quantity),
+    value_minor: BigInt(value),
+    ...extra,
+  });
+  const ingredients = [
+    // 10 kg of chicken worth 25 000 ₸: 250 tiyn per g.
+    ing('chicken', 'g', 10000, 2500000),
+    // No stock, last purchase 12 buns for 1 200 ₸: 10 000 tiyn each.
+    ing('bun', 'pcs', 0, 0, { purchase: { quantity: 12n, value_minor: 120000n } }),
+    // Only a supplier price: 900 ₸ per litre.
+    ing('sauce', 'ml', 0, 0, { supplier: { price_minor: 90000n, unit: 'l' } }),
+    ing('marinade', 'g', 0, 0),
+    ing('salt', 'g', 0, 0),
+  ];
+  const recipes = [
+    {
+      id: 'r-marinade',
+      name: 'Маринад',
+      product_id: '',
+      output_ingredient_id: 'marinade',
+      yield_quantity: 1000n,
+      // 1 kg of marinade: 800 g chicken + 200 ml sauce = 200 000 + 18 000 tiyn.
+      lines: [
+        { ingredient_id: 'chicken', quantity: 800n },
+        { ingredient_id: 'sauce', quantity: 200n },
+      ],
+    },
+    {
+      id: 'r-burger',
+      name: 'Бургер',
+      product_id: 'burger',
+      output_ingredient_id: null,
+      yield_quantity: 1n,
+      // 1 bun + 150 g marinade (218 tiyn per g) + salt without a price.
+      lines: [
+        { ingredient_id: 'bun', quantity: 1n },
+        { ingredient_id: 'marinade', quantity: 150n },
+        { ingredient_id: 'salt', quantity: 2n },
+      ],
+    },
+  ];
+  const card = costRecipes(ingredients, recipes);
+  const marinade = card.recipes.find((r) => r.recipe_id === 'r-marinade');
+  assert.equal(marinade.cost_minor, '218000');
+  assert.equal(marinade.complete, true);
+  const burger = card.recipes.find((r) => r.recipe_id === 'r-burger');
+  assert.equal(burger.cost_minor, String(10000 + 150 * 218));
+  assert.equal(burger.complete, false);
+  assert.deepEqual(burger.missing, ['salt']);
+  assert.deepEqual(
+    burger.lines.map((l) => [l.ingredient_id, l.source, l.cost_minor]),
+    [
+      ['bun', 'purchase', '10000'],
+      ['marinade', 'recipe', '32700'],
+      ['salt', null, null],
+    ],
+  );
+  const unit = Object.fromEntries(card.ingredients.map((i) => [i.ingredient_id, i]));
+  assert.deepEqual([unit.chicken.source, unit.chicken.cost_per_1000_minor], ['average', '250000']);
+  assert.deepEqual([unit.sauce.source, unit.sauce.cost_per_1000_minor], ['supplier', '90000']);
+  assert.equal(unit.marinade.source, 'recipe');
+  assert.equal(unit.salt.source, null);
+});
+
+test('costing card: a cycle of recipes never loops and is reported as missing', async () => {
+  const { costRecipes } = await import('../dist/index.js');
+  const ing = (id) => ({ id, name: id, unit: 'g', quantity: 0n, value_minor: 0n });
+  const r = (id, out, line) => ({
+    id,
+    name: id,
+    product_id: '',
+    output_ingredient_id: out,
+    yield_quantity: 1n,
+    lines: [{ ingredient_id: line, quantity: 1n }],
+  });
+  const card = costRecipes([ing('a'), ing('b')], [r('ra', 'a', 'b'), r('rb', 'b', 'a')]);
+  for (const c of card.recipes) assert.equal(c.complete, false, c.recipe_id);
+});

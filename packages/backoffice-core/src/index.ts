@@ -34,6 +34,7 @@ import {
   type BackofficeAnyPermission,
   type BackofficeEffectiveRole,
 } from './roles.js';
+import { readCosting } from './costing.js';
 import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from './stock-v2.js';
 import { readSalesReport } from './sales-report.js';
 import { p1Capabilities } from './p1-flags.js';
@@ -121,6 +122,7 @@ export * from './guests.js';
 export * from './splash.js';
 export * from './station-plans.js';
 export * from './roles.js';
+export * from './costing.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './p1-flags.js';
@@ -810,6 +812,8 @@ export class Backoffice {
           ...p1,
           // Second wave (bo-ui2): after every bo-ui key, stock_p1 included.
           ...p2,
+          // Бухгалтер-калькулятор (28.11): the costing card, only while the flag is on.
+          ...(this.options.calculatorEnabled === true ? { costing: true } : {}),
         },
       };
     });
@@ -835,6 +839,8 @@ export class Backoffice {
    *   is refused (INVALID_REQUEST) and view=movement answers exactly as before.
    * - `staff-assignments` (bo-ui2 step 5, staff-assignments.ts): only while
    *   BACKOFFICE_STAFF_ASSIGNMENT_ENABLED is on; otherwise exactly the 404 of an unknown view.
+   * - `costing` (бухгалтер-калькулятор, costing.ts): only while BACKOFFICE_CALCULATOR_ENABLED is
+   *   on, for roles with finance.read; otherwise exactly the 404 of an unknown view.
    */
   async ops(token: string, branch: string, view: string, input: unknown = {}) {
     return transaction(this.pool, async (db) => {
@@ -842,6 +848,11 @@ export class Backoffice {
       const actor = await this.scope(db, token, branch);
       if (view === 'sales' && this.options.salesReportEnabled === true)
         return readSalesReport(db, branch, input, new Date());
+      // Калькуляционная карта (28.11): who reads the money reads the cost of a dish.
+      if (view === 'costing' && this.options.calculatorEnabled === true) {
+        requirePermission(actor.effective, 'finance.read', true);
+        return readCosting(db, branch, new Date());
+      }
       // Back-office P1 «Касса» (bo-ui, pos-day.ts): only while BACKOFFICE_POS_DAY_ENABLED is on.
       if (view === 'pos-day' && this.options.posDayEnabled === true)
         return readPosDay(db, branch, input, new Date());

@@ -95,7 +95,7 @@ export async function stockReportsAvailable(db: Db, options: BackofficeOptions) 
 }
 
 /** One cloud075 column exists and the current role may read it (075 is not required here). */
-async function columnReadable(db: Db, table: string, column: string) {
+export async function columnReadable(db: Db, table: string, column: string) {
   const r = await db.query<{ ok: boolean | null }>(
     `SELECT coalesce((SELECT has_column_privilege(a.attrelid, a.attnum, 'SELECT') FROM pg_attribute a
        WHERE a.attrelid = to_regclass($1) AND a.attname = $2 AND NOT a.attisdropped), false) AS ok`,
@@ -136,10 +136,15 @@ const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v == null ? n
 const half = (a: bigint, b: bigint) => (2n * a + b) / (2n * b);
 type Payload = Record<string, unknown>;
 const text = (p: Payload, k: string) => (typeof p[k] === 'string' ? (p[k] as string) : null);
-type LastPurchase = { quantity: string; value_minor: string; at: string; document_id: string };
+export type LastPurchase = {
+  quantity: string;
+  value_minor: string;
+  at: string;
+  document_id: string;
+};
 
 /** The newest receipt line with a value of every ingredient, not reversed (075), at most 1 each. */
-async function lastPurchases(db: Db, branch: string, reversals: boolean) {
+export async function lastPurchases(db: Db, branch: string, reversals: boolean) {
   const out = new Map<string, LastPurchase>();
   for (const r of (
     await db.query<{
