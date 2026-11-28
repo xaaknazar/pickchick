@@ -302,6 +302,19 @@ export const allowed = (method, path) => {
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/staff-roster$`, 'i').test(pathname)
   )
     return search === undefined;
+  // «Скорость кухни» (owner 27.11): exactly one Almaty day.
+  if (
+    method === 'GET' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/kitchen-speed$`, 'i').test(pathname)
+  ) {
+    const q = new URLSearchParams(search ?? '');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].length === 1 &&
+      q.getAll('date').length === 1 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') ?? '')
+    );
+  }
   // Lane bo-ui step 7: the discount editor, every discount or one with its revisions.
   if (
     method === 'GET' &&
