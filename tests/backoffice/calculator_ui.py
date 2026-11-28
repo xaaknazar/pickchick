@@ -35,6 +35,9 @@ with sync_playwright() as pw:
         return page
 
     def capture(page, name, full=False):
+        # A full-page shot from a scrolled page draws the sticky sidebar at the scroll offset.
+        if full:
+            page.evaluate('window.scrollTo(0, 0)')
         page.evaluate("""async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}""")
         page.screenshot(path=str(output / name), full_page=full)
 
@@ -97,6 +100,8 @@ with sync_playwright() as pw:
     assert not any(d in body for d in LONG_DASHES), 'long dash on costing'
     assert 'тест' not in body.lower() and 'демо' not in body.lower(), 'test wording on costing'
     capture(page, 'costing-1440.png', full=True)
+    lines.scroll_into_view_if_needed()
+    capture(page, 'costing-scrolled-1440.png')
     rows = download(page, 'inventory-costing-csv')
     assert rows[0].startswith('"Техкарта";"Тип";"Выход"'), rows[0]
     assert any(r.startswith('"Синтетические крылья";"Блюдо";"1 порц.";"627,00";"627,00";"за порцию";"1167,00";"53,7 %";"86,1 %"')
