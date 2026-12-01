@@ -321,6 +321,23 @@ export const allowed = (method, path) => {
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/costing$`, 'i').test(pathname)
   )
     return search === undefined;
+  // «Номенклатура и техкарты» (01.12): the list, or one item (id), optionally on a date.
+  if (
+    method === 'GET' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/nomenclature$`, 'i').test(pathname)
+  ) {
+    const q = new URLSearchParams(search ?? '');
+    const id = q.get('id');
+    const date = q.get('date');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].every((k) => k === 'id' || k === 'date') &&
+      q.getAll('id').length <= 1 &&
+      q.getAll('date').length <= 1 &&
+      (id === null || new RegExp(`^${UUID}$`, 'i').test(id)) &&
+      (date === null || /^\d{4}-\d{2}-\d{2}$/.test(date))
+    );
+  }
   // Lane bo-ui step 7: the discount editor, every discount or one with its revisions.
   if (
     method === 'GET' &&
@@ -526,6 +543,9 @@ const assets = new Map([
     'external-menu',
     // Бухгалтер-калькулятор (28.11): «Калькуляция» (used only with capabilities.costing).
     'costing-model',
+    // «Номенклатура и техкарты» (01.12, shown only with capabilities.nomenclature).
+    'nomenclature',
+    'nomenclature-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,

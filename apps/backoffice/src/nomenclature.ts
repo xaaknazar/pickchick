@@ -1,0 +1,520 @@
+import { element as el, button, field, select, check } from './dom.js';
+import { almatyDateTime, cards, tenge } from './ui-fixes.js';
+import { salesCsvText } from './sales-report-model.js';
+import {
+  TYPE_LABELS,
+  TYPE_TABS,
+  agreesWithIiko,
+  dmy,
+  filterItems,
+  foodCost,
+  groupOptions,
+  groupPath,
+  nomenclatureCsv,
+  periodText,
+  quantityText,
+  tabCounts,
+  versionCost,
+  writeoffText,
+  type ChartVersion,
+  type ItemType,
+  type ListFilter,
+  type ModifierRule,
+  type NomenclatureCard,
+  type NomenclatureList,
+  type NomenclatureListItem,
+} from './nomenclature-model.js';
+
+/** What app.ts hands to «Номенклатура и техкарты» (owner 01.12.2026). */
+export type NomenclatureCallbacks = {
+  list: (date: string) => Promise<NomenclatureList>;
+  card: (id: string, date: string) => Promise<NomenclatureCard>;
+  /** actor:branch: a change of login or branch starts the page anew. */
+  scope: () => string;
+  changed: () => void;
+};
+const almatyToday = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());
+
+function table(head: string[], rows: (string | Node)[][], testId?: string) {
+  const wrap = el('div', 'inventory-table'),
+    t = el('table', 'op-table'),
+    h = el('thead'),
+    tr = el('tr');
+  for (const text of head) {
+    const th = el('th', '', text);
+    th.scope = 'col';
+    tr.append(th);
+  }
+  h.append(tr);
+  const body = el('tbody');
+  for (const cells of rows) {
+    const row = el('tr');
+    for (const cell of cells) {
+      const td = el('td');
+      td.append(cell);
+      row.append(td);
+    }
+    body.append(row);
+  }
+  t.append(h, body);
+  wrap.append(t);
+  if (testId) wrap.dataset.testid = testId;
+  if (!rows.length) wrap.append(el('p', 'op-note', 'Нет позиций по выбранным условиям.'));
+  return cards(wrap, head);
+}
+function download(name: string, rows: string[][]) {
+  const url = URL.createObjectURL(
+    new Blob([salesCsvText(rows)], { type: 'text/csv;charset=utf-8' }),
+  );
+  const a = el('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const costText = (minor: string | null) => (minor === null ? '-' : tenge(minor));
+
+export class NomenclaturePage {
+  private scopeKey = '';
+  private date = almatyToday();
+  private list: NomenclatureList | null = null;
+  private listFor = '';
+  private error = '';
+  private filter: ListFilter = { type: 'ALL', query: '', group: '', deleted: false };
+  /** The open item cards, the last one shown (a nested заготовка opens over its dish). */
+  private stack: string[] = [];
+  private card: NomenclatureCard | null = null;
+  private cardError = '';
+  private version = '';
+  private loading = false;
+
+  constructor(private readonly callbacks: NomenclatureCallbacks) {}
+
+  clear() {
+    this.scopeKey = '';
+    this.list = null;
+    this.listFor = '';
+    this.card = null;
+    this.stack = [];
+    this.error = '';
+    this.cardError = '';
+  }
+
+  private reload() {
+    const key = `${this.callbacks.scope()}:${this.date}`;
+    if (this.listFor === key || this.loading) return;
+    this.loading = true;
+    this.listFor = key;
+    this.error = '';
+    this.callbacks.list(this.date).then(
+      (v) => {
+        this.loading = false;
+        this.list = v;
+        this.callbacks.changed();
+      },
+      () => {
+        this.loading = false;
+        this.listFor = '';
+        this.error = 'Не удалось загрузить номенклатуру. Обновите страницу.';
+        this.callbacks.changed();
+      },
+    );
+  }
+
+  private open(id: string, push = true) {
+    if (push) this.stack.push(id);
+    this.card = null;
+    this.cardError = '';
+    this.version = '';
+    this.callbacks.card(id, this.date).then(
+      (v) => {
+        if (this.stack.at(-1) !== id) return;
+        this.card = v;
+        this.version = (v.versions.find((x) => x.in_force) ?? v.versions.at(-1))?.id ?? '';
+        this.callbacks.changed();
+      },
+      () => {
+        if (this.stack.at(-1) !== id) return;
+        this.cardError = 'Не удалось открыть карточку. Обновите страницу.';
+        this.callbacks.changed();
+      },
+    );
+    this.callbacks.changed();
+  }
+
+  render(content: HTMLElement) {
+    const scope = this.callbacks.scope();
+    if (scope !== this.scopeKey) {
+      this.clear();
+      this.scopeKey = scope;
+    }
+    this.reload();
+    const host = el('section', 'inventory nomenclature');
+    host.dataset.testid = 'nomenclature';
+    content.append(host);
+    if (this.stack.length) {
+      this.renderCard(host);
+      return;
+    }
+    const head = el('div', 'inventory-toolbar');
+    head.append(el('div', '', 'Номенклатура и техкарты'));
+    const date = field(
+      'Себестоимость на дату',
+      this.date,
+      (value) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+        this.date = value;
+        this.callbacks.changed();
+      },
+      { type: 'date', id: 'nomenclature-date' },
+    );
+    head.append(date);
+    host.append(head);
+    if (this.error) {
+      const n = el('p', 'notice error', this.error);
+      n.setAttribute('role', 'alert');
+      host.append(n);
+      return;
+    }
+    const v = this.list;
+    if (!v) {
+      host.append(el('p', 'op-note', 'Загружаем номенклатуру...'));
+      return;
+    }
+    host.append(
+      el(
+        'p',
+        'op-note',
+        v.imported
+          ? `Перенесено из iiko: выгрузка ${almatyDateTime(v.imported.exported_at)}. Себестоимость на ${dmy(v.date)}: по техкартам, действующим в этот день; товары по себестоимости iiko на дату выгрузки.`
+          : 'Номенклатура ещё не перенесена.',
+      ),
+    );
+    const filters = el('div', 'inventory-filters');
+    const listHost = el('div', 'nomenclature-list');
+    const drawList = () => {
+      listHost.replaceChildren();
+      const counts = tabCounts(v, this.filter.deleted);
+      const tabs = el('nav', 'inventory-tabs');
+      tabs.setAttribute('aria-label', 'Типы номенклатуры');
+      for (const [key, label] of TYPE_TABS) {
+        const b = button(
+          `${label} ${counts[key] ?? 0}`,
+          () => {
+            this.filter.type = key;
+            drawList();
+          },
+          'button' + (this.filter.type === key ? ' selected' : ''),
+          `nomenclature-tab-${key}`,
+        );
+        b.setAttribute('aria-pressed', String(this.filter.type === key));
+        tabs.append(b);
+      }
+      const rows = filterItems(v, this.filter);
+      const actions = el('div', 'inventory-report-actions');
+      const shown = el('span', 'op-note', `Показано ${rows.length} из ${counts['ALL']}`);
+      shown.dataset.testid = 'nomenclature-shown';
+      actions.append(
+        shown,
+        button(
+          'CSV',
+          () => download(`pickchick-nomenclature-${v.date}.csv`, nomenclatureCsv(v, rows)),
+          'button',
+          'nomenclature-csv',
+        ),
+      );
+      listHost.append(
+        tabs,
+        actions,
+        table(
+          [
+            'Название',
+            'Артикул',
+            'Тип',
+            'Ед. изм.',
+            'Группа',
+            'Цена продажи',
+            'Себестоимость',
+            'Фудкост',
+            'Техкарта',
+          ],
+          rows.map((i) => this.row(v, i)),
+          'nomenclature-rows',
+        ),
+      );
+    };
+    const search = field(
+      'Поиск: название или артикул',
+      this.filter.query,
+      (value) => {
+        this.filter.query = value;
+        drawList();
+      },
+      { id: 'nomenclature-search' },
+    );
+    const groupSelect = () =>
+      select(
+        'Группа',
+        this.filter.group,
+        [
+          { value: '', label: 'Все группы' },
+          ...groupOptions(v.groups, this.filter.deleted).map((g) => ({
+            value: g.id,
+            label: `${'\u00a0\u00a0'.repeat(g.depth)}${g.label}`,
+          })),
+        ],
+        (value: string) => {
+          this.filter.group = value;
+          drawList();
+        },
+        'nomenclature-group',
+      );
+    let groups = groupSelect();
+    const deleted = check(
+      'Показывать удалённые',
+      this.filter.deleted,
+      (value: boolean) => {
+        this.filter.deleted = value;
+        const next = groupSelect();
+        groups.replaceWith(next);
+        groups = next;
+        drawList();
+      },
+      'nomenclature-deleted',
+    );
+    filters.append(search, groups, deleted);
+    host.append(filters, listHost);
+    drawList();
+  }
+
+  private row(v: NomenclatureList, i: NomenclatureListItem): (string | Node)[] {
+    const name = button(i.name, () => this.open(i.id), 'link-button', 'nomenclature-open');
+    name.dataset.item = i.id;
+    const cell = el('span');
+    cell.append(name);
+    if (i.deleted) cell.append(el('span', 'op-badge', 'удалён'));
+    const cost = el(
+      'span',
+      i.complete || i.cost_minor === null ? '' : 'op-badge bad',
+      costText(i.cost_minor),
+    );
+    if (!i.complete && i.missing.length) cost.title = `Нет цены: ${i.missing.join(', ')}`;
+    const agrees = agreesWithIiko(i);
+    if (agrees === false) cost.title = `В iiko: ${tenge(i.iiko_cost_minor)}`;
+    return [
+      cell,
+      i.num,
+      TYPE_LABELS[i.type],
+      i.unit ?? '-',
+      this.groupCell(v, i.group_id),
+      BigInt(i.sale_price_minor) > 0n ? tenge(i.sale_price_minor) : '-',
+      cost,
+      i.type === 'DISH' ? (foodCost(i.cost_minor, i.sale_price_minor) ?? '-') : '-',
+      i.versions
+        ? `${i.versions} ${i.versions === 1 ? 'версия' : i.versions < 5 ? 'версии' : 'версий'}${i.chart ? '' : ', не действует'}`
+        : '-',
+    ];
+  }
+
+  /** The group of a row: its own name, the whole path on hover. */
+  private groupCell(v: NomenclatureList, id: string | null): string | Node {
+    const path = groupPath(v.groups, id);
+    if (!path) return '-';
+    const cell = el('span', '', path.split(' / ').at(-1) ?? path);
+    cell.title = path;
+    return cell;
+  }
+
+  private renderCard(host: HTMLElement) {
+    const bar = el('div', 'inventory-toolbar');
+    bar.append(
+      button(
+        this.stack.length > 1 ? '← Назад' : '← К списку',
+        () => {
+          this.stack.pop();
+          const back = this.stack.at(-1);
+          if (back) this.open(back, false);
+          else {
+            this.card = null;
+            this.callbacks.changed();
+          }
+        },
+        'button',
+        'nomenclature-back',
+      ),
+    );
+    host.append(bar);
+    if (this.cardError) {
+      const n = el('p', 'notice error', this.cardError);
+      n.setAttribute('role', 'alert');
+      host.append(n);
+      return;
+    }
+    const c = this.card;
+    if (!c) {
+      host.append(el('p', 'op-note', 'Открываем карточку...'));
+      return;
+    }
+    const i = c.item;
+    const groups = this.list?.groups ?? [];
+    const refs = new Map((this.list?.refs ?? []).map((r) => [`${r.kind}:${r.id}`, r.name]));
+    const ref = (kind: string, id: string | null) =>
+      id ? (refs.get(`${kind}:${id}`) ?? '-') : '-';
+    const title = el('h2', 'nomenclature-title', i.name);
+    title.dataset.testid = 'nomenclature-card-title';
+    host.append(title);
+    const facts: [string, string][] = [
+      ['Тип', TYPE_LABELS[i.type]],
+      ['Артикул', i.num || '-'],
+      ['Код', i.code || '-'],
+      ['Группа', groupPath(groups, i.group_id) || '-'],
+      ['Единица измерения', i.unit ?? '-'],
+      ['Категория', ref('category', i.category_id)],
+      ['Бухгалтерская категория', ref('accounting_category', i.accounting_category_id)],
+      ['Место приготовления', ref('cooking_place', i.cooking_place_id)],
+      ['Цена продажи', BigInt(i.sale_price_minor) > 0n ? tenge(i.sale_price_minor) : '-'],
+      ['Вес единицы', i.unit_weight === '0' ? '-' : quantityText(i.unit_weight, 'кг')],
+      [
+        `Себестоимость на ${dmy(c.date)}`,
+        costText(i.cost_minor) + (i.unit ? ` за 1 ${i.unit}` : ''),
+      ],
+      ['Себестоимость в iiko (на дату выгрузки)', costText(i.iiko_cost_minor)],
+    ];
+    if (i.type === 'DISH')
+      facts.push(['Фудкост', foodCost(i.cost_minor, i.sale_price_minor) ?? '-']);
+    if (i.deleted) facts.unshift(['Состояние', 'Удалён в iiko']);
+    const dl = el('dl', 'nomenclature-facts');
+    for (const [k, value] of facts) dl.append(el('dt', '', k), el('dd', '', value));
+    host.append(dl);
+    if (i.description) host.append(el('p', 'op-note', i.description));
+    if (!i.complete && i.missing.length)
+      host.append(el('p', 'notice', `Нет цены у: ${i.missing.join(', ')}. Сумма без них.`));
+    if (i.containers.length) {
+      host.append(el('h3', '', 'Фасовки'));
+      host.append(
+        table(
+          ['Фасовка', 'Количество', 'Вес с тарой'],
+          i.containers.map((x) => [
+            x.name + (x.deleted ? ' (удалена)' : ''),
+            quantityText(x.count, i.unit),
+            x.full_weight === '0' ? '-' : quantityText(x.full_weight, 'кг'),
+          ]),
+        ),
+      );
+    }
+    if (c.versions.length) this.renderChart(host, c);
+    else if (i.type !== 'GOODS' && i.type !== 'SERVICE')
+      host.append(el('p', 'op-note', 'Техкарты нет.'));
+    if (i.modifiers.length) {
+      host.append(el('h3', '', 'Схема модификаторов'));
+      const list = el('ul', 'nomenclature-modifiers');
+      const add = (parent: HTMLElement, m: ModifierRule) => {
+        const li = el(
+          'li',
+          '',
+          `${i.modifier_names[m.modifier] ?? 'модификатор'}` +
+            (m.min || m.max ? `: от ${m.min} до ${m.max}` : '') +
+            (m.required ? ', обязательный' : '') +
+            (m.free ? `, бесплатно ${m.free}` : '') +
+            (m.default ? `, по умолчанию ${m.default}` : ''),
+        );
+        if (m.children.length) {
+          const ul = el('ul');
+          for (const ch of m.children) add(ul, ch);
+          li.append(ul);
+        }
+        parent.append(li);
+      };
+      for (const m of i.modifiers) add(list, m);
+      host.append(list);
+    }
+    if (c.used_in.length) {
+      host.append(el('h3', '', `Входит в техкарты (на ${dmy(c.date)})`));
+      const ul = el('ul', 'nomenclature-used');
+      for (const u of c.used_in) {
+        const li = el('li');
+        li.append(
+          button(u.name, () => this.open(u.id), 'link-button'),
+          ` · ${TYPE_LABELS[u.type]}`,
+        );
+        ul.append(li);
+      }
+      host.append(ul);
+    }
+  }
+
+  private renderChart(host: HTMLElement, c: NomenclatureCard) {
+    const departments = new Map(
+      (this.list?.refs ?? []).filter((r) => r.kind === 'department').map((r) => [r.id, r.name]),
+    );
+    host.append(el('h3', '', 'Техкарта'));
+    const versions = el('nav', 'inventory-tabs');
+    versions.setAttribute('aria-label', 'Версии техкарты');
+    for (const v of [...c.versions].reverse()) {
+      const b = button(
+        periodText(v) + (v.in_force ? ' · действует' : ''),
+        () => {
+          this.version = v.id;
+          this.callbacks.changed();
+        },
+        'button' + (this.version === v.id ? ' selected' : ''),
+        'nomenclature-version',
+      );
+      b.setAttribute('aria-pressed', String(this.version === v.id));
+      versions.append(b);
+    }
+    host.append(versions);
+    const v: ChartVersion | undefined = c.versions.find((x) => x.id === this.version);
+    if (!v) return;
+    const total = versionCost(v);
+    const unit = c.item.unit;
+    const dl = el('dl', 'nomenclature-facts');
+    for (const [k, value] of [
+      ['Действует', periodText(v)],
+      ['Выход', quantityText(v.assembled_amount, unit)],
+      ['Списание', writeoffText(v, departments)],
+      ['Себестоимость выхода', tenge(total.total_minor) + (total.complete ? '' : ' (не все цены)')],
+    ] as [string, string][])
+      dl.append(el('dt', '', k), el('dd', '', value));
+    host.append(dl);
+    host.append(
+      table(
+        ['Ингредиент', 'Тип', 'Ед.', 'Брутто', 'Нетто', 'Выход', 'Цена за ед.', 'Сумма'],
+        v.lines.map((l) => {
+          const name = el('span');
+          name.append(
+            button(l.name ?? 'удалённая позиция', () => this.open(l.item_id), 'link-button'),
+          );
+          if (l.deleted) name.append(el('span', 'op-badge', 'удалён'));
+          return [
+            name,
+            l.type ? TYPE_LABELS[l.type as ItemType] : '-',
+            l.unit ?? '-',
+            quantityText(l.amount_in),
+            quantityText(l.amount_middle),
+            quantityText(l.amount_out),
+            costText(l.unit_cost_minor),
+            costText(l.cost_minor),
+          ];
+        }),
+        'nomenclature-chart-lines',
+      ),
+    );
+    for (const [label, text] of [
+      ['Технология приготовления', v.technology],
+      ['Описание', v.description],
+      ['Внешний вид', v.appearance],
+      ['Органолептика', v.organoleptic],
+      ['Комментарий к выходу', v.output_comment],
+    ] as [string, string][])
+      if (text) host.append(el('h4', '', label), el('p', 'nomenclature-text', text));
+    host.append(
+      el(
+        'p',
+        'op-note',
+        'Как в iiko: списывается брутто; нетто и выход показывают потери при обработке. Себестоимость выхода - сумма брутто × цена каждой позиции; заготовка считается по своей техкарте, действующей на эту дату. Себестоимость единицы - себестоимость выхода, делённая на выход.',
+      ),
+    );
+  }
+}

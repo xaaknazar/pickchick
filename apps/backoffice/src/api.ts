@@ -229,6 +229,20 @@ export function allowedPath(path: string): boolean {
   // Бухгалтер-калькулятор (28.11): the costing card takes no query.
   if (new RegExp(`^operations/branches/${UUID}/ops/costing$`).test(pathname))
     return search === undefined;
+  // «Номенклатура и техкарты» (01.12): the list, or one item (id), optionally on a date.
+  if (new RegExp(`^operations/branches/${UUID}/ops/nomenclature$`).test(pathname)) {
+    const q = new URLSearchParams(search ?? '');
+    const id = q.get('id');
+    const date = q.get('date');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].every((k) => k === 'id' || k === 'date') &&
+      q.getAll('id').length <= 1 &&
+      q.getAll('date').length <= 1 &&
+      (id === null || new RegExp(`^${UUID}$`).test(id)) &&
+      (date === null || /^\d{4}-\d{2}-\d{2}$/.test(date))
+    );
+  }
   // Lane bo-ui step 7: the discounts, or one discount with its revisions.
   if (new RegExp(`^operations/branches/${UUID}/ops/discounts$`).test(pathname)) {
     const q = new URLSearchParams(search ?? '');
