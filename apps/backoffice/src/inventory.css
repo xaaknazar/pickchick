@@ -212,3 +212,82 @@
 .costing-lines[open] summary {
   margin-bottom: 8px;
 }
+/* «Номенклатура и техкарты» (owner 01.12.2026, nomenclature.ts). */
+.nomenclature .link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  color: #0047bb;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.nomenclature .link-button:focus-visible {
+  outline: 2px solid #0047bb;
+  outline-offset: 2px;
+}
+.nomenclature .op-badge {
+  margin-left: 6px;
+}
+.nomenclature-title {
+  margin: 0;
+  font-size: 22px;
+}
+.nomenclature-facts {
+  display: grid;
+  grid-template-columns: minmax(160px, max-content) 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.nomenclature-facts dt {
+  color: #5b6b80;
+}
+.nomenclature-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.nomenclature-text {
+  white-space: pre-wrap;
+  margin: 0;
+}
+.nomenclature-modifiers,
+.nomenclature-used {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+@media (max-width: 640px) {
+  .nomenclature-facts {
+    grid-template-columns: 1fr;
+  }
+  .nomenclature-facts dd {
+    margin-bottom: 6px;
+  }
+}
+.nomenclature .check input {
+  width: auto;
+  min-height: 0;
+}
+.nomenclature .inventory-filters {
+  grid-template-columns: minmax(180px, 2fr) minmax(180px, 1fr) auto;
+}
+.nomenclature .inventory-filters .check {
+  align-self: center;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nomenclature .inventory-report-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  .nomenclature .inventory-filters {
+    grid-template-columns: 1fr;
+  }
+}

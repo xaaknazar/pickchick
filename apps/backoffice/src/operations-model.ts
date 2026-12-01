@@ -662,7 +662,9 @@ export class OperationsModel {
       | 'supplier-imports'
       | 'stock'
       | 'staff-assignments'
-      | 'costing',
+      | 'costing'
+      // «Номенклатура и техкарты» (01.12): 'nomenclature' (nomenclature-model.ts).
+      | 'nomenclature',
     query: Record<string, string> = {},
   ) {
     const generation = this.generation;

@@ -23,6 +23,13 @@ import { ManagerShiftView } from './manager-shift.js';
 import { DiscountsPage } from './discounts.js';
 import { DISCOUNTS_SECTION } from './discounts-model.js';
 import { SupplyPage } from './supply.js';
+import { NomenclaturePage } from './nomenclature.js';
+import {
+  NOMENCLATURE_SECTION,
+  nomenclatureAvailable,
+  nomenclatureCard,
+  nomenclatureList,
+} from './nomenclature-model.js';
 import {
   SUPPLY_SECTION,
   supplierImportsView,
@@ -76,6 +83,11 @@ let wantPos = location.hash === '#pos';
 let wantDiscounts = location.hash === '#discounts';
 // Lane bo-ui2 step 2 «Закупки»: #supply opens only once the server reports capabilities.supply.
 let wantSupply = location.hash === '#supply';
+// «Номенклатура и техкарты» (01.12): #nomenclature opens once the server reports it.
+let wantNomenclature = location.hash === '#nomenclature';
+/** The nomenclature answers on this server and this role reads the money. */
+const nomenclatureShown = () =>
+  nomenclatureAvailable(operations.data) && permitted(operations.data, 'finance.read');
 // Lane bo-ui2 step 5 «Расстановка»: #assignment opens once the server reports staff_assignment.
 let wantAssignment = location.hash === '#assignment';
 // «Расходы» (cloud077): #expenses opens once the server answers GET expenses/meta for this login.
@@ -89,6 +101,10 @@ const allSections = (): readonly (readonly [string, string, string])[] => {
   let list: readonly (readonly [string, string, string])[] = posDayAvailable(operations.data)
     ? [...sections.slice(0, 2), POS_SECTION, ...sections.slice(2)]
     : sections;
+  if (nomenclatureShown()) {
+    const at = list.findIndex((s) => s[0] === 'items') + 1;
+    list = [...list.slice(0, at), NOMENCLATURE_SECTION, ...list.slice(at)];
+  }
   if (supplyAvailable(operations.data)) {
     const at = list.findIndex((s) => s[0] === 'stock') + 1;
     list = [...list.slice(0, at), SUPPLY_SECTION, ...list.slice(at)];
@@ -282,6 +298,19 @@ const supplyPage = new SupplyPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
 });
+// «Номенклатура и техкарты» (owner 01.12.2026), only with capabilities.nomenclature.
+const nomenclaturePage = new NomenclaturePage({
+  list: async (date) => {
+    const out = await operations.opsView('nomenclature', { date });
+    return nomenclatureList(out.value, out.branch);
+  },
+  card: async (id, date) => {
+    const out = await operations.opsView('nomenclature', { id, date });
+    return nomenclatureCard(out.value, out.branch, id);
+  },
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+});
 // Lane bo-ui2 step 5 «Расстановка», only with capabilities.staff_assignment.
 const assignmentPage = new AssignmentPage({
   load: async (query) => (await operations.opsView('staff-assignments', query)).value,
@@ -319,6 +348,7 @@ function syncOperations() {
     managerShift.clear();
     discountPage.clear();
     supplyPage.clear();
+    nomenclaturePage.clear();
     assignmentPage.clear();
     finance.clear();
     financeView.clear();
@@ -604,6 +634,11 @@ function render() {
     if (supplyAvailable(operations.data)) page = 'supply';
   }
   if (page === 'supply' && operations.data && !supplyAvailable(operations.data)) page = 'dash';
+  if (wantNomenclature && operations.data) {
+    wantNomenclature = false;
+    if (nomenclatureShown()) page = 'nomenclature';
+  }
+  if (page === 'nomenclature' && operations.data && !nomenclatureShown()) page = 'dash';
   if (wantAssignment && operations.data) {
     wantAssignment = false;
     if (staffAssignmentAvailable(operations.data)) page = 'assignment';
@@ -628,6 +663,7 @@ function render() {
     'orders',
     'pos',
     'items',
+    'nomenclature',
     'stoplist',
     'shifts',
     'assignment',
@@ -836,7 +872,8 @@ function render() {
     page !== 'pos' &&
     page !== 'discounts' &&
     page !== 'supply' &&
-    page !== 'assignment'
+    page !== 'assignment' &&
+    page !== 'nomenclature'
   ) {
     const periods = el('div', 'op-periods');
     for (const [id, label] of [
@@ -1078,6 +1115,10 @@ function render() {
       content.append(n);
     }
     discountPage.render(content);
+    return;
+  }
+  if (page === 'nomenclature') {
+    nomenclaturePage.render(content);
     return;
   }
   if (page === 'supply') {

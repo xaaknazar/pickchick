@@ -35,6 +35,7 @@ import {
   type BackofficeEffectiveRole,
 } from './roles.js';
 import { readCosting } from './costing.js';
+import { nomenclatureReady, readNomenclature } from './nomenclature.js';
 import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from './stock-v2.js';
 import { readSalesReport } from './sales-report.js';
 import { readKitchenSpeed } from './kitchen-speed.js';
@@ -124,6 +125,7 @@ export * from './splash.js';
 export * from './station-plans.js';
 export * from './roles.js';
 export * from './costing.js';
+export * from './nomenclature.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -816,6 +818,10 @@ export class Backoffice {
           ...p2,
           // Бухгалтер-калькулятор (28.11): the costing card, only while the flag is on.
           ...(this.options.calculatorEnabled === true ? { costing: true } : {}),
+          // «Номенклатура и техкарты» (01.12): with the flag and the 084 rights.
+          ...(this.options.calculatorEnabled === true && (await nomenclatureReady(db))
+            ? { nomenclature: true }
+            : {}),
         },
       };
     });
@@ -843,6 +849,8 @@ export class Backoffice {
    *   BACKOFFICE_STAFF_ASSIGNMENT_ENABLED is on; otherwise exactly the 404 of an unknown view.
    * - `costing` (бухгалтер-калькулятор, costing.ts): only while BACKOFFICE_CALCULATOR_ENABLED is
    *   on, for roles with finance.read; otherwise exactly the 404 of an unknown view.
+   * - `nomenclature` (owner 01.12.2026, nomenclature.ts): the iiko nomenclature and tech cards of
+   *   cloud 084, with the same flag and permission; NOT_READY without the 084 rights.
    */
   async ops(token: string, branch: string, view: string, input: unknown = {}) {
     return transaction(this.pool, async (db) => {
@@ -854,6 +862,11 @@ export class Backoffice {
       if (view === 'costing' && this.options.calculatorEnabled === true) {
         requirePermission(actor.effective, 'finance.read', true);
         return readCosting(db, branch, new Date());
+      }
+      // «Номенклатура и техкарты» (01.12, cloud 084): the iiko nomenclature with its cards.
+      if (view === 'nomenclature' && this.options.calculatorEnabled === true) {
+        requirePermission(actor.effective, 'finance.read', true);
+        return readNomenclature(db, branch, input, new Date());
       }
       // «Скорость кухни» (owner 27.11): read only, every role reads.
       if (view === 'kitchen-speed') return readKitchenSpeed(db, branch, input, new Date());
