@@ -40,6 +40,8 @@ overrides:
   'proxy-addr@2.0.7': 2.0.8
   # GHSA-vc2v-76pw-4v95: destroy compression streams on premature close.
   'compression@1.8.1': 1.8.2
+  # GHSA-ghv9-86vm-4v8m: no shell command injection when spawning batch files on Windows.
+  'cross-spawn@7.0.6': 7.1.2
 
 # This Storybook adapter declares TS5 peers; keep its parser on TS5 without
 # downgrading the application's TS6 compiler or relaxing strict peer validation.
