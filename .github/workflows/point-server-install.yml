@@ -12,6 +12,8 @@ on:
       - 'tests/operations/point-server-install-db.test.mjs'
       - 'tests/operations/windows-point-install.test.ps1'
       - 'infra/windows/install-point-server.ps1'
+      - 'infra/windows/install-point-services.ps1'
+      - 'infra/windows/point-streams-db.mjs'
       - 'infra/windows/point-install-claim.mjs'
       - 'tests/operations/point-install-claim.test.mjs'
       - 'infra/windows/point-services.mjs'
@@ -135,6 +137,15 @@ jobs:
           package-manager-cache: false
       - name: Claim step of the installer on Windows
         run: node --test tests/operations/point-install-claim.test.mjs
+      - name: Services phase parses in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $path = (Resolve-Path 'infra/windows/install-point-services.ps1').Path
+          $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | ForEach-Object { Write-Host $_.Message }; throw 'Parse errors' }
+          if ([IO.File]::ReadAllBytes($path) | Where-Object { $_ -gt 127 }) { throw 'Non-ASCII bytes' }
       - name: Install the point core and check it
         shell: powershell
         run: |

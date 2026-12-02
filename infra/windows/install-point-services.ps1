@@ -1,0 +1,318 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+Point server, phase 'services' (owner 02.12.2026): the back-office code makes this computer the
+server of its point; tunnels, background services and the order streams, in one run.
+.DESCRIPTION
+Run in elevated 64-bit Windows PowerShell 5.1 after install-point-server.ps1 (phase 'core') of
+the same release. Steps, each with one JSON progress line on standard output:
+  1. directories of the services with their protected ACLs;
+  2. the tunnel key (Windows ssh-keygen), private half owned by LocalService;
+  3. the claim: the 10-symbol code from -CodeFile (deleted after reading) and the public key go to
+     the cloud once (point-install-claim.mjs); the answer lands in the private claim directory;
+  4. every service file (point-services.mjs), the edge environment switched to the server identity;
+  5. the WinSW services registered, Edge restarted on the new environment;
+  6. the register sales stream bound in the edge database (point-streams-db.mjs pos);
+  7. the services started in order, both private tunnels listening;
+  8. the kitchen of the point once the first back-office menu is active (point-streams-db.mjs
+     fulfillment; waits up to -MenuWaitMinutes, then reports waiting_menu: run again with
+     -KitchenOnly later);
+  9. identity renewal (install-identity-rotation.ps1 next to this script, automatic, with the
+     POS sync copy).
+Nothing secret is printed. A failed run leaves its files for inspection; the claim cannot be
+repeated (the point then has a server): the manager deactivates it in the back office and the
+computer is reinstalled from a new code.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][ValidatePattern('^[a-f0-9]{40}$')][string]$SourceCommit,
+    [ValidatePattern('^https://[a-z0-9.-]+$')][string]$CloudOrigin = '',
+    [string]$CodeFile = '',
+    [ValidateRange(0, 60)][int]$MenuWaitMinutes = 10,
+    [switch]$KitchenOnly
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$FoundationRelease = 'edge-0186902'
+$short = $SourceCommit.Substring(0, 7)
+$program = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PickChick'
+$data = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'PickChick'
+$appRoot = Join-Path $program ('Edge\edge-' + $short + '\app')
+$toolsRoot = Join-Path $data ('EdgeTools\' + $FoundationRelease)
+$privateRoot = Join-Path $toolsRoot 'private'
+$ownerEnv = Join-Path $privateRoot 'edge-owner.env'
+$recordRoot = Join-Path $data ('EdgeTools\point-install-' + $short)
+$claimDir = Join-Path $recordRoot 'claim'
+$servicesRecord = Join-Path $recordRoot 'services.json'
+$script:logRoot = $recordRoot
+$ssh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
+$keygen = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'
+$script:nodeExe = Join-Path $program ('Edge\' + $FoundationRelease + '\node\node.exe')
+$wrapperSource = Join-Path $program ('Edge\' + $FoundationRelease + '\PickChickEdge.exe')
+
+function Write-Step([string]$Step, [hashtable]$Extra = @{}) {
+    $line = [ordered]@{ event = 'point_services'; step = $Step }
+    foreach ($key in $Extra.Keys) { $line[$key] = $Extra[$key] }
+    Write-Output (($line | ConvertTo-Json -Compress))
+}
+
+function Quote-WindowsArgument([string]$Value) {
+    if ($Value.Contains([char]0) -or $Value.Contains("`n") -or $Value.Contains("`r")) { throw 'Invalid process argument.' }
+    $escaped = [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
+function Write-PrivateText([string]$Path, [string]$Text, [switch]$Replace) {
+    $mode = if ($Replace) { [IO.FileMode]::Create } else { [IO.FileMode]::CreateNew }
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
+    $stream = [IO.File]::Open($Path, $mode, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+}
+
+# One native step with a clean environment; output kept in a protected log, never printed.
+function Invoke-Native([string]$Exe, [string]$ArgumentText, [string]$Step, [string]$InputText = $null, [int]$TimeoutSeconds = 180, [switch]$AllowFailure) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $Exe
+    $start.Arguments = $ArgumentText
+    $start.WorkingDirectory = $toolsRoot
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.RedirectStandardInput = $true
+    $start.EnvironmentVariables.Clear()
+    foreach ($key in @('SystemRoot', 'WINDIR', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'SystemDrive', 'ProgramFiles')) {
+        $value = [Environment]::GetEnvironmentVariable($key)
+        if ($value) { $start.EnvironmentVariables[$key] = $value }
+    }
+    $start.EnvironmentVariables['PATH'] = ([IO.Path]::GetDirectoryName($script:nodeExe), (Join-Path $env:SystemRoot 'System32')) -join ';'
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) { throw "Could not start step: $Step" }
+        $outputTask = $process.StandardOutput.ReadToEndAsync()
+        $errorTask = $process.StandardError.ReadToEndAsync()
+        if ($null -ne $InputText) { $process.StandardInput.Write($InputText) }
+        $process.StandardInput.Close()
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) { $process.Kill(); throw "Step timed out: $Step" }
+        $output = $outputTask.GetAwaiter().GetResult()
+        $diagnostic = $errorTask.GetAwaiter().GetResult()
+        # Standard output of the helpers carries no secrets; standard error one code word.
+        Write-PrivateText (Join-Path $script:logRoot ($Step + '.log')) ($output + "`n" + $diagnostic) -Replace
+        if ($process.ExitCode -ne 0 -and -not $AllowFailure) { throw "Step failed: $Step (exit $($process.ExitCode)); see its protected log." }
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output.Trim(); Error = $diagnostic.Trim() }
+    } finally { $process.Dispose() }
+}
+
+function Invoke-Node([string[]]$Arguments, [string]$Step, [string]$InputText = $null, [int]$TimeoutSeconds = 180, [switch]$AllowFailure) {
+    $text = ($Arguments | ForEach-Object { Quote-WindowsArgument $_ }) -join ' '
+    return Invoke-Native $script:nodeExe $text $Step $InputText $TimeoutSeconds -AllowFailure:$AllowFailure
+}
+
+function New-Acl([string]$Access, [bool]$Directory) {
+    $acl = if ($Directory) { [Security.AccessControl.DirectorySecurity]::new() } else { [Security.AccessControl.FileSecurity]::new() }
+    $acl.SetAccessRuleProtection($true, $false)
+    $owner = if ($Access -ceq 'key') { 'S-1-5-19' } else { 'S-1-5-32-544' }
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new($owner))
+    $inherit = if ($Directory) { [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }
+    $grants = @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'))
+    switch ($Access) {
+        'private' { }
+        'read' { $grants += , @('S-1-5-19', 'ReadAndExecute') }
+        'identity' { $grants += , @('S-1-5-19', 'ReadAndExecute') }
+        'key' { $grants += , @('S-1-5-19', 'Read') }
+        'modify' { $grants += , @('S-1-5-19', 'Modify') }
+        default { throw 'Unknown access.' }
+    }
+    foreach ($grant in $grants) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($grant[0]), [Security.AccessControl.FileSystemRights]$grant[1], $inherit,
+            [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow))
+    }
+    return $acl
+}
+
+function Assert-OrdinaryPath([string]$Path) {
+    if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Substring(2).Contains(':')) { throw 'Unexpected path.' }
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        if (Test-Path -LiteralPath $cursor) {
+            if (((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse path rejected.' }
+        }
+        $parent = [IO.Directory]::GetParent($cursor)
+        $cursor = if ($null -eq $parent) { $null } else { $parent.FullName }
+    }
+}
+
+function Read-Edge([string]$Path) {
+    $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:3101' + $Path)
+    $request.Proxy = $null; $request.AllowAutoRedirect = $false; $request.Timeout = 3000
+    $response = $null
+    try { $response = $request.GetResponse() }
+    catch [Net.WebException] { $response = $_.Exception.Response; if (-not $response) { throw 'Edge did not answer.' } }
+    try {
+        $reader = [IO.StreamReader]::new($response.GetResponseStream())
+        try { $body = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        return [pscustomobject]@{ Status = [int]$response.StatusCode; Body = $body }
+    } finally { $response.Dispose() }
+}
+
+function Wait-EdgeDatabase {
+    $deadline = [DateTime]::UtcNow.AddSeconds(90)
+    do {
+        $ready = $null
+        try { $ready = Read-Edge '/health/ready' } catch { }
+        if ($ready -and $ready.Body.dependencies.database -eq 'up') { return }
+        Start-Sleep -Seconds 1
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'Edge did not return on the server environment.'
+}
+
+function Wait-Listener([string]$Service, [int]$Port) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    do {
+        $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+        if ($listeners.Count) { break }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1') { throw "Private tunnel did not open: $Service" }
+    $process = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $listeners[0].OwningProcess)
+    $installed = Get-CimInstance Win32_Service -Filter "Name='$Service'"
+    if ($process.ExecutablePath -ine $ssh -or $process.ParentProcessId -ne $installed.ProcessId -or $installed.StartName -ine 'NT AUTHORITY\LocalService') {
+        throw "Unexpected tunnel listener: $Service"
+    }
+}
+
+function Invoke-Kitchen {
+    # The first back-office menu arrives through menu sync; the kitchen follows it.
+    $deadline = [DateTime]::UtcNow.AddMinutes($MenuWaitMinutes)
+    do {
+        $result = Invoke-Node @(('--env-file=' + $ownerEnv), (Join-Path $appRoot 'infra\windows\point-streams-db.mjs'), 'fulfillment', $appRoot, $claimDir) 'kitchen' -AllowFailure
+        # A menu the kitchen cannot route is reported, the running services stay as they are.
+        if ($result.ExitCode -ne 0) { return [pscustomobject]@{ state = 'kitchen_failed' } }
+        $state = ($result.Output | ConvertFrom-Json)
+        if ($state.state -ceq 'provisioned') { return $state }
+        Start-Sleep -Seconds 15
+    } while ([DateTime]::UtcNow -lt $deadline)
+    return $state
+}
+
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::Is64BitProcess -or $PSVersionTable.PSEdition -ne 'Desktop') {
+    throw 'Use elevated 64-bit Windows PowerShell 5.1.'
+}
+if (-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'An elevated administrator shell is required.'
+}
+foreach ($path in @($program, $data, $script:nodeExe, $wrapperSource, $appRoot, $toolsRoot, $recordRoot)) { Assert-OrdinaryPath $path }
+$core = Join-Path $recordRoot 'completed.json'
+if (-not (Test-Path -LiteralPath $core -PathType Leaf)) { throw 'The point core of this release is not installed (install-point-server.ps1).' }
+$coreRecord = [IO.File]::ReadAllText($core) | ConvertFrom-Json
+if ($coreRecord.phase -cne 'core' -or $coreRecord.sourceCommit -cne $SourceCommit) { throw 'The point core belongs to another release.' }
+
+if ($KitchenOnly) {
+    if (-not (Test-Path -LiteralPath $servicesRecord -PathType Leaf)) { throw 'The services of this point are not installed.' }
+    $kitchen = Invoke-Kitchen
+    Write-Step 'kitchen' @{ state = [string]$kitchen.state }
+    return
+}
+
+if ((Test-Path -LiteralPath $servicesRecord) -or (Test-Path -LiteralPath $claimDir)) { throw 'The services phase already ran on this computer; nothing was repeated.' }
+if (-not $CloudOrigin -or -not $CodeFile) { throw 'The cloud origin and the code file are required.' }
+foreach ($name in @('PickChickFulfillmentTunnel', 'PickChickSyncTunnel', 'PickChickFulfillmentWorker', 'PickChickMenuSyncWorker', 'PickChickDeviceAccessWorker', 'PickChickPosSync')) {
+    if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'A service of this phase already exists; nothing was changed.' }
+}
+foreach ($port in @(43100, 43110)) {
+    if (@(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count) { throw 'A tunnel port is occupied.' }
+}
+foreach ($tool in @($ssh, $keygen)) {
+    if (-not (Test-Path -LiteralPath $tool -PathType Leaf) -or (Get-AuthenticodeSignature -LiteralPath $tool).Status -ne 'Valid') {
+        throw 'The Windows OpenSSH client is missing. Settings, Apps, Optional features: add 'OpenSSH Client', then run the installation again.'
+    }
+}
+
+# 1. Directories.
+$layout = (Invoke-Node @((Join-Path $appRoot 'infra\windows\point-services.mjs'), 'layout', $SourceCommit) 'services-layout').Output | ConvertFrom-Json
+foreach ($directory in $layout.directories) {
+    Assert-OrdinaryPath $directory.path
+    if (Test-Path -LiteralPath $directory.path) { throw 'A directory of this phase already exists; nothing was overwritten.' }
+    $null = [IO.Directory]::CreateDirectory($directory.path, (New-Acl $directory.access $true))
+}
+$null = [IO.Directory]::CreateDirectory($claimDir, (New-Acl 'private' $true))
+Write-Step 'directories'
+
+# 2. Tunnel key, born here.
+$key = [string]$layout.tunnel_key
+$null = Invoke-Native $keygen ('-q -t ed25519 -N "" -C pickchick-point-server -f ' + (Quote-WindowsArgument $key)) 'tunnel-key'
+foreach ($path in @($key, ($key + '.pub'))) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Tunnel key was not created.' } }
+Set-Acl -LiteralPath $key -AclObject (New-Acl 'key' $false)
+Set-Acl -LiteralPath ($key + '.pub') -AclObject (New-Acl 'read' $false)
+Write-Step 'tunnel_key'
+
+# 3. Claim: the code is read once and its file removed.
+Assert-OrdinaryPath $CodeFile
+$codeItem = Get-Item -LiteralPath $CodeFile -Force
+if ($codeItem.PSIsContainer -or $codeItem.Length -gt 64) { throw 'Unexpected code file.' }
+$code = [IO.File]::ReadAllText($CodeFile).Trim()
+[IO.File]::Delete($CodeFile)
+$claim = Invoke-Node @((Join-Path $appRoot 'infra\windows\point-install-claim.mjs'), $CloudOrigin, $claimDir, ($key + '.pub')) 'claim' $code 60 -AllowFailure
+$code = $null
+if ($claim.ExitCode -ne 0) {
+    $reason = if ($claim.Error -match '^[A-Z_]{4,20}$') { $claim.Error } else { 'FAILED' }
+    Write-Step 'claim_failed' @{ code = $reason }
+    throw "The cloud did not accept the code: $reason"
+}
+$claimed = $claim.Output | ConvertFrom-Json
+Write-Step 'claimed' @{ branch_name = [string]$claimed.branch_name; desk = [bool]$claimed.desk }
+
+# 4. Service files.
+$written = (Invoke-Node @((Join-Path $appRoot 'infra\windows\point-services.mjs'), 'write', $toolsRoot, $claimDir, $SourceCommit) 'services-write').Output | ConvertFrom-Json
+foreach ($file in $written.files) {
+    Assert-OrdinaryPath $file.path
+    $access = if ($file.access -ceq 'identity') { 'identity' } else { [string]$file.access }
+    Set-Acl -LiteralPath $file.path -AclObject (New-Acl $access $false)
+}
+Write-Step 'files' @{ count = @($written.files).Count }
+
+# 5. Services registered; Edge on the server environment.
+foreach ($service in $written.services) {
+    Assert-OrdinaryPath $service.image
+    [IO.File]::Copy($wrapperSource, $service.image, $false)
+    Set-Acl -LiteralPath $service.image -AclObject (New-Acl 'read' $false)
+    $null = Invoke-Native $service.image 'install' ('register-' + $service.id)
+}
+Restart-Service -Name PickChickEdge
+(Get-Service PickChickEdge).WaitForStatus('Running', [TimeSpan]::FromSeconds(40))
+Wait-EdgeDatabase
+Write-Step 'registered'
+
+# 6. Register sales stream with the producer the cloud bound.
+$null = Invoke-Node @(('--env-file=' + $ownerEnv), (Join-Path $appRoot 'infra\windows\point-streams-db.mjs'), 'pos', $appRoot, $claimDir) 'pos-stream'
+Write-Step 'pos_stream'
+
+# 7. Start in order; both tunnels must listen privately.
+foreach ($name in $written.start_order) {
+    Start-Service -Name $name
+    (Get-Service $name).WaitForStatus('Running', [TimeSpan]::FromSeconds(40))
+    $spec = @($written.services | Where-Object { $_.id -ceq $name })[0]
+    if ($spec.PSObject.Properties.Name -contains 'listen') { Wait-Listener $name ([int]$spec.listen) }
+}
+Write-Step 'started'
+
+# 8. Kitchen after the first menu.
+$kitchen = Invoke-Kitchen
+Write-Step 'kitchen' @{ state = [string]$kitchen.state }
+
+# 9. Identity renewal before the 30 days of the claimed identity run out.
+$rotation = & (Join-Path $PSScriptRoot 'install-identity-rotation.ps1') -Mode Install -BranchId $written.branch_id -DeviceId $written.device_id -AutoRotate -IncludePosSync
+Write-PrivateText (Join-Path $recordRoot 'identity-rotation.log') ([string]($rotation -join "`n")) -Replace
+Write-Step 'identity_rotation'
+
+Write-PrivateText $servicesRecord (([ordered]@{
+    sourceCommit = $SourceCommit; phase = 'services'; completedAt = [DateTime]::UtcNow.ToString('o')
+    branchId = [string]$written.branch_id; deviceId = [string]$written.device_id
+    services = @($written.start_order); kitchen = [string]$kitchen.state; desk = [bool]$claimed.desk
+}) | ConvertTo-Json)
+Write-Step 'done' @{ kitchen = [string]$kitchen.state }

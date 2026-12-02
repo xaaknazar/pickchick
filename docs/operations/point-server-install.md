@@ -137,6 +137,30 @@
 скачивания (runtime, Node, PostgreSQL, WinSW с проверкой SHA-256 из ленты обновлений), запуск
 установщика из main, фоновые службы, маршруты `/v1/point-install/*` в публичном шлюзе при выпуске.
 
+## Фаза служб (проект, код готов, на Windows не проверялась)
+
+`infra/windows/install-point-services.ps1` (администратор, после ядра той же версии) за один запуск:
+папки служб с защищёнными ACL; ключ туннеля (`ssh-keygen` Windows, закрытая половина принадлежит
+LocalService); выдача кода облаку (`point-install-claim.mjs`, код читается из файла, файл сразу
+удаляется); все файлы служб (`point-services.mjs write`): два туннеля ssh на одном ключе
+(`127.0.0.1:43100` и `127.0.0.1:43110` к закрытому API, закреплённый ключ хоста из ответа облака),
+службы FulfillmentWorker (протокол 4), MenuSyncWorker (режим apply: у новой точки нечего беречь),
+DeviceAccessWorker (включена) и PosSync, две защищённые копии `device-identity.json`; окружение
+Edge и владельца переключается на устройство сервера (`EDGE_DEVICE_ID`, `EDGE_FULFILLMENT_ENABLED`,
+`EDGE_DEVICE_ACCESS_ENABLED`, `EDGE_REMOTE_STOPS_ENABLED`), Edge перезапускается; поток продаж кассы
+получает producer из облака (`point-streams-db.mjs pos`); службы стартуют по порядку, туннели должны
+слушать только 127.0.0.1; после первого меню из бэк-офиса - кухня точки (`point-streams-db.mjs
+fulfillment`: станции «Приготовление» и «Сборка и выдача», маршруты первого меню так же, как их вывела
+бы синхронизация меню, `fulfillment_config` с producer облака, шесть станций KDS с выключенной
+раскладкой); если меню не пришло за `-MenuWaitMinutes`, повтор позже с `-KitchenOnly`; продление
+ключа сервера (`install-identity-rotation.ps1 -AutoRotate -IncludePosSync`). Форматы файлов и XML те
+же, что пишут установщики лестницы, проверки самих служб и разборщики лестницы их принимают
+(`tests/operations/point-services.test.mjs`, `tests/integration/point-streams.test.mjs`).
+
+Ещё не сделано в этой фазе: шлюз LAN с `-PosPairing On` и самопривязка кассы на 127.0.0.1 (`linkDesk`),
+копии (`install-edge-backup.ps1`, нужен выбор диска), состав сотрудников точки (сегодня
+`staff-roster-apply.mjs` оператором), включение раскладки KDS и режима продаж, Kaspi и Webkassa.
+
 ## Установщик
 
 `install-point-server.ps1` (x64 Windows PowerShell 5.1, администратор), вызывается мастером
