@@ -26,6 +26,8 @@ import {
   type NomenclatureListItem,
 } from './nomenclature-model.js';
 import type { MenuDishesPage } from './menu-dishes.js';
+import { menuAddable } from './menu-dishes-model.js';
+import { menuAddDialog, type MenuAddContext } from './menu-add.js';
 import {
   chartable,
   chartDeleteDialog,
@@ -49,6 +51,11 @@ export type NomenclatureCallbacks = {
   rights: (permission: string) => string | null;
   /** «Меню и блюда» (owner 02.12.2026), while the server reports capabilities.menu_dishes. */
   menu?: () => MenuDishesPage | null;
+  /**
+   * «Добавить в меню» (as in iiko, where a dish is the menu position): the draft of «Меню и
+   * цены» of this branch, or null while it is not loaded.
+   */
+  menuAdd?: () => Omit<MenuAddContext, 'done'> | null;
 };
 const almatyToday = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());
@@ -469,6 +476,27 @@ export class NomenclaturePage {
         ),
       );
       if (i.deleted) (actions.firstChild as HTMLButtonElement).disabled = true;
+      // «Добавить в меню»: the catalog right of «Меню и цены» as well (records.write).
+      const add = this.callbacks.menuAdd?.() ?? null;
+      if (add && this.callbacks.can('records.write') && menuAddable(i, c.menu))
+        actions.append(
+          button(
+            'Добавить в меню',
+            () =>
+              menuAddDialog(
+                {
+                  ...add,
+                  done: () => {
+                    this.callbacks.menu?.()?.clear();
+                    this.open(i.id, false);
+                  },
+                },
+                c,
+              ),
+            'button primary',
+            'nomenclature-menu-add',
+          ),
+        );
       host.append(actions);
       if (i.deleted)
         host.append(el('p', 'op-note', 'Удалённую позицию сначала восстановите, потом меняйте.'));
@@ -492,6 +520,24 @@ export class NomenclaturePage {
     ];
     if (i.type === 'DISH')
       facts.push(['Фудкост', foodCost(i.cost_minor, i.sale_price_minor) ?? '-']);
+    // «Единое меню»: the products of the menu this dish is in the hall.
+    if (c.menu)
+      facts.push([
+        'Позиция меню в зале',
+        c.menu.hall.length
+          ? c.menu.hall
+              .map(
+                (h) =>
+                  `${h.name_ru ?? h.catalog_key}` +
+                  (h.published
+                    ? ''
+                    : h.in_draft
+                      ? ' (в черновике, появится после публикации меню)'
+                      : ' (убрана из меню)'),
+              )
+              .join(', ')
+          : 'Нет',
+      ]);
     if (i.deleted) facts.unshift(['Состояние', 'Удалён']);
     if (i.local)
       facts.push([

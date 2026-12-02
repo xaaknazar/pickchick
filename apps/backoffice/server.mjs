@@ -551,6 +551,7 @@ const assets = new Map([
     'nomenclature-editor',
     'menu-dishes',
     'menu-dishes-model',
+    'menu-add',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,

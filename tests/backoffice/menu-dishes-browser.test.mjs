@@ -1,7 +1,8 @@
 // «Меню и блюда» (owner 02.12.2026: the menu as in iiko, cloud 086) in the real back office
 // (Chromium; menu_dishes_ui.py): the menu against the dishes of the nomenclature per channel, the
 // links of the menu sheets to check, the Glovo wrapper suggested by its card, the confirmation,
-// a link changed by hand, a price difference after a new publication, and the phone width. Real
+// a link changed by hand, goods offered for an option, a price difference after a new publication,
+// «Добавить в меню» from the card of a dish, and the phone width. Real
 // API and PostgreSQL behind the operator proxy. Synthetic data only.
 // Screenshots: .local/backoffice-menu-dishes/.
 import test from 'node:test';
@@ -19,7 +20,32 @@ import {
   sheetRows,
 } from '../../infra/staging/menu-dishes-owner.mjs';
 import { publishDiscountCatalog as publish } from '../../packages/backoffice-core/tests/discounts-fixture.mjs';
-import { syntheticIikoExport } from '../../packages/backoffice-core/tests/nomenclature-fixture.mjs';
+import {
+  I,
+  syntheticIikoExport,
+} from '../../packages/backoffice-core/tests/nomenclature-fixture.mjs';
+
+/** A hall dish no product of the menu sells yet: «Добавить в меню» turns it into one. */
+const WINGS = '11111111-1111-4111-8111-000000000025';
+function withWings(input) {
+  const list = input.products.find((p) => p.id === I.burger);
+  const detail = input.details[I.burger];
+  const wings = {
+    id: WINGS,
+    num: '00025',
+    name: { ...list.name, customValue: 'Синтетические крылья' },
+  };
+  input.products.push({ ...list, ...wings });
+  input.details[WINGS] = {
+    ...detail,
+    ...wings,
+    code: '25',
+    defaultSalePrice: 1800,
+    modifiers: [],
+    description: null,
+  };
+  return input;
+}
 
 const text = (ru) => ({ ru, kk: '' });
 const product = (id, name, price, extra = {}) => ({
@@ -98,7 +124,7 @@ async function transaction(ctx, run) {
   }
 }
 async function load(ctx) {
-  const input = syntheticIikoExport();
+  const input = withWings(syntheticIikoExport());
   await transaction(ctx, (client) =>
     applyIikoExport(client, ctx.org, prepareIikoExport(input), {
       sha256: createHash('sha256').update(JSON.stringify(input)).digest('hex'),
@@ -212,7 +238,22 @@ test('«Меню и блюда»: check, accept, confirm, change a link and see 
         'burger:sauce:sauce|hall|manager',
         'burger|glovo|manager',
         'burger|hall|manager',
+        'dish-00025|hall|manager',
       ]);
+      // The product is in the draft, saved by the catalog editor's path; not published.
+      const head = (
+        await ctx.cloud.pool.query(
+          `SELECT h.draft_revision,h.published_version,v.payload FROM catalog_branch_heads h
+           JOIN catalog_draft_versions v ON v.branch_id=h.branch_id AND v.revision=h.draft_revision
+           WHERE h.branch_id=$1`,
+          [ctx.branch],
+        )
+      ).rows[0];
+      assert.deepEqual([head.draft_revision, head.published_version], [3, 2]);
+      const wings = head.payload.products.find((p) => p.id === 'dish-00025');
+      assert.equal(wings.name.ru, 'Синтетические крылья');
+      assert.equal(wings.price_minor, '180000');
+      assert.equal(head.payload.content_reviewed, false);
     },
     { staticPrefix: '/backoffice', roles: true, stockV2: true, calculator: true },
   ));

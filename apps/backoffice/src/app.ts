@@ -348,6 +348,14 @@ const nomenclaturePage = new NomenclaturePage({
   can: (permission) => operations.data !== null && permitted(operations.data, permission),
   rights: (permission) => rightsText(operations.data, permission),
   menu: () => (menuDishesAvailable(operations.data) ? menuDishesPage : null),
+  // «Добавить в меню» (as in iiko): the draft of «Меню и цены» of the same branch, saved by its
+  // own model (revision check, catalog right), then linked with capabilities.menu_dishes_edit.
+  menuAdd: () =>
+    menuDishesEditable(operations.data) &&
+    model.state?.branch.id === operations.branch &&
+    model.payload
+      ? { catalog: model, execute: nomenclatureExecute }
+      : null,
 });
 // Lane bo-ui2 step 5 «Расстановка», only with capabilities.staff_assignment.
 const assignmentPage = new AssignmentPage({

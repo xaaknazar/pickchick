@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { DatabaseClient } from '@pickchick/database';
 import { BackofficeError as ErrorCode, parse } from './model.js';
+import { readItemMenu } from './menu-dishes.js';
 
 /**
  * «Номенклатура и техкарты» (owner 30.11.2026 and 01.12.2026: accounting exactly as iiko keeps
@@ -398,6 +399,8 @@ export async function readNomenclature(db: Db, branch: string, input: unknown, n
         .filter((i): i is ItemRow => Boolean(i))
         .map((i) => ({ id: i.id, name: i.name, type: i.type, deleted: i.deleted }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ru')),
+      // «Единое меню» (cloud 086): the products of the branch this dish is in the hall.
+      menu: item.type === 'DISH' ? await readItemMenu(db, branch, item.id) : null,
     };
   }
   return {

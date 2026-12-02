@@ -4,6 +4,9 @@
  * «Номенклатура» while GET branches/:id reports capabilities.menu_dishes; edited with
  * capabilities.menu_dishes_edit and nomenclature.write. Money is whole tiyn (numbers).
  */
+import { emptyProduct, type CatalogPayload, type Product } from './domain.js';
+import type { ItemMenu } from './nomenclature-model.js';
+
 type Data = Record<string, unknown>;
 const isObject = (v: unknown): v is Data =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -63,7 +66,8 @@ export type MenuDishes = {
   rows: MenuDishRow[];
   coverage: Record<MenuChannel, Coverage>;
   price_differences: number;
-  orphans: { catalog_key: string; channel: MenuChannel; link: MenuDish }[];
+  /** in_draft: a product «Добавить в меню» put in the draft; it joins the table on publication. */
+  orphans: { catalog_key: string; channel: MenuChannel; link: MenuDish; in_draft?: boolean }[];
   dishes: MenuDish[];
 };
 
@@ -200,9 +204,85 @@ export const linkCommand = (
 /** «Название · артикул» as the picker lists a dish. */
 export const dishLabel = (d: MenuDish) =>
   `${d.name ?? 'Удалённая позиция'}${d.num ? ' · ' + d.num : ''}`;
-/** The dishes the picker offers: a product takes a dish; an option a modifier or a dish. */
+/**
+ * The items the picker offers: a product takes a dish; an option a modifier, a dish or goods
+ * (an iiko modifier scheme may hold goods: the owner's ketchup and BBQ dips are goods).
+ */
+export const OPTION_TYPES: readonly string[] = ['MODIFIER', 'DISH', 'GOODS'];
 export const pickable = (dishes: readonly MenuDish[], option: boolean) =>
-  dishes.filter((d) => (option ? d.type === 'MODIFIER' || d.type === 'DISH' : d.type === 'DISH'));
+  dishes.filter((d) => (option ? OPTION_TYPES.includes(d.type ?? '') : d.type === 'DISH'));
 /** The dish a picker text names (the exact label), or null. */
 export const dishByLabel = (dishes: readonly MenuDish[], text: string) =>
   dishes.find((d) => dishLabel(d) === text.trim()) ?? null;
+
+// «Добавить в меню» (as in iiko, where a dish is the menu position) from a nomenclature card.
+
+/** iiko's wrapper dishes of the aggregators («Д …» Glovo, «Я …» Яндекс, «В …» Wolt). */
+export const isWrapperName = (name: string) => /^(Д|Я|В)\s/.test(name.trim());
+type MenuItem = {
+  id: string;
+  type: string;
+  name: string;
+  num: string;
+  sale_price_minor: string;
+  deleted: boolean;
+};
+/**
+ * The card offers «Добавить в меню»: a live hall dish (not an aggregator's wrapper) that no
+ * product of the menu or of its draft is linked to in the hall. Null menu = before 086.
+ */
+export const menuAddable = (item: MenuItem, menu: ItemMenu | null | undefined) =>
+  Boolean(menu) &&
+  item.type === 'DISH' &&
+  !item.deleted &&
+  !isWrapperName(item.name) &&
+  !menu!.hall.some((h) => h.published || h.in_draft);
+const SKU = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/**
+ * The product «Добавить в меню» puts in the draft: the blank product of «Добавить позицию» with
+ * the name and the sale price of the dish, the category the manager picked, shown in the menu
+ * once published. Id `dish-<артикул>` and the артикул of the dish when free. A product of the
+ * draft with that id and name that is not published yet is the one an earlier try added: it is
+ * returned as is (`existing`), so a retry only links it.
+ */
+export function menuProduct(
+  payload: CatalogPayload,
+  item: MenuItem,
+  category: string,
+  published: ReadonlySet<string>,
+): { product: Product; existing: boolean } {
+  const base = /^[A-Za-z0-9-]{1,30}$/.test(item.num)
+    ? `dish-${item.num.toLowerCase()}`
+    : `dish-${item.id.slice(0, 8).toLowerCase()}`;
+  const ids = new Set(payload.products.map((p) => p.id));
+  for (let n = 1; n < 100; n += 1) {
+    const id = n === 1 ? base : `${base}-${n}`;
+    const same = payload.products.find((p) => p.id === id);
+    if (same && !published.has(id) && same.name.ru === item.name)
+      return { product: same, existing: true };
+    if (ids.has(id)) continue;
+    const skus = new Set(payload.products.map((p) => p.sku));
+    let sku = SKU.test(item.num) ? item.num : id.toUpperCase();
+    for (let k = 2; skus.has(sku); k += 1) sku = `${SKU.test(item.num) ? item.num : id}-${k}`;
+    return {
+      product: {
+        ...emptyProduct(payload),
+        id,
+        sku,
+        name: { ru: item.name, kk: '' },
+        category_id: category,
+        price_minor: item.sale_price_minor,
+        available: true,
+      },
+      existing: false,
+    };
+  }
+  throw new Error('Не удалось подобрать ID позиции меню.');
+}
+/** Links in the hall the draft product «Добавить в меню» saved (menu_dish_draft_link). */
+export const draftLinkCommand = (key: string, item: string, revision: number) => ({
+  type: 'menu_dish_draft_link',
+  catalog_key: key,
+  item_id: item,
+  expected_draft_revision: revision,
+});
