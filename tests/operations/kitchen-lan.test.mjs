@@ -1833,6 +1833,25 @@ test('PowerShell: the LAN script functions against synthetic gateways; their fil
         'gateway-paired-off.json',
         { format: 'clients', clients: { kitchen: 1, display: 1, pos: 2 }, anyAddress: true },
       ],
+      // A new point server (main-desk installer): no clients yet, then its first kitchen.
+      [
+        'gateway-server-only.json',
+        {
+          format: 'clients',
+          clients: { kitchen: 0, display: 0, pos: 0 },
+          anyAddress: true,
+          posPairing: true,
+        },
+      ],
+      [
+        'gateway-server-first-kitchen.json',
+        {
+          format: 'clients',
+          clients: { kitchen: 1, display: 0, pos: 0 },
+          anyAddress: true,
+          posPairing: true,
+        },
+      ],
     ]) {
       const check = spawnSync(process.execPath, [gateway, '--check', join(out, file)], {
         encoding: 'utf8',
