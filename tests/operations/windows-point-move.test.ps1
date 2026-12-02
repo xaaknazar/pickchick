@@ -16,6 +16,7 @@ function Throws([scriptblock]$Block, [string]$Pattern, [string]$Name) {
 }
 
 . $tool
+trap { Write-Output ('UNHANDLED: ' + $_.Exception.Message + "`n" + $_.ScriptStackTrace); exit 2 }
 
 if ($Unit) {
     $dir = Join-Path ([IO.Path]::GetTempPath()) ('pcmove-' + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Path $dir
