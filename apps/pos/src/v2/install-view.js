@@ -31,6 +31,7 @@ const UNAVAILABLE = 'Облако PickChick сейчас не отвечает. 
 export function showInstall(root, config, back, api = globalThis.pickchickPosInstall) {
   let symbols = '',
     busy = false,
+    installing = false,
     point = null;
   const screen = element('div', 'pairing install');
   screen.setAttribute('data-pos', '1');
@@ -150,8 +151,9 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
       }
       if (answer?.ok === true && answer.started === true) {
         // The install runs in main; the screen follows it until the desk opens its PIN login.
-        install.hidden = true;
-        again.hidden = true;
+        // While the server installs, the point stays on screen without its buttons.
+        installing = true;
+        sync();
         await follow();
         return;
       }
@@ -164,7 +166,7 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
       );
       sync();
     });
-    result.append(install, again);
+    if (!installing) result.append(install, again);
   }
   async function follow() {
     for (;;) {
@@ -179,6 +181,7 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
       const text = typeof progress?.text === 'string' ? progress.text.slice(0, 300) : '';
       if (progress?.phase === 'failed') {
         busy = false;
+        installing = false;
         say(text || UNAVAILABLE, 'error');
         sync();
         return;
