@@ -288,8 +288,17 @@ log_parameter_max_length_on_error = 0
     $pgSid = ([Security.Principal.NTAccount]::new('NT SERVICE\PickChickPostgres')).Translate([Security.Principal.SecurityIdentifier]).Value
     Set-ServiceDirectoryAcl $pgRoot @{ 'S-1-5-19' = 'ReadAndExecute'; $pgSid = 'ReadAndExecute' }
     Set-ServiceDirectoryAcl $pgData @{ $pgSid = 'Modify' }
-    Start-Service -Name PickChickPostgres
-    (Get-Service PickChickPostgres).WaitForStatus('Running', [TimeSpan]::FromSeconds(40))
+    # pg_ctl gives the first start 30 s; on a fresh computer antivirus can read the new binaries longer.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Start-Service -Name PickChickPostgres
+            (Get-Service PickChickPostgres).WaitForStatus('Running', [TimeSpan]::FromSeconds(40))
+            break
+        } catch {
+            if ($attempt -ge 3) { throw }
+            Start-Sleep -Seconds 10
+        }
+    }
 
     # 5. Database at head: roles, migrations and service privileges in one helper.
     $installed = Invoke-Step $script:nodeExe @((Join-Path $script:toolsRoot 'infra\windows\point-server-install-db.mjs'), 'install', $script:toolsRoot, $branch, $pgData) 'database-install' 600 | ConvertFrom-Json
