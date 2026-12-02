@@ -1,4 +1,5 @@
 import { requestPinCredential } from './pin-login.js';
+import { showPairing } from './pairing-view.js';
 import { photoFor } from './photos.js';
 import { ReferenceView } from './reference-view.js';
 import { SaleView } from './sale-view.js';
@@ -50,6 +51,13 @@ try {
   root.textContent = 'Не удалось открыть кассу. Проверьте установку программы и перезапустите её.';
   root.className = 'startup-error';
   throw Error('POS_STARTUP_UNAVAILABLE');
+}
+// A desk on its own monoblock without a terminal yet links to its point by a back-office code
+// first (0.6.6). Main reloads the page into the PIN login once it is linked, so the till below
+// never starts on this page.
+if (config.pairing === true) {
+  showPairing(root, config);
+  await new Promise(() => {});
 }
 const renderer = new TemplateView(template, root);
 const reference = new ReferenceView(() => schedule());
