@@ -81,3 +81,14 @@ contextBridge.exposeInMainWorld('pickchickPosCustomer', {
       ipcRenderer.send('pickchick-pos:customer-v1', JSON.parse(json));
   },
 });
+
+// «Подключение кассы» of an unlinked desk (0.6.6): only the typed code crosses, as text. Main
+// checks it, finds the point server and answers {ok:true, name} or {ok:false, code, message,
+// retryAfter?}; then it reloads the page into the PIN login itself.
+contextBridge.exposeInMainWorld('pickchickPosPairing', {
+  pair: (code) =>
+    ipcRenderer.invoke('pickchick-pos:pairing-v1', {
+      operation: 'pair',
+      code: typeof code === 'string' ? code.slice(0, 64) : '',
+    }),
+});

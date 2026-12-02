@@ -23,6 +23,7 @@ import {
   validateCustomerView,
 } from './customer-display.mjs';
 import { createJournalStore, journalsSettled } from './journal.mjs';
+import { linkDesk, PAIRING_MESSAGES, PairingError, readLanKey } from './lan-pairing.mjs';
 import { createPrinter } from './printer.mjs';
 import {
   APP_URL,
@@ -264,6 +265,11 @@ else {
         if (error.code !== 'ENOENT') throw error;
       }
       config = validateConfig(config);
+      // A desk linked by code (0.6.6) proves itself with its own key; without it, it cannot start.
+      let lanKey = config.lanKey ? await readLanKey(profile) : undefined;
+      if (config.lanKey && !lanKey) throw new Error('INVALID_POS_CONFIG');
+      // No terminal yet: an unlinked monoblock shows «Подключение кассы» instead of the PIN login.
+      let pairing = config.terminalId === undefined;
       const journal = createJournalStore({ directory: join(profile, 'journal-v1') });
       // Self-update (docs/operations/desktop-updates.md): the installed Windows build with a
       // feed only. Nothing here may stop the desk from opening.
@@ -372,18 +378,80 @@ else {
       isolatedSession.webRequest.onBeforeRequest((details, callback) =>
         callback({ cancel: !isAllowedRendererURL(details.url) }),
       );
-      isolatedSession.protocol.handle(
-        'pickchick-pos',
+      const protocolHandler = () =>
         createProtocolHandler({
           assetDir: new URL('./renderer/', import.meta.url),
           config,
+          lanKey,
+          pairing,
           onSession: (value, sessionId) => journal.setSession(value, sessionId),
           // Which build this desk runs, for pos-sales-setup status (CR pos-2 section 1.1).
           clientVersion: desktopClientVersion(app.getVersion()),
           // Shown on the lock screen of a desk that sells (CR client-5).
           appVersion: desktopAppVersion(app.getVersion()),
-        }),
-      );
+        });
+      // Replaced once, when «Подключение кассы» links this desk to its point.
+      let handler = protocolHandler();
+      isolatedSession.protocol.handle('pickchick-pos', (request) => handler(request));
+      // «Подключение кассы» (lan-pairing.mjs): the renderer sends only the typed code; main finds
+      // the server, checks its proof, pairs, writes config.json and reloads into the PIN login.
+      let linking = false;
+      let retryUntil = 0;
+      ipcMain.handle('pickchick-pos:pairing-v1', async (event, message) => {
+        if (
+          !window ||
+          window.isDestroyed() ||
+          event.sender !== window.webContents ||
+          event.senderFrame !== window.webContents.mainFrame ||
+          event.senderFrame.url !== APP_URL
+        )
+          throw new Error('PAIRING_UNAVAILABLE');
+        const refuse = (code, retryAfter) => ({
+          ok: false,
+          code,
+          message: PAIRING_MESSAGES[code],
+          ...(retryAfter ? { retryAfter } : {}),
+        });
+        if (!pairing) return refuse('LINKED');
+        if (
+          !message ||
+          typeof message !== 'object' ||
+          Array.isArray(message) ||
+          Object.keys(message).length !== 2 ||
+          message.operation !== 'pair' ||
+          typeof message.code !== 'string' ||
+          message.code.length > 64
+        )
+          return refuse('INVALID_CODE');
+        if (linking) return refuse('BUSY');
+        // The edge counts code attempts per minute: no new search before its wait is over.
+        const wait = Math.ceil((retryUntil - Date.now()) / 1000);
+        if (wait > 0) return refuse('RATE_LIMITED', wait);
+        linking = true;
+        try {
+          const linked = await linkDesk({
+            profile,
+            configPath,
+            code: message.code,
+            validate: validateConfig,
+          });
+          config = linked.config;
+          lanKey = linked.lanKey;
+          pairing = false;
+          handler = protocolHandler();
+          // The renderer shows the success, then the desk opens its PIN login.
+          setTimeout(() => {
+            if (window && !window.isDestroyed()) void window.loadURL(APP_URL).catch(() => {});
+          }, 1500);
+          return { ok: true, name: linked.name };
+        } catch (error) {
+          if (!(error instanceof PairingError)) return refuse('SERVER_ERROR');
+          if (error.retryAfter) retryUntil = Date.now() + error.retryAfter * 1000;
+          return refuse(error.code, error.retryAfter);
+        } finally {
+          linking = false;
+        }
+      });
       // Customer display (second screen): own session, fixed assets only, no edge.
       const customerSession = session.fromPartition('pickchick-pos-customer-v1');
       customerSession.setPermissionRequestHandler((_contents, _permission, callback) =>

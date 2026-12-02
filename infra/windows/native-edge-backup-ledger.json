@@ -143,5 +143,10 @@
     "version": "029_edge_kaspi_pos.sql",
     "checksum": "edf0f0cbce196dc6601c5bcb2d9457ac2d43e12a51916d52d5cd6824f5339784",
     "scope": "edge"
+  },
+  {
+    "version": "030_edge_pos_pairing.sql",
+    "checksum": "fa68919a50255dfa5aa449401925c1715b4a05c0c85ab5ed35a4bf7c7708e344",
+    "scope": "edge"
   }
 ]

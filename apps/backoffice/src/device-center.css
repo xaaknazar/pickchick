@@ -14,6 +14,10 @@
 .device-heading p {
   margin: 0;
 }
+/* Up to five actions («Добавить кассу» included): wrap instead of running off a phone screen. */
+.device-heading > .op-actions {
+  flex-wrap: wrap;
+}
 .device-filters {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(180px, 260px);

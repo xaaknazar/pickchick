@@ -12,6 +12,10 @@ The script:
 - writes edgeHost, edgePort, edgeCertificatePem, terminalId and optionally printer into
   %APPDATA%\PickChickPOS\config.json, keeping the other keys (previous file kept as
   config.json.bak-<UTC>).
+A desk linked by a back-office code (PickChick POS 0.6.6, ADR-0020) has `lanKey: true` in its
+config and its own key in lan-key.json of the profile. The script keeps `lanKey` as it is and
+probes with that key, which the gateway knows from the edge (no IP entry is needed); it never
+makes, replaces or prints the key. Linking by code is the default; this script is the fallback.
 Configuring never changes autostart (the app installer turns it on; -Autostart On|Off changes it), never
 touches iiko, its files, services, autostart or printer settings, and needs no elevation.
 Rollback: restore config.json.bak-<UTC> (or remove edgeHost/edgeCertificatePem) and restart. #>
@@ -213,6 +217,16 @@ function Get-LanAutostart([string]$Name) {
 }
 # ---- End of shared LAN client helpers ----
 
+function Get-PosLanKey([string]$Path) {
+    # The key PickChick POS 0.6.6 made when the desk was linked by a code (apps/pos-desktop
+    # lan-pairing.mjs readLanKey: format pickchick-pos-lan-key-v1). Read only, never printed.
+    if(-not [IO.File]::Exists($Path)) {throw 'POS_LAN_KEY_MISSING: config.json has lanKey: true but lan-key.json is missing; restore the profile or link the desk by a new code.'}
+    $value=ConvertFrom-LanJsonObject ([IO.File]::ReadAllBytes($Path)) 1024
+    $names=@($value.PSObject.Properties.Name)
+    if($names -cnotcontains 'format' -or $names -cnotcontains 'key' -or $value.format -cne 'pickchick-pos-lan-key-v1' -or $value.key -isnot [string] -or $value.key -cnotmatch '\A[A-Za-z0-9_-]{43}\z') {throw "POS_LAN_KEY_INVALID: $Path"}
+    return $value.key
+}
+
 function New-PosPrinter([string]$Queue,[string]$Address,[int]$Port,[bool]$Kick) {
     # The `printer` key of apps/pos-desktop/printer.mjs validatePrinter; none: keep the config's.
     if($Queue -and $Address) {throw 'POS_PRINTER_INVALID: choose either -PrinterQueue or -PrinterAddress.'}
@@ -231,8 +245,9 @@ function New-PosPrinter([string]$Queue,[string]$Address,[int]$Port,[bool]$Kick) 
 }
 function New-PosClientConfig($Existing,$Public,[guid]$TerminalId,$Printer,[switch]$Replace) {
     # Keys of apps/pos-desktop/protocol.mjs validateConfig. The desk's terminalId binds its
-    # command journal; it changes only with -Replace.
-    $allowed=@('edgePort','branchLabel','categories','terminalId','pinLength','edgeHost','edgeCertificatePem','printer')
+    # command journal; it changes only with -Replace. lanKey (only true) is written by the app when
+    # the desk is linked by a code and is kept untouched.
+    $allowed=@('edgePort','branchLabel','categories','terminalId','pinLength','edgeHost','edgeCertificatePem','lanKey','printer')
     $config=[ordered]@{}
     if($null -ne $Existing) {
         foreach($property in $Existing.PSObject.Properties) {
@@ -245,6 +260,7 @@ function New-PosClientConfig($Existing,$Public,[guid]$TerminalId,$Printer,[switc
         if($config.Contains('terminalId') -and $config.terminalId -ne $id -and -not $Replace) {throw 'POS_TERMINAL_CHANGE: the config has another terminalId (its unsent journal stays bound to it); rerun with -Replace only if this desk really changes terminal.'}
         $config.terminalId=$id
     } elseif(-not $config.Contains('terminalId')) {throw 'POS_TERMINAL_REQUIRED: -TerminalId (this desk''s terminal UUID) is required for PIN login.'}
+    if($config.Contains('lanKey') -and ($config.lanKey -isnot [bool] -or -not $config.lanKey)) {throw 'POS_CONFIG_INVALID: lanKey.'}
     if($config.terminalId -isnot [string] -or $config.terminalId -notmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z') {throw 'POS_CONFIG_INVALID: terminalId.'}
     $config.edgeHost=$Public.edgeHost
     $config.edgePort=$Public.edgePort
@@ -272,14 +288,19 @@ if($null -ne $printer -and $printer.mode -ceq 'windows-driver' -and -not (Get-Pr
 $public=Read-LanPublicConfig ([IO.File]::ReadAllBytes($PublicConfig))
 $certificate=Get-LanCertificate $public.edgeCertificatePem
 Assert-LanCertificate $certificate $CertificateSha256 $public.edgeHost (Get-Date)
-$probe=Test-LanClientProfile $public.edgeHost $public.edgePort $certificate.Sha256 'pos'
 $existing=$null
 if([IO.File]::Exists($configPath)) {$existing=ConvertFrom-LanJsonObject ([IO.File]::ReadAllBytes($configPath)) 64000}
 $config=New-PosClientConfig $existing $public $TerminalId $printer -Replace:$Replace
+$deskKey=''
+if($config.Contains('lanKey')) {
+    if($version -lt [version]'0.6.6') {throw "POS_APP_TOO_OLD: config.json has lanKey (a desk linked by code), which needs PickChick POS 0.6.6 or later; $version is installed."}
+    $deskKey=Get-PosLanKey (Join-Path $profileDir 'lan-key.json')
+}
+$probe=Test-LanClientProfile $public.edgeHost $public.edgePort $certificate.Sha256 'pos' -LanKey $deskKey
 Write-LanJsonFile $configPath ($config | ConvertTo-Json -Depth 5 -Compress) $stamp
 $written=ConvertFrom-LanJsonObject ([IO.File]::ReadAllBytes($configPath)) 64000
-if($written.edgeHost -cne $public.edgeHost -or $written.edgePort -ne $public.edgePort -or $written.edgeCertificatePem -cne $public.edgeCertificatePem -or $written.terminalId -cne $config.terminalId) {throw 'POS_CONFIG_WRITE_FAILED'}
+if($written.edgeHost -cne $public.edgeHost -or $written.edgePort -ne $public.edgePort -or $written.edgeCertificatePem -cne $public.edgeCertificatePem -or $written.terminalId -cne $config.terminalId -or ($config.Contains('lanKey') -and $written.lanKey -ne $true)) {throw 'POS_CONFIG_WRITE_FAILED'}
 if(@(Get-Process -Name 'iiko*' -ErrorAction SilentlyContinue).Count) {Write-Output 'iiko is running on this desk; it was not changed.'}
-Write-Output ('POS_CLIENT_CONFIGURED profile='+$probe.Profile+' app='+$version+' terminalId='+$config.terminalId+' printer='+$(if($config.Contains('printer')){$config.printer.mode}else{'none'})+' certificateSha256='+$certificate.Sha256)
+Write-Output ('POS_CLIENT_CONFIGURED profile='+$probe.Profile+' app='+$version+' terminalId='+$config.terminalId+' printer='+$(if($config.Contains('printer')){$config.printer.mode}else{'none'})+' lanKey='+$(if($deskKey){'kept'}else{'none'})+' certificateSha256='+$certificate.Sha256)
 Write-Output ('Config: '+$configPath+'. Restart PickChick POS to apply it; the unsent command journal is kept.')
 Write-Output ('Autostart: '+$(if(Get-LanAutostart 'PickChickPOS'){'ON'}else{'OFF'})+' (the app installer turns it on; -Autostart Off lasts until the next install).')

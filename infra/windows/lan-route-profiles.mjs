@@ -16,6 +16,19 @@ const base = '/edge/v1/fulfillment';
 
 export const PROFILE_NAMES = Object.freeze(['kitchen', 'display', 'pos']);
 
+/**
+ * «Подключение кассы» (02.12.2026): with `posPairing` on, a monoblock the gateway does not know
+ * yet (no listed address, no key) reaches exactly these two routes and nothing else. The first
+ * one gets the SHA-256 of the gateway's certificate from the gateway itself.
+ */
+export const POS_PAIR_PROOF_PATH = '/edge/v1/terminals/pos/proof';
+export const POS_PAIR_PATH = '/edge/v1/terminals/pos/pair';
+export const POS_LAN_KEYS_PATH = '/edge/v1/terminals/pos/lan-keys';
+export const LAN_CERTIFICATE_HEADER = 'x-pickchick-lan-certificate-sha256';
+export function allowedPairingRoute(method, raw) {
+  return method === 'POST' && (raw === POS_PAIR_PROOF_PATH || raw === POS_PAIR_PATH);
+}
+
 /** The raw request target as the client sent it, only when it is already normalized. */
 function target(raw) {
   if (typeof raw !== 'string' || /[%#\\]/.test(raw) || !raw.startsWith('/')) return null;
@@ -193,6 +206,16 @@ export const PROFILES = Object.freeze({
     bodyLimit: () => 2048,
     bodyless: Object.freeze([]),
     responseLimit: 3 * 1024 * 1024,
+    rawJson: false,
+    mediaLimit: 0,
+  }),
+  /** Not a client profile (never in clients[]): what an unknown monoblock gets, see above. */
+  pairing: Object.freeze({
+    allows: allowedPairingRoute,
+    headers: Object.freeze([]),
+    bodyLimit: () => 2048,
+    bodyless: Object.freeze([]),
+    responseLimit: 16384,
     rawJson: false,
     mediaLimit: 0,
   }),

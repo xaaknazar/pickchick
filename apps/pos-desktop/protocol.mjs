@@ -5,6 +5,7 @@ import { request as requestHttps } from 'node:https';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { connect as connectTls } from 'node:tls';
+import { createLanLink, LAN_KEY } from './lan-pairing.mjs';
 import { MENU_ASSETS } from './menu-assets.mjs';
 import { validatePrinter } from './printer.mjs';
 
@@ -235,10 +236,16 @@ export function isAllowedRendererURL(value) {
  * branch server at a private IPv4 and its one pinned certificate, which must name that IP and be
  * valid now. Same rules as apps/kitchen/server.mjs validateUpstream. Both keys absent: loopback,
  * exactly as before. Never sent to the renderer.
+ *
+ * `lanKey: true` (a desk linked by code, 0.6.6, lan-pairing.mjs): the desk sends its own LAN key
+ * (lan-key.json of the profile) and the certificate is pinned by its SHA-256, so it need not name
+ * edgeHost: the server may get another IPv4 from the router and edgeHost is only the first
+ * address to try. Same rule as the kitchen's lanKey.
  */
-export function validateUpstream({ edgeHost, edgeCertificatePem } = {}) {
-  if (edgeHost === undefined && edgeCertificatePem === undefined) return {};
+export function validateUpstream({ edgeHost, edgeCertificatePem, lanKey } = {}) {
+  if (edgeHost === undefined && edgeCertificatePem === undefined && lanKey === undefined) return {};
   try {
+    if (lanKey !== undefined && lanKey !== true) throw new Error();
     if (typeof edgeHost !== 'string' || isIP(edgeHost) !== 4) throw new Error();
     const [a, b] = edgeHost.split('.').map(Number);
     if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)))
@@ -254,12 +261,12 @@ export function validateUpstream({ edgeHost, edgeCertificatePem } = {}) {
       throw new Error();
     const certificate = new X509Certificate(pem);
     if (
-      certificate.checkIP(edgeHost) !== edgeHost ||
+      (lanKey !== true && certificate.checkIP(edgeHost) !== edgeHost) ||
       Date.parse(certificate.validFrom) > Date.now() ||
       Date.parse(certificate.validTo) <= Date.now()
     )
       throw new Error();
-    return { edgeHost, edgeCertificatePem: pem + '\n' };
+    return { edgeHost, edgeCertificatePem: pem + '\n', ...(lanKey ? { lanKey } : {}) };
   } catch {
     throw new Error('INVALID_POS_CONFIG');
   }
@@ -280,6 +287,7 @@ export function validateConfig(value = {}) {
           'pinLength',
           'edgeHost',
           'edgeCertificatePem',
+          'lanKey',
           'printer',
           'customerDisplay',
         ].includes(key),
@@ -311,7 +319,9 @@ export function validateConfig(value = {}) {
     // 6 only after every staff PIN of the branch was re-enrolled with 6 digits (6.5).
     (pinLength !== undefined && pinLength !== 4 && pinLength !== 6) ||
     // false turns the guest's second screen off; it is on whenever a second display exists.
-    (value.customerDisplay !== undefined && typeof value.customerDisplay !== 'boolean')
+    (value.customerDisplay !== undefined && typeof value.customerDisplay !== 'boolean') ||
+    // A desk linked by code always has its terminal.
+    (upstream.lanKey && terminalId === undefined)
   )
     throw new Error('INVALID_POS_CONFIG');
   for (const [id, label] of Object.entries(categories)) {
@@ -389,11 +399,21 @@ function pinnedRequest({ edgeHost, edgePort, edgeCertificatePem }, path, init, d
 /**
  * The one way this desk reaches its edge: `(path, init) => Response`. Without edgeHost it is
  * plain HTTP to 127.0.0.1:edgePort through fetchImpl, byte for byte as before; with edgeHost it is
- * pinned HTTPS only, and fetchImpl is never used (no fallback to HTTP).
+ * pinned HTTPS only, and fetchImpl is never used (no fallback to HTTP). With `lanKey: true` (a desk
+ * linked by code) every request carries the desk's key `lanKey` and the certificate is pinned by
+ * SHA-256, the server found again in the subnet when it moves (lan-pairing.mjs createLanLink;
+ * `lanSearch` overrides its search options in tests).
  */
-export function createEdgeTransport(settings, { fetchImpl = globalThis.fetch, dial } = {}) {
+export function createEdgeTransport(
+  settings,
+  { fetchImpl = globalThis.fetch, dial, lanKey, lanSearch } = {},
+) {
   if (!settings.edgeHost)
     return (path, init) => fetchImpl(`http://127.0.0.1:${settings.edgePort}${path}`, init);
+  if (settings.lanKey) {
+    const link = createLanLink(settings, { ...lanSearch, lanKey, dial });
+    return (path, init) => link.request(path, init);
+  }
   return (path, init) => pinnedRequest(settings, path, init, dial);
 }
 
@@ -429,7 +449,10 @@ function json(status, value) {
  *  Routes match apps/pos/server.mjs; this adapter changes transport only.
  *  `clientVersion` (desktopClientVersion of the app) is added to GET pos/config only.
  *  `appVersion` (desktopAppVersion of the app) is published in /config.json.
- *  `dial` is for tests of the pinned remote edge only (see createEdgeTransport). */
+ *  `lanKey` is the desk's own key, required exactly when the config has `lanKey: true`.
+ *  `pairing: true` (a desk without a terminal yet) makes /config.json say so: the renderer then
+ *  shows «Подключение кассы» instead of the PIN login.
+ *  `dial` and `lanSearch` are for tests of the pinned remote edge only (see createEdgeTransport). */
 export function createProtocolHandler({
   assetDir,
   config = {},
@@ -438,10 +461,20 @@ export function createProtocolHandler({
   onSession = () => {},
   clientVersion,
   appVersion,
+  lanKey,
+  pairing = false,
   dial,
+  lanSearch,
 }) {
   const settings = validateConfig(config);
-  const edge = createEdgeTransport(settings, { fetchImpl, dial });
+  if (
+    (settings.lanKey
+      ? typeof lanKey !== 'string' || !LAN_KEY.test(lanKey)
+      : lanKey !== undefined) ||
+    typeof pairing !== 'boolean'
+  )
+    throw new Error('INVALID_POS_CONFIG');
+  const edge = createEdgeTransport(settings, { fetchImpl, dial, lanKey, lanSearch });
   if (
     clientVersion !== undefined &&
     (typeof clientVersion !== 'string' || !CLIENT_VERSION.test(clientVersion))
@@ -559,6 +592,7 @@ export function createProtocolHandler({
     if (request.method !== 'GET') return json(405, { code: 'INVALID_REQUEST' });
     if (path === '/config.json')
       return json(200, {
+        ...(pairing ? { pairing: true } : {}),
         branchLabel: settings.branchLabel,
         categories: settings.categories,
         ...(settings.terminalId ? { terminalId: settings.terminalId } : {}),

@@ -193,6 +193,8 @@ const CUTOVER_EDGE = {
     '684ffa9c5265d32fd3c33e6190ca3126c83c5cb47974aa274cf198fc905d0abf',
   // ADR-0017: the Kaspi Smart POS link and attempts, applied only after 028.
   '029_edge_kaspi_pos.sql': 'edf0f0cbce196dc6601c5bcb2d9457ac2d43e12a51916d52d5cd6824f5339784',
+  // «Подключение кассы» (owner, 02.12.2026): registry mode 'pos', applied only after 029.
+  '030_edge_pos_pairing.sql': 'fa68919a50255dfa5aa449401925c1715b4a05c0c85ab5ed35a4bf7c7708e344',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {

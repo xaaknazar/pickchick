@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createPool, transaction } from '@pickchick/database';
 import {
@@ -9,7 +9,12 @@ import {
   exchangeTerminalAccess,
   provisionStaff,
   authenticateStaff,
+  authenticateManagedTerminal,
+  loginStaffPin,
+  posPairProof,
+  setStaffPin,
 } from '@pickchick/local-orders';
+import { staffAuth } from '../helpers/orders.mjs';
 import { createEdge } from '../../services/edge/dist/index.js';
 import { fixture } from '../../packages/edge-fulfillment/tests/fixture.mjs';
 import { terminalAccessGrants } from '../../infra/windows/terminal-access-grants.mjs';
@@ -1058,4 +1063,129 @@ test('only authenticated screen checks record presence and revoked generations s
     });
     await access.receive(revoke.command);
     assert.deepEqual(await access.observations(), []);
+  }));
+
+// «Подключение кассы» (02.12.2026): a desk code admits a monoblock to the LAN gateway by its own
+// key and creates a legacy desk terminal; it never becomes a screen key.
+test('desk code: proof binds the certificate, one-use pair stores only the LAN key hash, desk signs in by PIN without a screen key, a desk code is no screen code, revoke closes the gateway', async () =>
+  fixture(async (ctx) => {
+    const access = repo(ctx);
+    const desk = make(ctx, { mode: 'pos', name: 'Касса 2' });
+    const screen = make(ctx);
+    assert.equal(await access.receive(desk.command), 'applied');
+    assert.equal(await access.receive(screen.command), 'applied');
+    const terminal = (
+      await ctx.pool.query('SELECT active,device_access_managed FROM local_terminals WHERE id=$1', [
+        desk.command.terminalId,
+      ])
+    ).rows[0];
+    assert.deepEqual(terminal, { active: false, device_access_managed: false });
+
+    // Proof: one per desk code waiting here, bound to the certificate and the nonce.
+    const cert = 'c'.repeat(64),
+      nonce = 'd'.repeat(64);
+    const { proofs } = await access.posProof({ nonce }, cert);
+    assert.deepEqual(proofs, [posPairProof(terminalHash(desk.code), cert, nonce)]);
+    assert.notEqual(proofs[0], posPairProof(terminalHash(desk.code), 'e'.repeat(64), nonce));
+    assert.notEqual(proofs[0], posPairProof(terminalHash(screen.code), cert, nonce));
+    await rejects(access.posProof({ nonce }, ''), 'INVALID_REQUEST');
+    await rejects(access.posProof({ nonce: 'x' }, cert), 'INVALID_REQUEST');
+
+    // A desk code is not a screen code and a screen code is not a desk code.
+    await rejects(access.pair({ code: desk.code }), 'UNAUTHORIZED');
+    await rejects(access.pair({ code: desk.code, mode: 'pos' }), 'UNAUTHORIZED');
+    const lanKey = randomBytes(32).toString('base64url');
+    const lanKeySha256 = createHash('sha256').update(lanKey).digest('hex');
+    await rejects(access.posPair({ code: screen.code, lanKeySha256 }), 'UNAUTHORIZED');
+
+    const results = await Promise.allSettled([
+      access.posPair({ code: desk.code.match(/.{4}/g).join('-').toUpperCase(), lanKeySha256 }),
+      access.posPair({ code: desk.code, lanKeySha256 }),
+    ]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1, 'one use');
+    const credential = results.find((r) => r.status === 'fulfilled').value;
+    assert.deepEqual(credential, {
+      terminalId: desk.command.terminalId,
+      branchId: ctx.scope.branchId,
+      name: 'Касса 2',
+    });
+    assert.deepEqual((await access.posLanKeys()).keys, [lanKeySha256]);
+    assert.deepEqual((await access.posProof({ nonce }, cert)).proofs, [], 'no code waits now');
+    assert.equal(
+      (await access.receipts()).find((r) => r.commandId === desk.command.commandId).state,
+      'paired',
+    );
+    const stored = JSON.stringify(
+      (await ctx.pool.query('SELECT * FROM terminal_access_registry')).rows,
+    );
+    assert.ok(!stored.includes(lanKey) && !stored.includes(desk.code));
+
+    // The key of a desk is never a screen key; the desk is a legacy terminal for PIN login.
+    await rejects(
+      access.session({ id: desk.command.terminalId, key: lanKeySha256 }),
+      'UNAUTHORIZED',
+    );
+    await transaction(ctx.pool, async (db) => {
+      assert.equal(
+        await authenticateManagedTerminal(db, ctx.scope.branchId, {
+          id: desk.command.terminalId,
+          key: '',
+        }),
+        null,
+      );
+    });
+    const setup = {
+      staff_id: randomUUID(),
+      terminal_id: desk.command.terminalId,
+      name: 'Синтетический кассир',
+      role: 'cashier',
+    };
+    await setStaffPin(
+      ctx.pool,
+      ctx.scope.branchId,
+      staffAuth(await provisionStaff(ctx.pool, ctx.scope.branchId, setup)),
+      '4821',
+    );
+    const session = await loginStaffPin(ctx.pool, ctx.scope.branchId, {
+      pin: '4821',
+      terminal_id: desk.command.terminalId,
+    });
+    assert.equal(session.terminal_id, desk.command.terminalId);
+
+    // A second desk cannot reuse the same LAN key.
+    const other = make(ctx, { mode: 'pos', name: 'Касса 3' });
+    assert.equal(await access.receive(other.command), 'applied');
+    await rejects(access.posPair({ code: other.code, lanKeySha256 }), 'UNAUTHORIZED');
+
+    // Revoke: the gateway list drops the key and the desk terminal is off.
+    assert.equal(
+      await access.receive({
+        ...desk.command,
+        commandId: randomUUID(),
+        generation: 2,
+        action: 'revoke',
+        codeHash: null,
+      }),
+      'applied',
+    );
+    assert.deepEqual((await access.posLanKeys()).keys, []);
+    assert.equal(
+      (
+        await ctx.pool.query('SELECT active FROM local_terminals WHERE id=$1', [
+          desk.command.terminalId,
+        ])
+      ).rows[0].active,
+      false,
+    );
+  }));
+
+test('desk code: an expired code pairs nothing and is reported expired', async () =>
+  fixture(async (ctx) => {
+    const access = repo(ctx);
+    const desk = make(ctx, { mode: 'pos', name: 'Касса', ...ticketWindow(Date.now() - 600001) });
+    assert.equal(await access.receive(desk.command), 'expired');
+    const lanKeySha256 = 'f'.repeat(64);
+    await rejects(access.posPair({ code: desk.code, lanKeySha256 }), 'UNAUTHORIZED');
+    assert.deepEqual((await access.posProof({ nonce: 'a'.repeat(64) }, 'b'.repeat(64))).proofs, []);
+    assert.deepEqual((await access.posLanKeys()).keys, []);
   }));
