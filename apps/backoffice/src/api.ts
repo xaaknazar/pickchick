@@ -722,6 +722,8 @@ const reasons: Record<string, string> = {
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:
     'Сервер точки нужно обновить. После обновления код для кассы можно будет получить здесь же.',
+  EDGE_UNAVAILABLE:
+    'На точке нет подключённого сервера. Сначала должна работать основная касса точки: она включена и на связи с облаком. Потом повторите.',
 };
 export const reasonMessage = (reason: string | undefined) =>
   reason === undefined ? undefined : reasons[reason];

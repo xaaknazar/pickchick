@@ -663,6 +663,20 @@ test('actual HTTP controller + BO proxy preserves auth, exact routes and secret-
       const deskIssued = await request('/pairing-codes', desk());
       assert.equal(deskIssued.status, 201);
       assert.match((await deskIssued.json()).code, /^([a-f0-9]{4}-){7}[a-f0-9]{4}$/);
+      // No active point server: 503 with a reason the cabinet names («Сначала основная касса»).
+      await c.cloud.pool.query(
+        'UPDATE fulfillment_transport_bindings SET active=false WHERE branch_id=$1',
+        [c.branch],
+      );
+      const serverless = await request('/pairing-codes', desk());
+      assert.equal(serverless.status, 503);
+      const unavailable = await serverless.json();
+      assert.equal(unavailable.code, 'SERVICE_UNAVAILABLE');
+      assert.deepEqual(unavailable.error, { code: 'EDGE_UNAVAILABLE' });
+      await c.cloud.pool.query(
+        'UPDATE fulfillment_transport_bindings SET active=true WHERE branch_id=$1',
+        [c.branch],
+      );
       await grantBackoffice(c.cloud.pool, c.manager.actor_id, c.branch, 'analyst');
       const denied = await request('/pairing-codes', c.body());
       assert.equal(denied.status, 403);

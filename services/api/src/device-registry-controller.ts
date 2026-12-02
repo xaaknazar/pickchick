@@ -66,13 +66,17 @@ export function kioskPairingOptions(
   };
 }
 
-async function run<T>(fn: () => Promise<T>) {
+async function run<T>(fn: () => Promise<T>, issuing = false) {
   try {
     return await fn();
   } catch (error) {
     // «Сервер точки нужно обновить»: 409 CONFLICT with the precise reason for the back office.
     if (error instanceof DeviceAccessError && error.code === 'EDGE_UPDATE_REQUIRED')
       throw new BackofficeReasonException('CONFLICT', 'EDGE_UPDATE_REQUIRED');
+    // A code the manager asked for, with no active point server: 503 plus a reason the cabinet
+    // can name. Other routes (the device exchange among them) keep the plain envelope.
+    if (issuing && error instanceof DeviceAccessError && error.code === 'EDGE_UNAVAILABLE')
+      throw new BackofficeReasonException('SERVICE_UNAVAILABLE', 'EDGE_UNAVAILABLE');
     if (
       error instanceof BackofficeError ||
       error instanceof DeviceAccessError ||
@@ -176,7 +180,7 @@ export class DeviceRegistryController {
     @Body() body: unknown,
     @Headers('authorization') auth?: string,
   ) {
-    return run(() => this.service.issue(this.token(auth), branch, bounded(body)));
+    return run(() => this.service.issue(this.token(auth), branch, bounded(body)), true);
   }
   @Post('kiosk-pairing')
   @HttpCode(201)
@@ -207,7 +211,7 @@ export class DeviceRegistryController {
     @Body() body: unknown,
     @Headers('authorization') auth?: string,
   ) {
-    return run(() => this.service.issueKitchenReset(this.token(auth), branch, bounded(body)));
+    return run(() => this.service.issueKitchenReset(this.token(auth), branch, bounded(body)), true);
   }
   @Post('revoke')
   @HttpCode(202)

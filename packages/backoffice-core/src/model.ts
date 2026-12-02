@@ -75,6 +75,8 @@ export const BackofficeErrorReasonSchema = z.enum([
   'KIOSK_BRANCH_VERSION',
   // «Добавить кассу» (DeviceAccessError in device-registry.ts, owner 02.12.2026).
   'EDGE_UPDATE_REQUIRED',
+  // No active point server for a desk code or a kitchen password reset.
+  'EDGE_UNAVAILABLE',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {
