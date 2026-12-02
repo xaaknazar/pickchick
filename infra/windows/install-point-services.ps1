@@ -229,7 +229,7 @@ foreach ($port in @(43100, 43110)) {
 }
 foreach ($tool in @($ssh, $keygen)) {
     if (-not (Test-Path -LiteralPath $tool -PathType Leaf) -or (Get-AuthenticodeSignature -LiteralPath $tool).Status -ne 'Valid') {
-        throw 'The Windows OpenSSH client is missing. Settings, Apps, Optional features: add 'OpenSSH Client', then run the installation again.'
+        throw 'The Windows OpenSSH client is missing. Settings, Apps, Optional features: add ''OpenSSH Client'', then run the installation again.'
     }
 }
 
