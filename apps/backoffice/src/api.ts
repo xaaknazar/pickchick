@@ -737,6 +737,13 @@ const reasons: Record<string, string> = {
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:
     'Сервер точки нужно обновить. После обновления код для кассы можно будет получить здесь же.',
+  // «Установить кассу» (owner 02.12.2026): the code for the main register of a point.
+  POINT_INSTALL_DISABLED:
+    'Установка кассы по коду пока не включена на сервере. Сообщите владельцу.',
+  POINT_INSTALL_LIMIT:
+    'Слишком много неиспользованных кодов. Подождите 30 минут или используйте уже выданный код.',
+  POINT_INSTALL_ALREADY_ISSUED:
+    'Этот код уже выдан и больше не показывается. Нажмите «Установить кассу» ещё раз.',
 };
 export const reasonMessage = (reason: string | undefined) =>
   reason === undefined ? undefined : reasons[reason];

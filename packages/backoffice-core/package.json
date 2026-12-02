@@ -20,6 +20,10 @@
       "types": "./dist/model.d.ts",
       "default": "./dist/model.js"
     },
+    "./point-install": {
+      "types": "./dist/point-install.d.ts",
+      "default": "./dist/point-install.js"
+    },
     "./devices": {
       "types": "./dist/device-registry.d.ts",
       "default": "./dist/device-registry.js"
