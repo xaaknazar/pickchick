@@ -865,8 +865,9 @@ function Invoke-Import {
             try {
                 while (($n = $in.Read($buffer, 0, $buffer.Length)) -gt 0) { $null = $sha.TransformBlock($buffer, 0, $n, $null, 0); $out.Write($buffer, 0, $n) }
                 $null = $sha.TransformFinalBlock([byte[]]::new(0), 0, 0); $out.Flush($true)
+                $got = ConvertTo-Hex $sha.Hash
             } finally { $sha.Dispose(); $out.Dispose(); $in.Dispose() }
-            if ((ConvertTo-Hex $sha.Hash) -cne $i.sha256) { throw "BUNDLE_INVALID: bytes of $($i.path)" }
+            if ($got -cne $i.sha256) { throw "BUNDLE_INVALID: bytes of $($i.path)" }
         }
         # 3. Services exist before ACLs that name their service SIDs; all start disabled.
         foreach ($s in $record.services) { Register-MovedService $s $operator $head.sourceMachineSid; Compare-MovedService $s }
