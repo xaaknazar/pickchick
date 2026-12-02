@@ -85,6 +85,8 @@ export const BackofficeErrorReasonSchema = z.enum([
   'CHART_PAST_DATE',
   // «Добавить кассу» (DeviceAccessError in device-registry.ts, owner 02.12.2026).
   'EDGE_UPDATE_REQUIRED',
+  // No active point server for a desk code or a kitchen password reset.
+  'EDGE_UNAVAILABLE',
   // «Установить кассу» (point-install.ts, owner 02.12.2026).
   'POINT_INSTALL_DISABLED',
   'POINT_INSTALL_LIMIT',

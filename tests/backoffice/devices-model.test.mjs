@@ -398,4 +398,8 @@ test('a desk reads as «Касса» with the point server named plainly; an old
     message(new ApiError('CONFLICT', 409, 'EDGE_UPDATE_REQUIRED')),
     /^Сервер точки нужно обновить/,
   );
+  assert.match(
+    message(new ApiError('SERVICE_UNAVAILABLE', 503, 'EDGE_UNAVAILABLE')),
+    /^На точке нет подключённого сервера\. Сначала должна работать основная касса/,
+  );
 });
