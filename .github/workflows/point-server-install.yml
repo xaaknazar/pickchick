@@ -227,11 +227,12 @@ jobs:
           $acl = Get-Acl 'C:\ProgramData\PickChickPointKit\out'
           if (-not $acl.AreAccessRulesProtected) { throw 'status folder inherits access' }
           # Not provisioned yet, so /health/ready answers 503; its body still names the database.
-          try { $ready = Invoke-RestMethod -UseBasicParsing -Uri 'http://127.0.0.1:3101/health/ready' }
-          catch [Net.WebException] {
-            $reader = [IO.StreamReader]::new($_.Exception.Response.GetResponseStream())
-            try { $ready = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-          }
+          $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:3101/health/ready')
+          $request.Proxy = $null
+          try { $response = $request.GetResponse() } catch [Net.WebException] { $response = $_.Exception.Response }
+          $reader = [IO.StreamReader]::new($response.GetResponseStream())
+          try { $ready = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose(); $response.Dispose() }
+          Write-Host ($ready | ConvertTo-Json -Compress -Depth 4)
           if ($ready.dependencies.database -ne 'up') { throw 'edge database is not up' }
       - name: Phase logs of the register's bootstrap
         if: failure()
