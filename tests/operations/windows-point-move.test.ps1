@@ -215,3 +215,4 @@ if ($EndToEnd) {
 
 if ($script:failures) { Write-Output "$($script:failures) check(s) failed"; exit 1 }
 Write-Output 'all checks passed'
+exit 0
