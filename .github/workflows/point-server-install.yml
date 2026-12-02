@@ -232,7 +232,17 @@ jobs:
         if: failure()
         shell: powershell
         run: |
-          Get-ChildItem 'C:\ProgramData\PickChickPointKit' -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+          $logs = @(Get-ChildItem 'C:\ProgramData\PickChickPointKit' -Recurse -Filter '*.log' -ErrorAction SilentlyContinue)
+          $logs += @(Get-ChildItem 'C:\ProgramData\PickChick\EdgeTools\edge-0186902\private' -Filter '*.log' -ErrorAction SilentlyContinue)
+          $logs += @(Get-ChildItem 'C:\ProgramData\PickChick\Postgres\18\data\log' -File -ErrorAction SilentlyContinue)
+          $logs | ForEach-Object {
             Write-Host "===== $($_.FullName)"
             Get-Content -LiteralPath $_.FullName -Tail 120
           }
+          Write-Host '===== service events'
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddHours(-1) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -match 'PostgreSQL|PickChick' } | Select-Object -First 30 | ForEach-Object { Write-Host "$($_.TimeCreated) $($_.ProviderName): $($_.Message)" }
+          Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddHours(-1) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'PickChick' } | Select-Object -First 10 | ForEach-Object { Write-Host "$($_.TimeCreated): $($_.Message)" }
+          Write-Host '===== data folder access'
+          (Get-Acl 'C:\ProgramData\PickChick\Postgres\18\data' -ErrorAction SilentlyContinue).Access | ForEach-Object { Write-Host "$($_.IdentityReference) $($_.FileSystemRights) $($_.AccessControlType)" }
