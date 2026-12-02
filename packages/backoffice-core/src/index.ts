@@ -37,6 +37,13 @@ import {
 import { readCosting } from './costing.js';
 import { nomenclatureReady, readNomenclature } from './nomenclature.js';
 import { nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
+import {
+  isMenuQuery,
+  menuDishCommand,
+  menuDishesReady,
+  menuDishesWritable,
+  readMenuDishes,
+} from './menu-dishes.js';
 import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from './stock-v2.js';
 import { readSalesReport } from './sales-report.js';
 import { readKitchenSpeed } from './kitchen-speed.js';
@@ -127,6 +134,7 @@ export * from './station-plans.js';
 export * from './roles.js';
 export * from './costing.js';
 export * from './nomenclature.js';
+export * from './menu-dishes.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -834,6 +842,17 @@ export class Backoffice {
             : {}),
           // 02.12: the editor, once the owner gave the API role the write rights.
           ...(nomenclatureEdit ? { nomenclature_edit: true } : {}),
+          // «Единое меню» (02.12, cloud 086): read with 084 and 086, edit with the write rights.
+          ...(this.options.calculatorEnabled === true &&
+          (await nomenclatureReady(db)) &&
+          (await menuDishesReady(db))
+            ? {
+                menu_dishes: true,
+                ...(nomenclatureEdit && (await menuDishesWritable(db))
+                  ? { menu_dishes_edit: true }
+                  : {}),
+              }
+            : {}),
         },
       };
     });
@@ -878,6 +897,12 @@ export class Backoffice {
       // «Номенклатура и техкарты» (01.12, cloud 084): the iiko nomenclature with its cards.
       if (view === 'nomenclature' && this.options.calculatorEnabled === true) {
         requirePermission(actor.effective, 'finance.read', true);
+        // «Единое меню» (02.12, cloud 086): `{menu: 'dishes'}`, the menu against the dishes. It
+        // rides this view because the public gateway lists the views (no gateway release).
+        if (isMenuQuery(input)) {
+          if (!(await nomenclatureReady(db))) throw new ErrorCode('NOT_READY');
+          return readMenuDishes(db, branch, input, new Date());
+        }
         return readNomenclature(db, branch, input, new Date());
       }
       // «Скорость кухни» (owner 27.11): read only, every role reads.
@@ -1355,6 +1380,18 @@ export class Backoffice {
           const done = await nomenclatureCommand(db, branch, c, new Date(), (permission) =>
             can(actor.effective, permission, this.options.calculatorEnabled === true),
           );
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'menu_dish_link_save' || c.type === 'menu_dish_links_confirm') {
+          // «Единое меню» (menu-dishes.ts): 084 and 086 with their write rights.
+          if (
+            !(await nomenclatureReady(db)) ||
+            !(await menuDishesReady(db)) ||
+            !(await menuDishesWritable(db))
+          )
+            throw new ErrorCode('NOT_READY');
+          const done = await menuDishCommand(db, branch, actor.id, c, new Date());
           result = done.result;
           before = done.before;
           entity = done.entity;

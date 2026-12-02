@@ -55,7 +55,7 @@ const shown = (v: string) => v.replace('.', ',');
 const isReason = (error: unknown, reason: string) =>
   error instanceof ApiError && error.reason === reason;
 
-function dialog(title: string, sub: string, testId: string, wide = false) {
+export function dialog(title: string, sub: string, testId: string, wide = false) {
   const d = el('dialog', 'op-dialog dc-dialog' + (wide ? ' nm-dialog-wide' : '')),
     head = el('div', 'panel-head'),
     close = button(
@@ -83,7 +83,7 @@ function fieldset(legend: string, testId: string) {
   return f;
 }
 /** The error box, the reason field and the main button of a dialog. */
-function footer(
+export function footer(
   box: HTMLDialogElement,
   reasonText: string,
   label: string,

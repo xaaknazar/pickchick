@@ -236,7 +236,9 @@ export function allowedPath(path: string): boolean {
     const date = q.get('date');
     return (
       (search?.length ?? 0) <= 200 &&
-      [...q.keys()].every((k) => k === 'id' || k === 'date') &&
+      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes.
+      (q.get('menu') === null || (q.get('menu') === 'dishes' && [...q.keys()].length === 1)) &&
+      [...q.keys()].every((k) => k === 'id' || k === 'date' || k === 'menu') &&
       q.getAll('id').length <= 1 &&
       q.getAll('date').length <= 1 &&
       (id === null || new RegExp(`^${UUID}$`).test(id)) &&

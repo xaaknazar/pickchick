@@ -593,7 +593,8 @@ export async function migrateNomenclature(client, directory, { with083 = false }
     guard(r.scope === 'cloud' && files.includes(r.version), 'Unexpected migration ledger');
     guard(sha(await source(r.version)) === r.checksum, `Changed migration: ${r.version}`);
   }
-  const pending = files.filter((f) => !rows.some((r) => r.version === f));
+  // Later migrations (085 on) are not deploy-084's business: they have their own owner steps.
+  const pending = files.filter((f) => f <= MIGRATION && !rows.some((r) => r.version === f));
   guard(
     pending.at(-1) === MIGRATION &&
       pending.slice(0, -1).every((f) => TOLERATED_PENDING.includes(f)),

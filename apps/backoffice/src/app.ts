@@ -24,6 +24,8 @@ import { DiscountsPage } from './discounts.js';
 import { DISCOUNTS_SECTION } from './discounts-model.js';
 import { SupplyPage } from './supply.js';
 import { NomenclaturePage } from './nomenclature.js';
+import { MenuDishesPage } from './menu-dishes.js';
+import { menuDishes, menuDishesAvailable, menuDishesEditable } from './menu-dishes-model.js';
 import {
   NOMENCLATURE_SECTION,
   nomenclatureAvailable,
@@ -299,6 +301,28 @@ const supplyPage = new SupplyPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
 });
+/** One command of the nomenclature editors: null on success, otherwise the error. */
+const nomenclatureExecute = async (command: Record<string, unknown>, reason: string) => {
+  try {
+    if (await operations.execute(command, reason)) return null;
+    return operations.error ?? new ApiError('PENDING');
+  } catch (e) {
+    return e;
+  }
+};
+// «Меню и блюда» (owner 02.12.2026), inside «Номенклатура» with capabilities.menu_dishes.
+const menuDishesPage = new MenuDishesPage({
+  load: async () => {
+    const out = await operations.opsView('nomenclature', { menu: 'dishes' });
+    return menuDishes(out.value, out.branch);
+  },
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+  editable: () => menuDishesEditable(operations.data),
+  execute: nomenclatureExecute,
+  can: (permission) => operations.data !== null && permitted(operations.data, permission),
+  rights: (permission) => rightsText(operations.data, permission),
+});
 // «Номенклатура и техкарты» (owner 01.12.2026), only with capabilities.nomenclature.
 const nomenclaturePage = new NomenclaturePage({
   list: async (date) => {
@@ -323,6 +347,7 @@ const nomenclaturePage = new NomenclaturePage({
   },
   can: (permission) => operations.data !== null && permitted(operations.data, permission),
   rights: (permission) => rightsText(operations.data, permission),
+  menu: () => (menuDishesAvailable(operations.data) ? menuDishesPage : null),
 });
 // Lane bo-ui2 step 5 «Расстановка», only with capabilities.staff_assignment.
 const assignmentPage = new AssignmentPage({

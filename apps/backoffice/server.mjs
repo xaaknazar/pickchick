@@ -331,7 +331,9 @@ export const allowed = (method, path) => {
     const date = q.get('date');
     return (
       (search?.length ?? 0) <= 200 &&
-      [...q.keys()].every((k) => k === 'id' || k === 'date') &&
+      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes.
+      (q.get('menu') === null || (q.get('menu') === 'dishes' && [...q.keys()].length === 1)) &&
+      [...q.keys()].every((k) => k === 'id' || k === 'date' || k === 'menu') &&
       q.getAll('id').length <= 1 &&
       q.getAll('date').length <= 1 &&
       (id === null || new RegExp(`^${UUID}$`, 'i').test(id)) &&
@@ -547,6 +549,8 @@ const assets = new Map([
     'nomenclature',
     'nomenclature-model',
     'nomenclature-editor',
+    'menu-dishes',
+    'menu-dishes-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,

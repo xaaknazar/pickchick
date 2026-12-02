@@ -68,7 +68,7 @@ with sync_playwright() as pw:
     names = [t.strip() for t in order]
     assert names.index('Номенклатура') == names.index('Меню и цены') + 1, names
     on_date(manager, '2026-12-01')
-    tabs = [t.strip() for t in manager.locator('.nomenclature .inventory-tabs button').all_inner_texts()]
+    tabs = [t.strip() for t in manager.locator('.nomenclature .inventory-tabs:not(.nm-modes) button').all_inner_texts()]
     assert tabs == ['Все 11', 'Блюда 2', 'Товары 4', 'Модификаторы 1', 'Заготовки 3', 'Услуги 1'], tabs
     burger = row(manager, 'Синтетический бургер')
     expect(burger).to_contain_text('303,62 ₸')

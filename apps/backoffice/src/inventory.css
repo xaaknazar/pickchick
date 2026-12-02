@@ -348,3 +348,56 @@
 .nm-lines-wrap {
   overflow-x: auto;
 }
+/* «Меню и блюда» (owner 02.12.2026, menu-dishes.ts): the menu next to the dishes of iiko. */
+.nm-modes {
+  margin-bottom: 12px;
+}
+.md-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: baseline;
+  margin: 8px 0 12px;
+}
+.md-summary-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+.md-warn {
+  color: var(--red);
+}
+.md-badge {
+  display: inline-block;
+  color: var(--muted);
+  font-style: italic;
+}
+.md-confirm {
+  margin: 0 0 12px;
+}
+.md-table td {
+  vertical-align: top;
+  min-width: 150px;
+}
+.md-table td:first-child {
+  min-width: 200px;
+}
+.md-cell {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.md-cell.md-off {
+  opacity: 0.7;
+}
+.md-dish {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.md-option .md-name {
+  padding-left: 16px;
+}
+.md-option td:first-child small {
+  padding-left: 16px;
+}

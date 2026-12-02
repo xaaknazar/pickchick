@@ -25,6 +25,7 @@ import {
   type NomenclatureList,
   type NomenclatureListItem,
 } from './nomenclature-model.js';
+import type { MenuDishesPage } from './menu-dishes.js';
 import {
   chartable,
   chartDeleteDialog,
@@ -46,6 +47,8 @@ export type NomenclatureCallbacks = {
   execute: (command: Record<string, unknown>, reason: string) => Promise<unknown>;
   can: (permission: string) => boolean;
   rights: (permission: string) => string | null;
+  /** «Меню и блюда» (owner 02.12.2026), while the server reports capabilities.menu_dishes. */
+  menu?: () => MenuDishesPage | null;
 };
 const almatyToday = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());
@@ -102,6 +105,8 @@ export class NomenclaturePage {
   private cardError = '';
   private version = '';
   private loading = false;
+  /** «Номенклатура» or «Меню и блюда». */
+  private mode: 'items' | 'menu' = 'items';
 
   constructor(private readonly callbacks: NomenclatureCallbacks) {}
 
@@ -193,6 +198,32 @@ export class NomenclaturePage {
       this.renderCard(host);
       return;
     }
+    const menu = this.callbacks.menu?.() ?? null;
+    if (menu) {
+      const modes = el('nav', 'inventory-tabs nm-modes');
+      modes.setAttribute('aria-label', 'Номенклатура или меню');
+      for (const [key, label] of [
+        ['items', 'Номенклатура и техкарты'],
+        ['menu', 'Меню и блюда'],
+      ] as const) {
+        const b = button(
+          label,
+          () => {
+            this.mode = key;
+            this.callbacks.changed();
+          },
+          'tab' + (this.mode === key ? ' active' : ''),
+          `nomenclature-mode-${key}`,
+        );
+        b.setAttribute('aria-pressed', String(this.mode === key));
+        modes.append(b);
+      }
+      host.append(modes);
+      if (this.mode === 'menu') {
+        menu.render(host);
+        return;
+      }
+    } else this.mode = 'items';
     const head = el('div', 'inventory-toolbar');
     head.append(el('div', '', 'Номенклатура и техкарты'));
     const date = field(

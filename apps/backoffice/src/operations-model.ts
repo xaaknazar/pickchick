@@ -130,9 +130,12 @@ export function commandPermission(command: Data): string {
     case 'staff_assign':
     case 'staff_unassign':
       return 'staff.assign';
-    // «Номенклатура и техкарты» (02.12): a past version also needs charts.write_past.
+    // «Номенклатура и техкарты» (02.12): a past version also needs charts.write_past. «Меню и
+    // блюда» (02.12): the links of the menu to the dishes take the same right, as in iiko.
     case 'nomenclature_item_save':
     case 'nomenclature_item_state':
+    case 'menu_dish_link_save':
+    case 'menu_dish_links_confirm':
       return 'nomenclature.write';
     case 'assembly_chart_save':
     case 'assembly_chart_delete':
@@ -675,6 +678,7 @@ export class OperationsModel {
       | 'staff-assignments'
       | 'costing'
       // «Номенклатура и техкарты» (01.12): 'nomenclature' (nomenclature-model.ts).
+      // «Меню и блюда» (02.12): 'nomenclature' with menu=dishes (menu-dishes-model.ts).
       | 'nomenclature',
     query: Record<string, string> = {},
   ) {
