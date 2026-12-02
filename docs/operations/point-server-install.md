@@ -76,10 +76,17 @@
 
 Ещё не сделано:
 
-- Туннель: аккаунт `pickchick-edge-link` на VPS сегодня пускает один ключ из `authorized_keys`.
-  Ключи из выданных кодов (`pointTunnelKeys`) нужно отдавать sshd через `AuthorizedKeysCommand`
-  с теми же ограничениями `restrict,port-forwarding,permitopen=...`; это изменение VPS, отдельный
-  выпуск.
+- Туннель (код готов, на VPS не ставился): аккаунт `pickchick-edge-link` сегодня пускает один
+  ключ из `authorized_keys`. `infra/staging/install-point-tunnel-keys.sh` (root, после
+  `install-edge-tunnel-account.sh`) добавляет sshd `AuthorizedKeysCommand`
+  `infra/staging/point-tunnel-keys.sh` от отдельной системной учётки: она с токеном из файла
+  (читает только она) берёт у API `GET /internal/v1/point-install/tunnel-keys` открытые ключи
+  серверов, выданных по коду и ещё активных, и выдаёт их с теми же ограничениями
+  `restrict,port-forwarding,permitopen="127.0.0.1:13100",command="/usr/sbin/nologin"`. Любая
+  ошибка - пустой ответ: остаётся только ключ из `authorized_keys`, как сейчас. В API нужен
+  `POINT_INSTALL_TUNNEL_KEYS_TOKEN` (64 hex) при включённом флаге; переменные установки
+  (`BACKOFFICE_POINT_INSTALL_ENABLED`, `POINT_INSTALL_TUNNEL_*`) добавляются в compose при выпуске.
+  Это изменение VPS - только с согласия владельца.
 - Для второй кассы облако само выпускает код 085 и отдаёт его кассе, второй код вводить не нужно.
 
 ## Установщик

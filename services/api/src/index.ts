@@ -127,7 +127,11 @@ import {
 } from '@pickchick/backoffice-core/cloud-kitchen';
 import { reviewOrderInTransaction, useCloudKitchenAdmission } from '@pickchick/commerce-core';
 import { EdgeIdentityController } from './edge-identity-controller.js';
-import { PointInstallAdminController, PointInstallController } from './point-install-controller.js';
+import {
+  PointInstallAdminController,
+  PointInstallController,
+  PointTunnelKeysController,
+} from './point-install-controller.js';
 
 @Controller('v1/capabilities')
 class CapabilitiesController {
@@ -321,6 +325,7 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       // «Установить кассу» (owner 02.12.2026): answers 503 while the flag is off.
       PointInstallAdminController,
       PointInstallController,
+      PointTunnelKeysController,
       ...(config.testOrderFlowEnabled ? [TestOrderController] : []),
     ],
     providers: [

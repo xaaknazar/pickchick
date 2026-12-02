@@ -5,6 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHttpApplication, RESOURCE } from '@pickchick/platform';
 import { createPool } from '@pickchick/database';
 import { authenticateDevice } from '@pickchick/menu-sync';
@@ -18,6 +24,7 @@ import {
 import {
   PointInstallAdminController,
   PointInstallController,
+  PointTunnelKeysController,
   pointInstallEnabled,
   pointInstallOptions,
 } from '../../services/api/dist/point-install-controller.js';
@@ -384,12 +391,13 @@ test('HTTP: issue, inspect and claim through the API; the code never reaches an 
       POINT_INSTALL_TUNNEL_HOST: tunnel.host,
       POINT_INSTALL_TUNNEL_USER: tunnel.user,
       POINT_INSTALL_TUNNEL_HOST_KEY: tunnel.hostKey,
+      POINT_INSTALL_TUNNEL_KEYS_TOKEN: 'c'.repeat(64),
     });
     const require = createRequire(new URL('../../services/api/package.json', import.meta.url));
     const { Module } = require('@nestjs/common');
     class TestModule {}
     Module({
-      controllers: [PointInstallAdminController, PointInstallController],
+      controllers: [PointInstallAdminController, PointInstallController, PointTunnelKeysController],
       providers: [
         {
           provide: RESOURCE,
@@ -435,7 +443,8 @@ test('HTTP: issue, inspect and claim through the API; the code never reaches an 
       const wrong = await post('/v1/point-install/inspect', { code: 'AAAAA-AAAAA' });
       assert.equal(wrong.status, 404);
       assert.ok(!(await wrong.text()).includes('AAAAA'));
-      const claimed = await post('/v1/point-install/claim', c.claim(code));
+      const body = c.claim(code);
+      const claimed = await post('/v1/point-install/claim', body);
       assert.equal(claimed.status, 200);
       assert.equal(claimed.headers.get('cache-control'), 'no-store');
       assert.match((await claimed.json()).device_identity.token, /^[a-f0-9]{64}$/);
@@ -445,6 +454,45 @@ test('HTTP: issue, inspect and claim through the API; the code never reaches an 
         headers: { Authorization: 'Bearer ' + c.manager.token },
       });
       assert.equal((await list.json()).codes[0].state, 'used');
+
+      // sshd AuthorizedKeysCommand: only with the token, only key lines, restricted like the
+      // hand-written key; anything else from the API is dropped by the script.
+      const keys = base + '/internal/v1/point-install/tunnel-keys';
+      assert.equal((await fetch(keys)).status, 401);
+      assert.equal(
+        (await fetch(keys, { headers: { Authorization: 'Bearer ' + 'd'.repeat(64) } })).status,
+        401,
+      );
+      const answer = await fetch(keys, { headers: { Authorization: 'Bearer ' + 'c'.repeat(64) } });
+      assert.equal(answer.status, 200);
+      assert.equal(await answer.text(), body.tunnel_public_key + '\n');
+      const dir = mkdtempSync(join(tmpdir(), 'tunnel-keys-'));
+      try {
+        const header = join(dir, 'header');
+        writeFileSync(header, 'Authorization: Bearer ' + 'c'.repeat(64) + '\n', { mode: 0o600 });
+        const script = fileURLToPath(
+          new URL('../../infra/staging/point-tunnel-keys.sh', import.meta.url),
+        );
+        // Asynchronous: the API answering the script runs in this process.
+        const run = async (...args) =>
+          (await promisify(execFile)('sh', [script, ...args], { encoding: 'utf8' })).stdout;
+        assert.equal(
+          await run('pickchick-edge-link', keys, header),
+          'restrict,port-forwarding,permitopen="127.0.0.1:13100",command="/usr/sbin/nologin" ' +
+            body.tunnel_public_key +
+            '\n',
+        );
+        assert.equal(await run('root', keys, header), '', 'other accounts get no keys');
+        writeFileSync(header, 'Authorization: Bearer ' + 'd'.repeat(64) + '\n');
+        assert.equal(
+          await run('pickchick-edge-link', keys, header),
+          '',
+          'a refused token: no keys',
+        );
+        assert.equal(await run('pickchick-edge-link', 'http://127.0.0.1:9/x', header), '');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     } finally {
       await app?.close();
       process.env = saved;

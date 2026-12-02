@@ -12,11 +12,13 @@ import {
   Post,
   UseFilters,
 } from '@nestjs/common';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { RESOURCE, Resources } from '@pickchick/platform';
 import { BackofficeError } from '@pickchick/backoffice-core';
 import {
   PointInstall,
   PointInstallError,
+  pointTunnelKeys,
   type PointInstallOptions,
 } from '@pickchick/backoffice-core/point-install';
 import { BackofficeReasonException, BackofficeReasonFilter } from './backoffice-controller.js';
@@ -137,5 +139,44 @@ export class PointInstallController {
   @Header('Cache-Control', 'no-store')
   claim(@Body() body: unknown, @Ip() ip: string) {
     return run(() => this.service.claim(bounded(body), ip ?? ''));
+  }
+}
+
+/**
+ * The tunnel account on the VPS asks for the keys of installed point servers
+ * (sshd AuthorizedKeysCommand, infra/staging/point-tunnel-keys.sh). Off unless
+ * POINT_INSTALL_TUNNEL_KEYS_TOKEN (64 hex) is set; the host keeps the same token readable only
+ * by the command's own account. Edges reach this listener through the tunnel too, so the token,
+ * not the address, is the check. Only public keys leave; one per line.
+ */
+export function pointTunnelKeysToken(env: NodeJS.ProcessEnv) {
+  const token = env['POINT_INSTALL_TUNNEL_KEYS_TOKEN'] ?? '';
+  if (!token) return null;
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid point tunnel keys token');
+  return token;
+}
+const digest = (v: string) => createHash('sha256').update(v).digest();
+@Controller('internal/v1/point-install/tunnel-keys')
+export class PointTunnelKeysController {
+  private readonly token: string | null;
+  constructor(@Inject(RESOURCE) private readonly resources: Resources) {
+    this.token = pointInstallEnabled(process.env, resources.config.backofficeEnabled === true)
+      ? pointTunnelKeysToken(process.env)
+      : null;
+  }
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  async keys(@Headers('authorization') auth?: string) {
+    if (!this.token) throw new HttpException({ code: 'NOT_FOUND' }, 404);
+    const given = auth?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? '';
+    if (!timingSafeEqual(digest(given), digest(this.token)))
+      throw new HttpException({ code: 'UNAUTHORIZED' }, 401);
+    try {
+      const keys = await pointTunnelKeys(this.resources.pool);
+      return keys.map((k) => k.key + '\n').join('');
+    } catch {
+      throw new HttpException({ code: 'SERVICE_UNAVAILABLE' }, 503);
+    }
   }
 }
