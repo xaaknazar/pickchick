@@ -7,6 +7,7 @@ import {
   type DeviceRow,
   type KioskBranch,
 } from '../devices-model.js';
+import type { PointInstallModel } from '../point-install-model.js';
 const modes = [
   { value: 'prep', label: 'Кухня - приготовление' },
   { value: 'assembly', label: 'Кухня - сборка' },
@@ -14,6 +15,12 @@ const modes = [
 ];
 const modeLabel = (mode: string) =>
   mode === 'pos' ? 'Касса' : (modes.find((m) => m.value === mode)?.label ?? mode);
+/** Shown with the code of the main register (owner 02.12.2026, «Установить кассу»). */
+export const POINT_CODE_HINT =
+  'Установите PickChick на новом компьютере и введите этот код при первом запуске. Касса покажет точку и станет её сервером.';
+/** Which button for which register, one line in the dialog. */
+export const POINT_CODE_WHEN =
+  'Основная касса - первая касса точки, её сервер. Для второй и следующих касс нажмите «Добавить кассу».';
 /** Shown with a desk code (owner wording, 02.12.2026). */
 export const DESK_CODE_HINT =
   'Откройте PickChick POS на новом моноблоке и введите этот код. Касса сама найдёт сервер точки.';
@@ -32,7 +39,10 @@ function modal(title: string) {
 }
 /** Component owns all visual classes. Callers supply the model, never appearance overrides. */
 export class DeviceAccessView {
-  constructor(private readonly model: DevicesModel) {}
+  constructor(
+    private readonly model: DevicesModel,
+    private readonly point: PointInstallModel | null = null,
+  ) {}
   private search = '';
   private inventoryEditor: HTMLElement | null = null;
   private target: HTMLElement | null = null;
@@ -56,6 +66,15 @@ export class DeviceAccessView {
     );
     const actions = el('div', 'op-actions');
     if (m.data?.role === 'manager') {
+      if (this.point?.available)
+        actions.append(
+          button(
+            'Установить основную кассу',
+            () => this.installPoint(),
+            'button',
+            'device-point-install',
+          ),
+        );
       if (m.data.pairing_enabled !== false)
         actions.append(
           button('Подключить экран', () => this.pair(), 'button primary', 'device-add'),
@@ -162,6 +181,9 @@ export class DeviceAccessView {
       );
       panel.append(code);
     }
+    const point = this.point;
+    if (point?.issued && Date.parse(point.issued.expires_at) <= Date.now()) point.hideCode();
+    if (point?.issued) panel.append(this.pointCode(point));
     if (m.kiosk && Date.parse(m.kiosk.expires_at) <= m.now()) m.hideKiosk();
     if (m.kiosk) panel.append(this.kioskCredentials());
     const controls = el('div', 'device-filters');
@@ -626,6 +648,93 @@ export class DeviceAccessView {
         })(),
       'button primary',
       'device-desk-issue',
+    );
+    d.append(
+      button('Отмена', () => d.close(), 'button'),
+      send,
+    );
+  }
+  /** «Установить основную кассу»: the code is shown once; the server keeps only its hash. */
+  private pointCode(point: PointInstallModel) {
+    const issued = point.issued!;
+    const box = el('section', 'device-code device-point-code');
+    box.setAttribute('aria-label', 'Код для основной кассы');
+    box.append(
+      el('h3', '', 'Код для основной кассы'),
+      el('code', '', issued.code),
+      el('p', '', POINT_CODE_HINT),
+      el(
+        'p',
+        'muted',
+        `Код действует 30 минут, до ${date(issued.expires_at)}, и показывается один раз.`,
+      ),
+    );
+    const copy = button(
+      'Скопировать код',
+      () =>
+        void navigator.clipboard
+          .writeText(issued.code)
+          .then(() => {
+            copy.textContent = 'Скопировано';
+          })
+          .catch(() => {
+            copy.textContent = 'Выделите и скопируйте код';
+          }),
+      'button',
+    );
+    box.append(
+      copy,
+      button(
+        'Скрыть код',
+        () => {
+          point.hideCode();
+          box.remove();
+        },
+        'button subtle',
+      ),
+    );
+    return box;
+  }
+  private installPoint() {
+    const point = this.point;
+    if (!point) return;
+    const d = modal('Установить основную кассу');
+    d.append(
+      el('p', '', POINT_CODE_WHEN),
+      el(
+        'p',
+        '',
+        'Код действует 30 минут и показывается один раз. Получайте его, когда новый компьютер рядом с вами и подключён к интернету.',
+      ),
+    );
+    if (point.installed)
+      d.append(
+        el(
+          'p',
+          'notice',
+          'У этой точки основная касса уже установлена. Чтобы заменить работающую, используйте флешку переноса сервера.',
+        ),
+      );
+    const error = el('p', 'notice error');
+    error.setAttribute('role', 'alert');
+    d.append(error);
+    const send = button(
+      'Получить код',
+      () =>
+        void (async () => {
+          send.disabled = true;
+          try {
+            if (await point.issue('Установка основной кассы точки')) d.close();
+            else
+              error.textContent = point.uncertain
+                ? 'Ответ не получен. Подождите минуту и получите новый код: старый просто истечёт.'
+                : message(point.error);
+          } finally {
+            send.disabled = false;
+          }
+        })(),
+      'button primary',
+      'device-point-issue',
     );
     d.append(
       button('Отмена', () => d.close(), 'button'),

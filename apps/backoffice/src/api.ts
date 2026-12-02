@@ -298,7 +298,7 @@ export function allowedPath(path: string): boolean {
   return (
     search === undefined &&
     new RegExp(
-      `^operations/branches/${UUID}/(?:commands|stops|kiosk-payment-incidents|orders/${UUID}|devices(?:/(?:inventory|pairing-codes|kiosk-pairing|kiosk-branch|revoke|kitchen-password-reset(?:/events)?|${UUID}/(?:events|inventory-events)))?)$`,
+      `^operations/branches/${UUID}/(?:commands|stops|kiosk-payment-incidents|point-install-codes|orders/${UUID}|devices(?:/(?:inventory|pairing-codes|kiosk-pairing|kiosk-branch|revoke|kitchen-password-reset(?:/events)?|${UUID}/(?:events|inventory-events)))?)$`,
     ).test(pathname)
   );
 }

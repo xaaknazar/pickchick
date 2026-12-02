@@ -1,5 +1,6 @@
 import { DevicesModel } from './devices-model.js';
 import { DeviceAccessView } from './components/DeviceAccessView.js';
+import { PointInstallModel } from './point-install-model.js';
 import { KioskIncidentsModel } from './kiosk-incidents-model.js';
 import { KioskIncidentsView } from './components/KioskIncidentsView.js';
 import {
@@ -151,7 +152,12 @@ function softRender() {
   render();
 }
 const devices = new DevicesModel((path, request) => model.operations(path, request), softRender);
-const deviceView = new DeviceAccessView(devices);
+// «Установить основную кассу» (owner 02.12.2026): shown only when the server offers it.
+const pointInstall = new PointInstallModel(
+  (path, request) => model.operations(path, request),
+  softRender,
+);
+const deviceView = new DeviceAccessView(devices, pointInstall);
 // Audit 19.10, finding 4.3: kiosks stuck on an unknown QR payment, on the devices page.
 const incidents = new KioskIncidentsModel(
   (path, request) => model.operations(path, request),
@@ -393,6 +399,7 @@ function syncOperations() {
     operations.clear();
     stops.clear();
     devices.clear();
+    pointInstall.clear();
     document.querySelectorAll<HTMLDialogElement>('.op-dialog').forEach((d) => {
       d.close();
       d.remove();
@@ -407,6 +414,14 @@ function syncOperations() {
     (devices.actor !== model.actor.id || devices.branch !== branch)
   )
     void devices.load(model.actor.id, branch);
+  if (branch && (pointInstall.actor !== model.actor.id || pointInstall.branch !== branch))
+    pointInstall.clear();
+  if (
+    branch &&
+    page === 'devices' &&
+    (pointInstall.actor !== model.actor.id || pointInstall.branch !== branch)
+  )
+    void pointInstall.load(model.actor.id, branch);
   if (branch && (incidents.actor !== model.actor.id || incidents.branch !== branch))
     incidents.clear();
   if (
@@ -449,7 +464,10 @@ setInterval(() => {
     void incidents.load(model.actor.id, branch);
 }, 30000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') devices.hideCode();
+  if (document.visibilityState === 'hidden') {
+    devices.hideCode();
+    pointInstall.hideCode();
+  }
 });
 /**
  * Stop list polling: every 2 s while a command waits for the cashier, otherwise every 10 s,
@@ -647,7 +665,10 @@ function login() {
 /** Audit F07: the pages whose data follows the header period (with the audit fixes). */
 const PERIOD_PAGES = ['dash', 'orders', 'reports', 'shifts'];
 function render() {
-  if (page !== 'devices') devices.hideCode();
+  if (page !== 'devices') {
+    devices.hideCode();
+    pointInstall.hideCode();
+  }
   // Lane bo-ui audit fixes: one switch for every view (ui-fixes.ts), and a root class for CSS.
   ui.fixes = Boolean(model.actor) && operations.fixes;
   document.documentElement.classList.toggle('bo-fixes', ui.fixes);

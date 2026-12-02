@@ -453,6 +453,12 @@ export const allowed = (method, path) => {
     ).test(pathname)
   )
     return true;
+  // «Установить основную кассу» (owner 02.12.2026): list and issue the main register code.
+  if (
+    (method === 'GET' || method === 'POST') &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/point-install-codes$`, 'i').test(pathname)
+  )
+    return true;
   if (
     (method === 'GET' || method === 'POST') &&
     (UPLOAD_ROUTE.test(pathname) ||
