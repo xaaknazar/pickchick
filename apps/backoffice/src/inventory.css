@@ -291,3 +291,60 @@
     grid-template-columns: 1fr;
   }
 }
+/* Editing «Номенклатура и техкарты» (owner 02.12.2026, nomenclature-editor.ts). */
+.op-dialog.nm-dialog-wide {
+  width: min(1180px, calc(100vw - 40px));
+}
+.nm-lines th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+.nm-lines td {
+  white-space: nowrap;
+}
+.nm-lines input {
+  width: 76px;
+  min-height: 36px;
+  padding: 4px 8px;
+  font: inherit;
+}
+.nm-lines td:first-child input {
+  width: 100%;
+  min-width: 190px;
+}
+.nm-lines td {
+  vertical-align: middle;
+}
+.nm-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.nm-totals {
+  margin-top: 12px;
+}
+.nm-container {
+  align-items: end;
+}
+.nm-container .check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nm-container .check input {
+  width: auto;
+  min-height: 0;
+}
+@media (max-width: 640px) {
+  .op-dialog.nm-dialog-wide {
+    width: calc(100vw - 16px);
+    padding: 16px;
+  }
+}
+.op-dialog.nm-dialog-wide fieldset {
+  min-width: 0;
+}
+.nm-lines-wrap {
+  overflow-x: auto;
+}

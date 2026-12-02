@@ -8,6 +8,8 @@ manager: no section. Screenshots at 1440x900 and 390x844, scale 1, Asia/Almaty. 
 """
 import json
 import sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -120,6 +122,98 @@ with sync_playwright() as pw:
     manager.get_by_test_id('nomenclature-back').click()
     expect(manager.get_by_test_id('nomenclature-rows')).to_be_visible()
     no_long_dashes(manager)
+
+    # Editing (owner 02.12.2026: the back office is the master, edited as in iiko).
+    tomorrow_day = datetime.now(ZoneInfo('Asia/Almaty')) + timedelta(days=1)
+    tomorrow, tomorrow_dmy = tomorrow_day.strftime('%Y-%m-%d'), tomorrow_day.strftime('%d.%m.%Y')
+    card = manager.get_by_test_id('nomenclature')
+    title = manager.get_by_test_id('nomenclature-card-title')
+    manager.get_by_test_id('nomenclature-new').click()
+    d = manager.get_by_test_id('nm-item-dialog')
+    expect(d).to_be_visible()
+    d.get_by_test_id('nm-item-save').click()
+    expect(d).to_contain_text('Укажите название.')
+    d.get_by_test_id('nm-name').fill('Синтетический сахар')
+    d.get_by_test_id('nm-unit').select_option(index=1)
+    d.get_by_test_id('nm-accounting').select_option(index=1)
+    d.get_by_test_id('nm-price').fill('150,50')
+    d.get_by_test_id('nm-container-add').click()
+    pack = d.locator('.nm-container').first.locator('input')
+    pack.nth(0).fill('Синтетический мешок')
+    pack.nth(1).fill('25')
+    capture(manager, 'nomenclature-item-dialog-1440.png')
+    d.get_by_test_id('nm-item-save').click()
+    expect(d).not_to_be_attached()
+    expect(title).to_have_text('Синтетический сахар')
+    expect(card).to_contain_text('00042')
+    expect(card).to_contain_text('150,5')
+    expect(card).to_contain_text('Синтетический мешок')
+    expect(card).to_contain_text('Изменено в бэк-офисе')
+    # The card again: the price, with the edit token of the new card.
+    manager.get_by_test_id('nomenclature-edit').click()
+    d = manager.get_by_test_id('nm-item-dialog')
+    d.get_by_test_id('nm-price').fill('200')
+    d.get_by_test_id('nm-item-save').click()
+    expect(d).not_to_be_attached()
+    expect(card).to_contain_text('200 ₸')
+    # Delete and restore, as iiko does.
+    manager.get_by_test_id('nomenclature-state').click()
+    manager.get_by_test_id('nm-state-save').click()
+    expect(card).to_contain_text('Удалён')
+    expect(manager.get_by_test_id('nomenclature-edit')).to_be_disabled()
+    manager.get_by_test_id('nomenclature-state').click()
+    manager.get_by_test_id('nm-state-save').click()
+    expect(manager.get_by_test_id('nomenclature-edit')).to_be_enabled()
+    manager.get_by_test_id('nomenclature-back').click()
+    expect(row(manager, 'Синтетический сахар')).to_contain_text('изменено в бэк-офисе')
+
+    # A new version of the tech card from tomorrow: брутто, потери, нетто, cost change.
+    row(manager, 'Синтетический соус').get_by_role('button').first.click()
+    expect(title).to_have_text('Синтетический соус')
+    manager.get_by_test_id('nomenclature-version-new').click()
+    d = manager.get_by_test_id('nm-chart-dialog')
+    expect(d).to_be_visible()
+    d.get_by_test_id('nm-date').fill(tomorrow)
+    line = d.get_by_test_id('nm-line').first
+    expect(line.get_by_test_id('nm-line-item')).to_have_value('С* Синтетическое масло · 00002')
+    line.get_by_test_id('nm-line-gross').fill('0,08')
+    expect(line.get_by_test_id('nm-line-net')).to_have_value('0,08')
+    line.get_by_test_id('nm-line-cold').fill('25')
+    expect(line.get_by_test_id('nm-line-net')).to_have_value('0,06')
+    expect(line.get_by_test_id('nm-line-out')).to_have_value('0,06')
+    line.get_by_test_id('nm-line-hot').fill('50')
+    expect(line.get_by_test_id('nm-line-out')).to_have_value('0,03')
+    expect(d.get_by_test_id('nm-totals')).to_contain_text('Изменения в рецепте изменят себестоимость на')
+    expect(d.get_by_test_id('nm-totals')).to_contain_text('+')
+    d.get_by_test_id('nm-line-add').click()
+    expect(d.get_by_test_id('nm-line')).to_have_count(2)
+    d.get_by_test_id('nm-chart-save').click()
+    expect(d).to_contain_text('Строка 2')
+    d.get_by_test_id('nm-line-remove').nth(1).click()
+    capture(manager, 'nomenclature-chart-dialog-1440.png')
+    d.get_by_test_id('nm-chart-save').click()
+    expect(d).not_to_be_attached()
+    versions = [t.strip() for t in manager.get_by_test_id('nomenclature-version').all_inner_texts()]
+    assert versions[0] == f'с {tomorrow_dmy}', versions
+    assert len(versions) == 2, versions
+    # The same date again: iiko asks to overwrite.
+    manager.get_by_test_id('nomenclature-version-new').click()
+    d = manager.get_by_test_id('nm-chart-dialog')
+    d.get_by_test_id('nm-date').fill(tomorrow)
+    d.get_by_test_id('nm-yield').fill('3')
+    d.get_by_test_id('nm-chart-save').click()
+    expect(d).to_contain_text('уже существует')
+    d.get_by_test_id('nm-chart-save').click()
+    expect(d).not_to_be_attached()
+    assert manager.get_by_test_id('nomenclature-version').count() == 2
+    # Delete the new version: the old one runs again without an end.
+    manager.get_by_test_id('nomenclature-version').first.click()
+    expect(card).to_contain_text('3 порц')
+    manager.get_by_test_id('nomenclature-version-delete').click()
+    manager.get_by_test_id('nm-chart-delete').click()
+    expect(manager.get_by_test_id('nomenclature-version')).to_have_count(1)
+    expect(manager.get_by_test_id('nomenclature-version').first).to_contain_text('с 01.11.2026')
+    no_long_dashes(manager)
     manager.close()
 
     phone = session(config['manager'], 390, 844)
@@ -131,6 +225,14 @@ with sync_playwright() as pw:
     width = phone.evaluate('document.documentElement.scrollWidth')
     assert width <= 390, f'the card scrolls sideways on a phone: {width}'
     capture(phone, 'nomenclature-card-390.png', True)
+    phone.get_by_test_id('nomenclature-version-new').click()
+    d = phone.get_by_test_id('nm-chart-dialog')
+    expect(d).to_be_visible()
+    over = d.evaluate('(el) => el.scrollWidth - el.clientWidth')
+    assert over <= 0, f'the tech card dialog scrolls sideways on a phone: {over}'
+    capture(phone, 'nomenclature-chart-dialog-390.png')
+    d.get_by_test_id('nm-close').click()
+    expect(d).not_to_be_attached()
     phone.close()
 
     shift = session(config['shift'])

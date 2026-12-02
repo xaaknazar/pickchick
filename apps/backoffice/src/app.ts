@@ -27,6 +27,7 @@ import { NomenclaturePage } from './nomenclature.js';
 import {
   NOMENCLATURE_SECTION,
   nomenclatureAvailable,
+  nomenclatureEditable,
   nomenclatureCard,
   nomenclatureList,
 } from './nomenclature-model.js';
@@ -310,6 +311,18 @@ const nomenclaturePage = new NomenclaturePage({
   },
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
+  // Editing (owner 02.12.2026), only with capabilities.nomenclature_edit.
+  editable: () => nomenclatureEditable(operations.data),
+  execute: async (command, reason) => {
+    try {
+      if (await operations.execute(command, reason)) return null;
+      return operations.error ?? new ApiError('PENDING');
+    } catch (e) {
+      return e;
+    }
+  },
+  can: (permission) => operations.data !== null && permitted(operations.data, permission),
+  rights: (permission) => rightsText(operations.data, permission),
 });
 // Lane bo-ui2 step 5 «Расстановка», only with capabilities.staff_assignment.
 const assignmentPage = new AssignmentPage({
@@ -1118,6 +1131,21 @@ function render() {
     return;
   }
   if (page === 'nomenclature') {
+    // An edit whose answer did not arrive is checked here, before the next one.
+    if (operations.pending) {
+      const n = notice(
+        'Результат прошлой правки ещё не подтверждён. Проверьте его, прежде чем менять номенклатуру.',
+      );
+      const recover = button(
+        'Проверить результат',
+        () => void operations.recover().then(() => nomenclaturePage.clear()),
+        'button primary',
+        'nm-recover',
+      );
+      recover.disabled = operations.busy;
+      n.append(recover);
+      content.append(n);
+    }
     nomenclaturePage.render(content);
     return;
   }

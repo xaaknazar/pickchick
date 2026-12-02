@@ -130,6 +130,13 @@ export function commandPermission(command: Data): string {
     case 'staff_assign':
     case 'staff_unassign':
       return 'staff.assign';
+    // «Номенклатура и техкарты» (02.12): a past version also needs charts.write_past.
+    case 'nomenclature_item_save':
+    case 'nomenclature_item_state':
+      return 'nomenclature.write';
+    case 'assembly_chart_save':
+    case 'assembly_chart_delete':
+      return 'charts.write';
     case 'revoke_device':
       return 'devices.write';
     case 'cancel_order':
@@ -293,6 +300,10 @@ export const RIGHTS_TEXT: Record<string, string> = {
   'staff.assign_override': 'Поставить сотрудника не по должности может только управляющий.',
   'records.write': 'Изменять записи может управляющий точки.',
   'stock_records.write': 'Ингредиенты и техкарты ведут управляющий и бухгалтер-калькулятор.',
+  'nomenclature.write': 'Номенклатуру ведут управляющий и бухгалтер-калькулятор.',
+  'charts.write': 'Техкарты с сегодняшнего дня ведут управляющий и бухгалтер-калькулятор.',
+  'charts.write_past':
+    'Техкарту в прошлом или уже действующую меняет только управляющий. Создайте новую версию с сегодняшнего дня.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the

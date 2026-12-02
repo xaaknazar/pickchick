@@ -4,7 +4,7 @@
  *
  *   node infra/staging/nomenclature-owner.mjs inspect-084 [--with-083]
  *   node infra/staging/nomenclature-owner.mjs deploy-084 [--with-083]
- *   node infra/staging/nomenclature-owner.mjs grants <on|off>
+ *   node infra/staging/nomenclature-owner.mjs grants <on|write|off>
  *   node infra/staging/nomenclature-owner.mjs import <export.json> --organization <uuid>
  *   node infra/staging/nomenclature-owner.mjs import <export.json> --organization <uuid> --apply --expect <plan sha256>
  *
@@ -14,13 +14,18 @@
  *   the tolerated 078/083 (TOLERATED_PENDING) may be pending; then 084 with its ledger row (083
  *   before it with --with-083), then the grants with the flag off.
  *   inspect-084 does the same and rolls back.
- * - grants on|off: SELECT of the API role on the 084 relations (backoffice-nomenclature-grants.mjs).
+ * - grants on|write|off: SELECT of the API role on the 084 relations, `write` also the rights of
+ *   the editor of the back office (backoffice-nomenclature-grants.mjs), `off` none.
  * - import: the iiko export (the JSON written by the nomenclature page of iikoWeb, see the doc) is
  *   checked and turned into rows (prepareIikoExport, pure). Without --apply it prints the plan:
  *   counts, issues and the SHA-256 of the rows. With --apply and the same SHA-256 it writes them:
  *   the ids are the iiko ids, a repeat updates the same rows, card versions that are no longer in
  *   the export are removed, every import is a row of bo_nomenclature_imports. Nothing outside the
  *   084 tables changes.
+ *   Owner 02.12.2026: the back office is the master of the nomenclature. An item created or
+ *   changed in the back office (`source_revision` NULL, nomenclature-edit.ts) is kept as it is,
+ *   with every version of its card: the import neither updates nor removes it and lists it
+ *   (`kept_local`), in the preview too (read only).
  * Output is names, counts and hashes, never the connection string.
  */
 import { createHash } from 'node:crypto';
@@ -335,6 +340,19 @@ export function prepareIikoExport(input) {
 }
 
 const json = (v) => (v === null ? null : JSON.stringify(v));
+/**
+ * Items the back office keeps (created or changed there, owner 02.12.2026): an import leaves them
+ * and every version of their card as they are.
+ */
+export async function keptLocal(client, organization) {
+  return (
+    await client.query(
+      `SELECT id,name,num FROM bo_nomenclature_items WHERE organization_id=$1 AND source_revision IS NULL
+       ORDER BY name,id`,
+      [organization],
+    )
+  ).rows;
+}
 /** Write a prepared export for `organization` (one transaction, the caller commits). */
 export async function applyIikoExport(client, organization, prepared, meta) {
   guard(uuid(organization), 'Invalid organization');
@@ -342,7 +360,21 @@ export async function applyIikoExport(client, organization, prepared, meta) {
   const org = (await client.query('SELECT 1 FROM organizations WHERE id=$1', [organization]))
     .rowCount;
   guard(org === 1, 'Unknown organization');
-  const { refs, groups, items, charts, prices } = prepared.rows;
+  const { refs, groups, prices } = prepared.rows;
+  const kept = await keptLocal(client, organization);
+  const keptIds = kept.map((k) => k.id);
+  const keep = new Set(keptIds);
+  const keptCharts = new Set(
+    (
+      await client.query(
+        'SELECT id FROM bo_assembly_charts WHERE organization_id=$1 AND item_id = ANY($2::uuid[])',
+        [organization, keptIds],
+      )
+    ).rows.map((r) => r.id),
+  );
+  const items = prepared.rows.items.filter((i) => !keep.has(i.id));
+  const charts = prepared.rows.charts.filter((c) => !keep.has(c.item_id) && !keptCharts.has(c.id));
+  const exported = new Set(prepared.rows.items.map((i) => i.id));
   for (const r of refs)
     await client.query(
       `INSERT INTO bo_nomenclature_refs(organization_id,kind,id,name,full_name,code,parent_id,deleted)
@@ -394,11 +426,19 @@ export async function applyIikoExport(client, organization, prepared, meta) {
         i.source_modified_at,
       ],
     );
-  // The export is the whole list of card versions: a version iiko no longer has is removed.
+  // The export is the whole list of card versions: a version iiko no longer has is removed,
+  // except the versions of the items the back office keeps.
+  await client.query(
+    `DELETE FROM bo_assembly_chart_lines l USING bo_assembly_charts c
+     WHERE l.organization_id=$1 AND c.organization_id=$1 AND l.chart_id=c.id
+       AND NOT (c.id = ANY($2::uuid[])) AND NOT (c.item_id = ANY($3::uuid[]))`,
+    [organization, charts.map((c) => c.id), keptIds],
+  );
   const removed = (
     await client.query(
-      'DELETE FROM bo_assembly_charts WHERE organization_id=$1 AND NOT (id = ANY($2::uuid[]))',
-      [organization, charts.map((c) => c.id)],
+      `DELETE FROM bo_assembly_charts WHERE organization_id=$1 AND NOT (id = ANY($2::uuid[]))
+         AND NOT (item_id = ANY($3::uuid[]))`,
+      [organization, charts.map((c) => c.id), keptIds],
     )
   ).rowCount;
   for (const c of charts) {
@@ -479,23 +519,38 @@ export async function applyIikoExport(client, organization, prepared, meta) {
       prepared.source,
       meta.sha256,
       prepared.exported_at,
-      JSON.stringify({ ...prepared.counts, removed_charts: removed, plan: prepared.plan }),
+      JSON.stringify({
+        ...prepared.counts,
+        removed_charts: removed,
+        kept_local: kept.length,
+        plan: prepared.plan,
+      }),
       text(meta.by ?? 'nomenclature-owner', 200) || 'nomenclature-owner',
     ],
   );
   // Check what was written against the plan.
-  const count = async (sql) => Number((await client.query(sql, [organization])).rows[0].n);
+  const countKept = async (sql) =>
+    Number((await client.query(sql, [organization, keptIds])).rows[0].n);
   guard(
-    (await count('SELECT count(*) n FROM bo_assembly_charts WHERE organization_id=$1')) ===
-      charts.length,
+    (await countKept(
+      'SELECT count(*) n FROM bo_assembly_charts WHERE organization_id=$1 AND NOT (item_id = ANY($2::uuid[]))',
+    )) === charts.length,
     'Card versions differ after the import',
   );
   guard(
-    (await count('SELECT count(*) n FROM bo_assembly_chart_lines WHERE organization_id=$1')) ===
-      prepared.counts.chart_lines,
+    (await countKept(
+      `SELECT count(*) n FROM bo_assembly_chart_lines l JOIN bo_assembly_charts c
+         ON c.organization_id=l.organization_id AND c.id=l.chart_id
+       WHERE l.organization_id=$1 AND NOT (c.item_id = ANY($2::uuid[]))`,
+    )) === charts.reduce((s, c) => s + c.lines.length, 0),
     'Card lines differ after the import',
   );
-  return { import_id: id, removed_charts: removed, ...prepared.counts };
+  return {
+    import_id: id,
+    removed_charts: removed,
+    ...prepared.counts,
+    kept_local: kept.map((k) => ({ ...k, in_export: exported.has(k.id) })),
+  };
 }
 
 /**
@@ -572,8 +627,11 @@ function parseArguments(argv) {
     return { command, with083: rest.includes('--with-083') };
   }
   if (command === 'grants') {
-    guard(['on', 'off'].includes(rest[0]), 'grants takes on or off');
-    return { command, enabled: rest[0] === 'on' };
+    guard(
+      rest.length === 1 && ['on', 'write', 'off'].includes(rest[0]),
+      'grants takes on, write or off',
+    );
+    return { command, enabled: rest[0] !== 'off', write: rest[0] === 'write' };
   }
   if (command === 'import') {
     guard(typeof rest[0] === 'string' && rest[0].endsWith('.json'), 'import takes the export file');
@@ -605,28 +663,38 @@ async function main(argv) {
     const bytes = await readFile(args.file);
     sha256 = createHash('sha256').update(bytes).digest('hex');
     prepared = prepareIikoExport(JSON.parse(bytes.toString('utf8')));
-    if (!args.apply)
-      return console.log(
-        JSON.stringify({
-          plan: prepared.plan,
-          sha256,
-          counts: prepared.counts,
-          issues: prepared.issues,
-        }),
-      );
-    guard(prepared.plan === args.expect, 'Plan changed; inspect the preview again');
+    if (args.apply) guard(prepared.plan === args.expect, 'Plan changed; inspect the preview again');
   }
   const { createPool } = await import('@pickchick/database');
   const pool = createPool(url.href),
     c = await pool.connect();
   try {
+    if (args.command === 'import' && !args.apply) {
+      // The preview reads only: what the back office keeps is listed with the plan.
+      await c.query('BEGIN READ ONLY');
+      const kept = await keptLocal(c, args.organization);
+      await c.query('ROLLBACK');
+      const exported = new Set(prepared.rows.items.map((i) => i.id));
+      console.log(
+        JSON.stringify({
+          plan: prepared.plan,
+          sha256,
+          counts: prepared.counts,
+          issues: prepared.issues,
+          kept_local: kept.map((k) => ({ ...k, in_export: exported.has(k.id) })),
+        }),
+      );
+      return;
+    }
     await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
     const directory = fileURLToPath(new URL('../../db/cloud/migrations/', import.meta.url));
     let result;
     if (args.command === 'grants') {
-      await c.query(backofficeNomenclatureGrants('pickchick_app', { enabled: args.enabled }));
+      await c.query(
+        backofficeNomenclatureGrants('pickchick_app', { enabled: args.enabled, write: args.write }),
+      );
       result = {
-        grants: args.enabled ? 'on' : 'off',
+        grants: args.write ? 'write' : args.enabled ? 'on' : 'off',
         relations: BACKOFFICE_NOMENCLATURE_RELATIONS,
       };
     } else if (args.command === 'import') {

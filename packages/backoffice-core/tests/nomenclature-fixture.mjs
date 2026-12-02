@@ -1,14 +1,14 @@
 // «Номенклатура и техкарты» (owner 01.12.2026): a synthetic export in the shape the nomenclature
 // page of iikoWeb answers (docs/operations/backoffice-nomenclature.md). Synthetic data only: the
 // real export of the owner stays private and is never committed.
-const UNIT = {
+export const UNIT = {
   kg: '00000000-0000-4000-8000-000000000001',
   l: '00000000-0000-4000-8000-000000000002',
   pcs: '00000000-0000-4000-8000-000000000003',
   portion: '00000000-0000-4000-8000-000000000004',
 };
 export const DEPARTMENT = '00000000-0000-4000-8000-0000000000d1';
-const ACCOUNTING = '00000000-0000-4000-8000-0000000000a1';
+export const ACCOUNTING = '00000000-0000-4000-8000-0000000000a1';
 const KITCHEN = '00000000-0000-4000-8000-0000000000c1';
 const id = (n) => `11111111-1111-4111-8111-${String(n).padStart(12, '0')}`;
 export const G = { kitchen: id(901), semis: id(902), packaging: id(903) };

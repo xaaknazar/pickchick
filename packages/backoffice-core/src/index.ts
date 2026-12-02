@@ -36,6 +36,7 @@ import {
 } from './roles.js';
 import { readCosting } from './costing.js';
 import { nomenclatureReady, readNomenclature } from './nomenclature.js';
+import { nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
 import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from './stock-v2.js';
 import { readSalesReport } from './sales-report.js';
 import { readKitchenSpeed } from './kitchen-speed.js';
@@ -642,6 +643,11 @@ export class Backoffice {
       const autoconsume = stockP1 && (await autoconsumeAvailable(db, this.options));
       // Staff positions (bo-ui step 6): card fields only, always usable while the flag is on.
       const staffPositions = this.options.staffPositionsEnabled === true;
+      // «Номенклатура и техкарты» (02.12): editable with the flag, 084 and the write rights.
+      const nomenclatureEdit =
+        this.options.calculatorEnabled === true &&
+        (await nomenclatureReady(db)) &&
+        (await nomenclatureWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
@@ -666,6 +672,10 @@ export class Backoffice {
                   // Бухгалтер-калькулятор (28.11): ingredients and recipes apart from records.
                   ...(this.options.calculatorEnabled === true
                     ? (['stock_records.write'] as const)
+                    : []),
+                  // «Номенклатура и техкарты» (02.12): the three iiko rights of the editor.
+                  ...(nomenclatureEdit
+                    ? (['nomenclature.write', 'charts.write', 'charts.write_past'] as const)
                     : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
@@ -822,6 +832,8 @@ export class Backoffice {
           ...(this.options.calculatorEnabled === true && (await nomenclatureReady(db))
             ? { nomenclature: true }
             : {}),
+          // 02.12: the editor, once the owner gave the API role the write rights.
+          ...(nomenclatureEdit ? { nomenclature_edit: true } : {}),
         },
       };
     });
@@ -1168,7 +1180,8 @@ export class Backoffice {
         o.stockV2Enabled === true ||
         o.managerShiftsEnabled === true ||
         o.staffPositionsEnabled === true ||
-        o.discountsEnabled === true
+        o.discountsEnabled === true ||
+        o.calculatorEnabled === true
       ) ||
       Request.safeParse(input).success
     )
@@ -1329,6 +1342,22 @@ export class Backoffice {
           // The branch list of positions (positions.ts).
           result = await saveStaffPositions(db, branch, actor.id, c);
           entity = null;
+        } else if (
+          c.type === 'nomenclature_item_save' ||
+          c.type === 'nomenclature_item_state' ||
+          c.type === 'assembly_chart_save' ||
+          c.type === 'assembly_chart_delete'
+        ) {
+          // «Номенклатура и техкарты» (nomenclature-edit.ts, owner 02.12.2026): the flag, the
+          // 084 relations and the write rights of the owner tool; the past needs its own right.
+          if (!(await nomenclatureReady(db)) || !(await nomenclatureWritable(db)))
+            throw new ErrorCode('NOT_READY');
+          const done = await nomenclatureCommand(db, branch, c, new Date(), (permission) =>
+            can(actor.effective, permission, this.options.calculatorEnabled === true),
+          );
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
         } else if (c.type === 'discount_save' || c.type === 'discount_state') {
           // Discount editor (discounts.ts): the flag and the cloud075 rights; never published.
           if (!(await discountsAvailable(db, this.options))) throw new ErrorCode('NOT_READY');
