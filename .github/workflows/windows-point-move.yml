@@ -1,0 +1,54 @@
+name: Windows point server move
+
+on:
+  push:
+    branches: [main, 'codex/**', 'claude/**']
+    paths:
+      - 'infra/windows/move-point-server.ps1'
+      - 'tests/operations/windows-point-move.test.ps1'
+      - '.github/workflows/windows-point-move.yml'
+  pull_request:
+    branches: [main, 'codex/**']
+    paths:
+      - 'infra/windows/move-point-server.ps1'
+      - 'tests/operations/windows-point-move.test.ps1'
+      - '.github/workflows/windows-point-move.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-point-move-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  move:
+    name: Export, import and start a point server on Windows PowerShell 5.1
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Pure checks (container, SID mapping, manifest, state records)
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw 'Windows PowerShell 5.1 is required.'
+          }
+          & ./tests/operations/windows-point-move.test.ps1 -Unit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Whole move on this disposable machine
+        shell: powershell
+        run: |
+          # WinSW 2.12.0 .NET461, the wrapper of every PickChick service (infra/windows/runtime-package.md).
+          $winsw = Join-Path $env:RUNNER_TEMP 'WinSW.NET461.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe' -OutFile $winsw
+          if ((Get-FileHash $winsw -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b5066b7bbdfba1293e5d15cda3caaea88fbeab35bd5b38c41c913d492aadfc4f') { throw 'WinSW hash differs.' }
+          & ./tests/operations/windows-point-move.test.ps1 -EndToEnd -WinSw $winsw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
