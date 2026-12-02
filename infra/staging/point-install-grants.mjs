@@ -9,6 +9,8 @@
  * - device_credentials: INSERT of a new credential (never UPDATE of a token).
  * - device_audit: INSERT (actor 'point_install' only for this API, by the table check).
  * - fulfillment_transport_bindings: INSERT of a new binding (its trigger keeps it immutable).
+ * - pos_order_sync_bindings: SELECT(branch_id,device_id) and INSERT of a new binding (its
+ *   trigger keeps it immutable); the POS receiver rights of pos-sync-grants.mjs stay as they are.
  *
  * With BACKOFFICE_DEVICE_ACCESS_ENABLED the claim also issues the «Касса 1» desk code through
  * issueInstallDesk (device-registry.ts): those rights come from device-registry-grants.mjs and
@@ -19,14 +21,15 @@
  * grant the enabled set); with a flag off it only revokes; on a database without 087 it is a
  * no-op. Column rights on devices and device_credentials are separate from the table-level
  * INSERT of device-registry-grants.mjs, but a table-level REVOKE removes them too: run this script
- * again after device-registry-grants.mjs, fulfillment-transport-grants.mjs and after any script
- * that revokes ALL on those tables.
+ * again after device-registry-grants.mjs, fulfillment-transport-grants.mjs, pos-sync-grants.mjs
+ * and after any script that revokes ALL on those tables.
  */
 export const MIGRATION = '087_cloud_point_install.sql';
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 const DEVICE_COLUMNS = 'id,branch_id,organization_id,kind,name,status';
 const CREDENTIAL_COLUMNS = 'device_id,token_hash,expires_at';
 const BINDING_COLUMNS = 'organization_id,branch_id,device_id,producer_id';
+const POS_COLUMNS = 'branch_id,organization_id,device_id,producer_id';
 const CLAIM_COLUMNS = 'claimed_at,edge_device_id,computer_name,tunnel_public_key';
 
 /** Exact rights for the module comment; empty when either flag is off. */
@@ -41,6 +44,7 @@ export function pointInstallPrivileges(input) {
     device_credentials: [`INSERT(${CREDENTIAL_COLUMNS})`],
     device_audit: ['INSERT'],
     fulfillment_transport_bindings: [`INSERT(${BINDING_COLUMNS})`],
+    pos_order_sync_bindings: ['SELECT(branch_id,device_id)', `INSERT(${POS_COLUMNS})`],
   });
 }
 
@@ -60,6 +64,7 @@ export function pointInstallGrants(role, input, schema = 'public') {
     `REVOKE INSERT(${CREDENTIAL_COLUMNS}) ON ${t('device_credentials')} FROM ${r}; ` +
     `REVOKE INSERT ON ${t('device_audit')} FROM ${r}; ` +
     `REVOKE INSERT(${BINDING_COLUMNS}) ON ${t('fulfillment_transport_bindings')} FROM ${r}; ` +
+    `REVOKE SELECT(branch_id,device_id), INSERT(${POS_COLUMNS}) ON ${t('pos_order_sync_bindings')} FROM ${r}; ` +
     grant +
     ` END IF; END $point_install$;`
   );

@@ -273,7 +273,8 @@ export class PointInstall {
     // A bound transport means the point already had a server, even if it is off now.
     const bound = (
       await db.query<{ device_id: string }>(
-        'SELECT device_id FROM fulfillment_transport_bindings WHERE branch_id=$1',
+        `SELECT device_id FROM fulfillment_transport_bindings WHERE branch_id=$1
+         UNION ALL SELECT device_id FROM pos_order_sync_bindings WHERE branch_id=$1 LIMIT 1`,
         [code.branch_id],
       )
     ).rows[0];
@@ -326,7 +327,8 @@ export class PointInstall {
       ]);
       const server = await db.query(
         `SELECT 1 FROM devices WHERE branch_id=$1 AND kind='edge' AND status='active'
-         UNION ALL SELECT 1 FROM fulfillment_transport_bindings WHERE branch_id=$1`,
+         UNION ALL SELECT 1 FROM fulfillment_transport_bindings WHERE branch_id=$1
+         UNION ALL SELECT 1 FROM pos_order_sync_bindings WHERE branch_id=$1`,
         [code.branch_id],
       );
       // One server per point: a working one is replaced with the move kit, not from a code.
@@ -363,6 +365,14 @@ export class PointInstall {
          VALUES($1,$2,$3,$4)`,
         [code.organization_id, code.branch_id, deviceId, producerId],
       );
+      // Register sales and kitchen progress of the point come from this server too
+      // (provisionCloudPosSync); its own producer, which the installer gives the edge stream.
+      const posProducerId = randomUUID();
+      await db.query(
+        `INSERT INTO pos_order_sync_bindings(branch_id,organization_id,device_id,producer_id)
+         VALUES($1,$2,$3,$4)`,
+        [code.branch_id, code.organization_id, deviceId, posProducerId],
+      );
       // The register on this computer pairs with its own server like any other desk.
       const desk = deviceAccessEnabled()
         ? await issueInstallDesk(db, {
@@ -377,6 +387,7 @@ export class PointInstall {
       return {
         ...point,
         fulfillment: { organization_id: code.organization_id, producer_id: producerId },
+        pos_sync: { organization_id: code.organization_id, producer_id: posProducerId },
         desk: desk
           ? {
               terminal_id: desk.device_id,
@@ -403,13 +414,14 @@ export class PointInstall {
     return result ?? this.fail(source);
   }
 }
-/** A second active server or transport of the point, or a tunnel key used before. */
+/** A second active server or order stream of the point, or a tunnel key used before. */
 function unique(error: unknown) {
   if ((error as { code?: string })?.code !== '23505') return error;
   const constraint = (error as { constraint?: string }).constraint;
   return new PointInstallError(
     constraint === 'devices_one_active_edge_idx' ||
-      constraint === 'fulfillment_transport_bindings_pkey'
+      constraint === 'fulfillment_transport_bindings_pkey' ||
+      constraint === 'pos_order_sync_bindings_pkey'
       ? 'POINT_HAS_SERVER'
       : 'INVALID_REQUEST',
   );

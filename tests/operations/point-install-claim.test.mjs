@@ -1,5 +1,5 @@
 // The claim step of the point server installer (infra/windows/point-install-claim.mjs): the code
-// goes to the cloud once, the answer is checked field by field and lands in three new files; the
+// goes to the cloud once, the answer is checked field by field and lands in new files; the
 // code and the token never reach the output. The end-to-end run against the real API is in
 // tests/integration/point-install.test.mjs.
 import test from 'node:test';
@@ -34,6 +34,7 @@ const key = () => {
 };
 const branch = randomUUID();
 const device = randomUUID();
+const organization = randomUUID();
 const token = 'ab'.repeat(32);
 const answer = (extra = {}) => ({
   branch: { id: branch, code: 'ABAY', name: 'Abay Plaza' },
@@ -47,7 +48,8 @@ const answer = (extra = {}) => ({
     expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
   },
   tunnel: { host: 'link.pickchick.kz', port: 22, user: 'pickchick-edge-link', host_key: key() },
-  fulfillment: { organization_id: randomUUID(), producer_id: randomUUID() },
+  fulfillment: { organization_id: organization, producer_id: randomUUID() },
+  pos_sync: { organization_id: organization, producer_id: randomUUID() },
   desk: {
     terminal_id: randomUUID(),
     code: '0123-4567-89ab-cdef-0123-4567-89ab-cdef',
@@ -147,6 +149,9 @@ test('the answer is checked field by field', () => {
     answer({ device_identity: { ...answer().device_identity, token: 'short' } }),
     answer({ fulfillment: null }),
     answer({ fulfillment: { organization_id: randomUUID() } }),
+    answer({ pos_sync: undefined }),
+    answer({ pos_sync: { organization_id: randomUUID(), producer_id: randomUUID() } }),
+    ((a) => ({ ...a, pos_sync: { ...a.fulfillment } }))(answer()),
     answer({ desk: { ...answer().desk, code: 'K7M2Q-9XRTP' } }),
     answer({ desk: undefined }),
     answer({
@@ -182,6 +187,8 @@ test('the files are new, private and in the formats the workers and ssh read', a
       Object.keys(JSON.parse(await readFile(join(dir, 'fulfillment.json'), 'utf8'))),
       ['organization_id', 'producer_id'],
     );
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'pos-sync.json'), 'utf8')), claim.posSync);
+    assert.notEqual(claim.posSync.producer_id, claim.fulfillment.producer_id);
     assert.equal(
       JSON.parse(await readFile(join(dir, 'desk.json'), 'utf8')).code,
       '0123-4567-89ab-cdef-0123-4567-89ab-cdef',

@@ -150,6 +150,25 @@ test('code → point and registers → one server identity that menu-sync accept
         },
       ],
     );
+    // Register sales of the point: their own stream to the same server.
+    assert.deepEqual(
+      (
+        await c.cloud.pool.query(
+          'SELECT organization_id,device_id,producer_id,active FROM pos_order_sync_bindings WHERE branch_id=$1',
+          [c.branch],
+        )
+      ).rows,
+      [
+        {
+          organization_id: c.org,
+          device_id: claimed.device_identity.device_id,
+          producer_id: claimed.pos_sync.producer_id,
+          active: true,
+        },
+      ],
+    );
+    assert.equal(claimed.pos_sync.organization_id, c.org);
+    assert.notEqual(claimed.pos_sync.producer_id, claimed.fulfillment.producer_id);
     assert.equal(claimed.desk, null);
     // The leftover pending edge is not touched.
     assert.equal(
@@ -245,6 +264,33 @@ test('a point whose orders are bound to an earlier server is moved, never claime
       (
         await c.cloud.pool.query(
           "SELECT count(*)::int n FROM devices WHERE branch_id=$1 AND kind='edge' AND status='active'",
+          [c.branch],
+        )
+      ).rows[0].n,
+      0,
+    );
+  }));
+
+test('a point whose register sales are bound to an earlier server is refused too', () =>
+  fixture(async (c) => {
+    const old = randomUUID();
+    await c.cloud.pool.query(
+      "INSERT INTO devices(id,branch_id,organization_id,kind,name,status) VALUES($1,$2,$3,'edge','Старый сервер','revoked')",
+      [old, c.branch, c.org],
+    );
+    await c.cloud.pool.query(
+      'INSERT INTO pos_order_sync_bindings(branch_id,organization_id,device_id,producer_id,active) VALUES($1,$2,$3,$4,false)',
+      [c.branch, c.org, old, randomUUID()],
+    );
+    const issued = await c.install.issue(c.manager.token, c.branch, c.body());
+    assert.equal((await c.install.inspect({ code: issued.code }, '10.0.0.6')).server.id, old);
+    await assert.rejects(c.install.claim(c.claim(issued.code), '10.0.0.6'), {
+      code: 'POINT_HAS_SERVER',
+    });
+    assert.equal(
+      (
+        await c.cloud.pool.query(
+          'SELECT count(*)::int n FROM fulfillment_transport_bindings WHERE branch_id=$1',
           [c.branch],
         )
       ).rows[0].n,
@@ -445,6 +491,13 @@ test('off, without the tunnel or without 087 rights: refused cleanly', () =>
         ),
         { code: '42501' },
       );
+      await assert.rejects(
+        pool.query(
+          'INSERT INTO pos_order_sync_bindings(branch_id,organization_id,device_id,producer_id) VALUES($1,$2,$3,$4)',
+          [c.branch, c.org, c.device, randomUUID()],
+        ),
+        { code: '42501' },
+      );
       assert.ok((await pool.query('SELECT count(*)::int n FROM devices')).rows[0].n >= 2);
     } finally {
       await pool?.end();
@@ -467,6 +520,10 @@ test('the grants SQL is exact and refuses unsafe names; API options are strict',
   assert.match(
     sql,
     /GRANT INSERT\(organization_id,branch_id,device_id,producer_id\) ON "public"\."fulfillment_transport_bindings"/,
+  );
+  assert.match(
+    sql,
+    /GRANT SELECT\(branch_id,device_id\), INSERT\(branch_id,organization_id,device_id,producer_id\) ON "public"\."pos_order_sync_bindings"/,
   );
   assert.ok(
     !/GRANT/.test(pointInstallGrants('pickchick_app', { backoffice: true, install: false })),

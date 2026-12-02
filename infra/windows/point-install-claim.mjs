@@ -8,6 +8,8 @@
 //   known_hosts           the pinned host key of that tunnel
 //   fulfillment.json      {organization_id, producer_id} of the point's order transport, for the
 //                         edge fulfillment_config
+//   pos-sync.json         {organization_id, producer_id} of the register sales stream, for the
+//                         edge local_order_streams (provisionEdgePosSync keeps it)
 //   desk.json             {terminal_id, code, expires_at}: the «Добавить кассу» code of «Касса 1»
 //                         for the register on this computer, 10 minutes (absent when the cloud
 //                         has device access off)
@@ -73,6 +75,7 @@ export function parseClaim(raw) {
   const identity = raw.device_identity;
   const tunnel = raw.tunnel;
   const fulfillment = raw.fulfillment;
+  const posSync = raw.pos_sync;
   const desk = raw.desk;
   if (
     !identity ||
@@ -95,12 +98,15 @@ export function parseClaim(raw) {
     !KEY.test(tunnel.host_key ?? '')
   )
     bad();
-  if (
-    !fulfillment ||
-    !UUID.test(fulfillment.organization_id ?? '') ||
-    !UUID.test(fulfillment.producer_id ?? '')
-  )
-    bad();
+  for (const stream of [fulfillment, posSync])
+    if (
+      !stream ||
+      stream.organization_id !== fulfillment?.organization_id ||
+      !UUID.test(stream.organization_id ?? '') ||
+      !UUID.test(stream.producer_id ?? '')
+    )
+      bad();
+  if (fulfillment.producer_id === posSync.producer_id) bad();
   if (
     desk !== null &&
     (!desk ||
@@ -122,6 +128,7 @@ export function parseClaim(raw) {
       organization_id: fulfillment.organization_id,
       producer_id: fulfillment.producer_id,
     },
+    posSync: { organization_id: posSync.organization_id, producer_id: posSync.producer_id },
     desk: desk
       ? {
           terminal_id: desk.terminal_id,
@@ -186,7 +193,7 @@ export async function claimPoint({
 export const knownHosts = ({ host, port, hostKey }) =>
   (port === 22 ? host : `[${host}]:${port}`) + ' ' + hostKey + '\n';
 
-/** Writes the three files; never over an existing one. */
+/** Writes the claim files (module comment); never over an existing one. */
 export async function writeClaim(directory, claim) {
   const files = [
     ['device-identity.json', JSON.stringify(claim.identity) + '\n'],
@@ -200,6 +207,7 @@ export async function writeClaim(directory, claim) {
     ],
     ['known_hosts', knownHosts(claim.tunnel)],
     ['fulfillment.json', JSON.stringify(claim.fulfillment) + '\n'],
+    ['pos-sync.json', JSON.stringify(claim.posSync) + '\n'],
     ...(claim.desk ? [['desk.json', JSON.stringify(claim.desk) + '\n']] : []),
   ];
   for (const [name, text] of files) {
