@@ -19,8 +19,10 @@ jobs:
     name: Foundation static checks and transaction invariants
     runs-on: ubuntu-24.04
     # Baseline 068 took 39 minutes; the cutover branch with the second back-office wave ran past
-    # 50 with every test still passing (run 42835416130, 10.11.2026).
-    timeout-minutes: 70
+    # 50 with every test still passing (run 42835416130, 10.11.2026). On 01.12.2026 slower runners
+    # took 48 instead of 21 minutes for the PostgreSQL step and hit 70 with every step passing
+    # (runs 46623383091 attempt 1 and 46667435363); the same job passed in 34 minutes that day.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
