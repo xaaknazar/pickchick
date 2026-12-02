@@ -285,7 +285,7 @@ $deskKey = 'B' * 43
 [IO.File]::WriteAllText($deskKeyFile, '{"format":"pickchick-pos-lan-key-v1","key":"' + $deskKey + '"}' + "`n", $utf8)
 Assert-True ((Get-PosLanKey $deskKeyFile) -ceq $deskKey) 'the desk key written by POS 0.6.6 is read'
 Assert-True ([IO.File]::ReadAllText($deskKeyFile) -ceq ('{"format":"pickchick-pos-lan-key-v1","key":"' + $deskKey + '"}' + "`n")) 'the desk key file is not changed'
-foreach ($bad in @('{"format":"pickchick-pos-lan-key-v1","key":"short"}', '{"format":"other","key":"' + $deskKey + '"}', '{"key":"' + $deskKey + '"}', '{"lanKey":"' + $deskKey + '"}')) {
+foreach ($bad in @('{"format":"pickchick-pos-lan-key-v1","key":"short"}', ('{"format":"other","key":"' + $deskKey + '"}'), ('{"key":"' + $deskKey + '"}'), ('{"lanKey":"' + $deskKey + '"}'))) {
   [IO.File]::WriteAllText($deskKeyFile, $bad, $utf8)
   Assert-Throws { Get-PosLanKey $deskKeyFile } 'POS_LAN_KEY_INVALID' "damaged desk key file $bad"
 }
