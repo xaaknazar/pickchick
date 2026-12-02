@@ -52,6 +52,7 @@ for (const path of [
     'customer-display.mjs',
     'customer-preload.cjs',
     'lan-pairing.mjs',
+    'point-install.mjs',
     'package.json',
     'package-lock.json',
     'electron-builder.yml',
