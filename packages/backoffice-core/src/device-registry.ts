@@ -655,6 +655,99 @@ export class DeviceRegistry {
   }
 }
 
+/**
+ * «Установить основную кассу» (owner 02.12.2026, PR 463): the code for the point's first desk,
+ * issued inside the caller's transaction right after it registered the point server `edge`.
+ * The desk then links to its own server with the same LAN pairing as any other desk (085): the
+ * installed runtime advertises 'pos', so the capability is recorded here at once instead of
+ * waiting for the server's first exchange. `managerId` is the manager who issued the install
+ * code; the command and its audit event are theirs. The caller checks deviceAccessEnabled().
+ */
+export async function issueInstallDesk(
+  db: DatabaseClient,
+  input: {
+    branch: string;
+    organizationId: string;
+    edgeDeviceId: string;
+    managerId: string;
+    requestId: string;
+    name?: string;
+    reason?: string;
+  },
+) {
+  const name = input.name ?? 'Касса 1',
+    reason = input.reason ?? 'Установка основной кассы',
+    branch = input.branch;
+  parse(
+    z.strictObject({
+      branch: z.uuid(),
+      organizationId: z.uuid(),
+      edgeDeviceId: z.uuid(),
+      managerId: z.uuid(),
+      requestId: z.uuid(),
+      name: z.string().trim().min(1).max(80),
+      reason: z.string().trim().min(3).max(500),
+    }),
+    { ...input, name, reason },
+  );
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    'device-access-actor:' + input.managerId,
+  ]);
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    'device-access:' + branch,
+  ]);
+  const edge = (
+    await db.query(
+      `SELECT d.id FROM devices d JOIN fulfillment_transport_bindings b ON b.device_id=d.id AND b.branch_id=d.branch_id
+    WHERE d.branch_id=$1 AND d.organization_id=$2 AND d.kind='edge' AND d.status='active' AND b.active FOR SHARE OF d,b`,
+      [branch, input.organizationId],
+    )
+  ).rows[0];
+  if (!edge || edge.id !== input.edgeDeviceId) throw new DeviceAccessError('EDGE_UNAVAILABLE');
+  await db.query(
+    `INSERT INTO device_access_edge_capabilities(edge_device_id,branch_id,capabilities) VALUES($1,$2,ARRAY['pos'])
+    ON CONFLICT(edge_device_id) DO UPDATE SET capabilities=excluded.capabilities,changed_at=clock_timestamp()
+    WHERE device_access_edge_capabilities.capabilities IS DISTINCT FROM excluded.capabilities`,
+    [input.edgeDeviceId, branch],
+  );
+  const code = randomBytes(16).toString('hex'),
+    device = randomUUID(),
+    command = randomUUID();
+  await db.query(
+    `INSERT INTO devices(id,branch_id,organization_id,kind,name) VALUES($1,$2,$3,'pos',$4)`,
+    [device, branch, input.organizationId, name],
+  );
+  await db.query(
+    `INSERT INTO device_terminal_registry(device_id,branch_id,edge_device_id,mode) VALUES($1,$2,$3,'pos')`,
+    [device, branch, input.edgeDeviceId],
+  );
+  const created = (
+    await db.query(
+      `WITH t AS (SELECT clock_timestamp() AS at)
+    INSERT INTO cloud_device_commands(id,device_id,branch_id,edge_device_id,generation,action,code_hash,actor_id,request_id,request_digest,reason,created_at,expires_at)
+    SELECT $1,$2,$3,$4,1,'pair',$5,$6,$7,$8,$9,t.at,t.at+600*interval '1 second' FROM t RETURNING expires_at`,
+      [
+        command,
+        device,
+        branch,
+        input.edgeDeviceId,
+        hashDeviceCode(code),
+        input.managerId,
+        input.requestId,
+        digest({ branch, action: 'install-desk', edge: input.edgeDeviceId, name }),
+        reason,
+      ],
+    )
+  ).rows[0]!;
+  await event(db, branch, device, 'backoffice', input.managerId, command, 'code_issued', reason);
+  return {
+    device_id: device,
+    command_id: command,
+    expires_at: created.expires_at,
+    code: code.match(/.{4}/g)!.join('-'),
+  };
+}
+
 /** Independent narrow mailbox. The edge's authenticated binding determines its branch. */
 export async function exchangeDeviceAccess(pool: DatabasePool, auth: DeviceAuth, input: unknown) {
   const body = parse(DeviceAccessExchangeSchema, input);

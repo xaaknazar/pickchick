@@ -16,6 +16,7 @@ import {
   DeviceRegistry,
   exchangeDeviceAccess,
   hashDeviceCode,
+  issueInstallDesk,
 } from '../../packages/backoffice-core/dist/device-registry.js';
 import { backofficeGrants } from '../../infra/staging/backoffice-grants.mjs';
 import { deviceRegistryGrants } from '../../infra/staging/device-registry-grants.mjs';
@@ -690,6 +691,71 @@ test('actual HTTP controller + BO proxy preserves auth, exact routes and secret-
       if (previous === undefined) delete process.env.BACKOFFICE_DEVICE_ACCESS_ENABLED;
       else process.env.BACKOFFICE_DEVICE_ACCESS_ENABLED = previous;
     }
+  }));
+
+test('the main desk code of a point install is issued in the caller transaction and reaches its server', () =>
+  fixture(async (c) => {
+    const inTransaction = async (action) => {
+      const db = await c.cloud.pool.connect();
+      try {
+        await db.query('BEGIN');
+        const out = await action(db);
+        await db.query('COMMIT');
+        return out;
+      } catch (e) {
+        await db.query('ROLLBACK');
+        throw e;
+      } finally {
+        db.release();
+      }
+    };
+    const input = {
+      branch: c.branch,
+      organizationId: c.org,
+      edgeDeviceId: c.device,
+      managerId: c.manager.actor_id,
+      requestId: randomUUID(),
+    };
+    // Another edge id than the active one of the point: nothing is written.
+    await assert.rejects(
+      inTransaction((db) => issueInstallDesk(db, { ...input, edgeDeviceId: randomUUID() })),
+      { code: 'EDGE_UNAVAILABLE' },
+    );
+    assert.equal(
+      (await c.cloud.pool.query('SELECT count(*) FROM cloud_device_commands')).rows[0].count,
+      '0',
+    );
+    const issued = await inTransaction((db) => issueInstallDesk(db, input));
+    assert.match(issued.code, /^([a-f0-9]{4}-){7}[a-f0-9]{4}$/);
+    const capabilities = (
+      await c.cloud.pool.query(
+        'SELECT capabilities FROM device_access_edge_capabilities WHERE edge_device_id=$1',
+        [c.device],
+      )
+    ).rows[0].capabilities;
+    assert.deepEqual(capabilities, ['pos']);
+    const stored = (
+      await c.cloud.pool.query('SELECT * FROM cloud_device_commands WHERE id=$1', [
+        issued.command_id,
+      ])
+    ).rows[0];
+    assert.equal(stored.code_hash, hashDeviceCode(issued.code.replaceAll('-', '')));
+    assert.equal(stored.actor_id, c.manager.actor_id);
+    assert.ok(!JSON.stringify(stored).includes(issued.code));
+    const pull = await exchangeDeviceAccess(c.cloud.pool, c.auth, {
+      protocolVersion: 1,
+      receipts: [],
+      capabilities: ['pos'],
+    });
+    const cmd = pull.commands.find((x) => x.commandId === issued.command_id);
+    assert.deepEqual(
+      { mode: cmd.mode, name: cmd.name, action: cmd.action, terminalId: cmd.terminalId },
+      { mode: 'pos', name: 'Касса 1', action: 'pair', terminalId: issued.device_id },
+    );
+    const row = (await c.registry.read(c.manager.token, c.branch)).devices.find(
+      (d) => d.id === issued.device_id,
+    );
+    assert.equal(row.kind, 'pos');
   }));
 
 test('enrolled iPad inventory reads only identity/state and never rotates its credentials', () =>
