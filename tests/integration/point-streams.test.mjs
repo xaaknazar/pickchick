@@ -125,8 +125,8 @@ test('kitchen: waits for the first menu, then stations, routing and KDS; menu sy
     ).rows;
     assert.equal(deriveRouting(first, routing, stations), null);
     // The next back-office menu with a new item applies and extends the routing itself.
-    const payload = structuredClone(mockupCatalogDraft);
-    const extra = structuredClone(payload.products.at(-1));
+    const payload = JSON.parse(JSON.stringify(mockupCatalogDraft));
+    const extra = JSON.parse(JSON.stringify(payload.products.at(-1)));
     extra.id = 'point-install-new-item';
     extra.sku = 'point-install-new-item';
     extra.name = { ...extra.name, ru: extra.name.ru + ' новинка' };
