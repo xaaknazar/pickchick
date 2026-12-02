@@ -236,7 +236,9 @@ export function allowedPath(path: string): boolean {
     const date = q.get('date');
     return (
       (search?.length ?? 0) <= 200 &&
-      [...q.keys()].every((k) => k === 'id' || k === 'date') &&
+      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes.
+      (q.get('menu') === null || (q.get('menu') === 'dishes' && [...q.keys()].length === 1)) &&
+      [...q.keys()].every((k) => k === 'id' || k === 'date' || k === 'menu') &&
       q.getAll('id').length <= 1 &&
       q.getAll('date').length <= 1 &&
       (id === null || new RegExp(`^${UUID}$`).test(id)) &&
@@ -718,6 +720,19 @@ const reasons: Record<string, string> = {
   KIOSK_MULTI_BRANCH_DISABLED:
     'Киоски на нескольких точках пока не включены на сервере. Сообщите владельцу.',
   KIOSK_BRANCH_PRIMARY: 'На основной точке киоски включены всегда.',
+  // «Номенклатура и техкарты» (owner 02.12.2026: the back office is the master).
+  NOMENCLATURE_NUM_TAKEN:
+    'Этот артикул уже у другой позиции. Оставьте поле пустым: артикул подберётся сам.',
+  NOMENCLATURE_GROUP_DELETED: 'Группа удалена. Выберите другую группу или восстановите эту.',
+  NOMENCLATURE_HAS_CHART:
+    'У товара и услуги нет техкарты. Чтобы сделать позицию товаром, сначала удалите версии её техкарты.',
+  NOMENCLATURE_IN_CHARTS:
+    'Позиция входит в техкарты: её единицу или тип менять нельзя, иначе изменится расход в этих техкартах. Заведите новую позицию.',
+  CHART_EXISTS: 'Техкарта на эту дату уже есть. Перезаписать её?',
+  CHART_CYCLE: 'Позиция не может входить в свою техкарту, в том числе через заготовки.',
+  CHART_EMPTY: 'Техкарта не заполнена: нужен хотя бы один ингредиент с брутто больше нуля.',
+  CHART_PAST_DATE:
+    'Техкарту в прошлом или уже действующую меняет только управляющий. Создайте новую версию с сегодняшнего дня.',
   KIOSK_BRANCH_VERSION: 'Настройку уже изменили. Список обновлён - проверьте и повторите.',
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:

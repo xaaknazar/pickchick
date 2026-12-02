@@ -59,6 +59,8 @@ export type NomenclatureListItem = {
   complete: boolean;
   missing: string[];
   iiko_cost_minor: string | null;
+  /** Changed in the back office: a re-import from iiko keeps it (owner 02.12.2026). */
+  local?: boolean;
 };
 export type NomenclatureGroup = {
   id: string;
@@ -121,9 +123,14 @@ export type NomenclatureCard = {
   item: NomenclatureListItem & {
     description: string;
     unit_weight: string;
+    unit_id: string | null;
+    tax_category_id: string | null;
+    /** The edit token of the card (packages/backoffice-core/src/nomenclature-edit.ts). */
+    updated_at: string;
     containers: {
       id: string;
       name: string;
+      num?: string;
       count: string;
       full_weight: string;
       deleted: boolean;
@@ -141,6 +148,13 @@ export const nomenclatureAvailable = (data: { capabilities?: unknown } | null | 
     data?.capabilities &&
     typeof data.capabilities === 'object' &&
     (data.capabilities as Data)['nomenclature'] === true,
+  );
+/** Editing answers on this server (capabilities.nomenclature_edit, owner 02.12.2026). */
+export const nomenclatureEditable = (data: { capabilities?: unknown } | null | undefined) =>
+  Boolean(
+    data?.capabilities &&
+    typeof data.capabilities === 'object' &&
+    (data.capabilities as Data)['nomenclature_edit'] === true,
   );
 
 function checkItem(i: unknown): asserts i is NomenclatureListItem {
@@ -388,4 +402,312 @@ export function versionCost(v: ChartVersion): { total_minor: string; complete: b
     if (l.cost_minor === null) complete = false;
     else total += BigInt(l.cost_minor);
   return { total_minor: total.toString(), complete };
+}
+
+// ------------------------------------------------------------- editing (owner 02.12.2026) ----
+/**
+ * Editing «Номенклатура и техкарты» as iiko edits it (packages/backoffice-core/src/
+ * nomenclature-edit.ts): the card of an item and the versions of its tech card by date. Pure
+ * helpers: drafts, the commands the server parses, the losses and the cost of a draft.
+ */
+export const CHART_TYPES: readonly ItemType[] = ['DISH', 'PREPARED', 'MODIFIER'];
+const Q = 1_000_000_000n;
+/** «1,25» or «1.25» as an exact decimal string (at most 9 places), or null. */
+export function decimalInput(value: string): string | null {
+  const v = value.trim().replace(',', '.');
+  if (!/^(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/.test(v)) return null;
+  const [w, f = ''] = v.split('.');
+  const frac = f.replace(/0+$/, '');
+  return frac ? `${w}.${frac}` : w!;
+}
+const toQ = (v: string) => {
+  const [w, f = ''] = v.split('.');
+  return BigInt(w!) * Q + BigInt(f.padEnd(9, '0'));
+};
+const fromQ = (n: bigint) => {
+  const f = (n % Q).toString().padStart(9, '0').replace(/0+$/, '');
+  return `${n / Q}${f ? '.' + f : ''}`;
+};
+const halfDiv = (a: bigint, b: bigint) => (2n * a + b) / (2n * b);
+/** Loss in percent from `from` to `to` («Потери при холодной обработке»), two places, or ''. */
+export function lossPercent(from: string, to: string): string {
+  const a = toQ(from),
+    b = toQ(to);
+  if (a <= 0n || b > a) return '';
+  const hundredths = halfDiv((a - b) * 10000n, a);
+  return `${hundredths / 100n},${(hundredths % 100n).toString().padStart(2, '0')}`;
+}
+/** The amount after a loss of `percent` (as iiko fills нетто from брутто and the loss). */
+export function afterLoss(from: string, percent: string): string | null {
+  const p = decimalInput(percent);
+  if (p === null || toQ(p) > 100n * Q) return null;
+  return fromQ((toQ(from) * (100n * Q - toQ(p))) / (100n * Q));
+}
+/** Tenge as typed («2 500,50») in whole tiyn, or null. */
+export function tengeInput(value: string): string | null {
+  const v = value.replace(/\s/g, '').replace(',', '.');
+  if (!/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,2})?$/.test(v)) return null;
+  const [w, f = ''] = v.split('.');
+  return (BigInt(w!) * 100n + BigInt(f.padEnd(2, '0'))).toString();
+}
+export const tengeText = (minor: string) => {
+  const n = BigInt(minor);
+  return n % 100n === 0n
+    ? String(n / 100n)
+    : `${n / 100n},${(n % 100n).toString().padStart(2, '0')}`;
+};
+
+export type ContainerDraft = {
+  id: string;
+  name: string;
+  num: string;
+  count: string;
+  full_weight: string;
+  deleted: boolean;
+};
+export type ItemDraft = {
+  type: ItemType;
+  name: string;
+  num: string;
+  code: string;
+  group_id: string;
+  unit_id: string;
+  category_id: string;
+  accounting_category_id: string;
+  tax_category_id: string;
+  cooking_place_id: string;
+  price: string;
+  unit_weight: string;
+  description: string;
+  containers: ContainerDraft[];
+};
+/** The draft of a card (an item of the card view) or of a new item of `type`. */
+export function itemDraft(card: NomenclatureCard | null, type: ItemType = 'GOODS'): ItemDraft {
+  if (!card)
+    return {
+      type,
+      name: '',
+      num: '',
+      code: '',
+      group_id: '',
+      unit_id: '',
+      category_id: '',
+      accounting_category_id: '',
+      tax_category_id: '',
+      cooking_place_id: '',
+      price: '0',
+      unit_weight: '0',
+      description: '',
+      containers: [],
+    };
+  const i = card.item;
+  return {
+    type: i.type,
+    name: i.name,
+    num: i.num,
+    code: i.code,
+    group_id: i.group_id ?? '',
+    unit_id: i.unit_id ?? '',
+    category_id: i.category_id ?? '',
+    accounting_category_id: i.accounting_category_id ?? '',
+    tax_category_id: i.tax_category_id ?? '',
+    cooking_place_id: i.cooking_place_id ?? '',
+    price: tengeText(i.sale_price_minor),
+    unit_weight: i.unit_weight,
+    description: i.description,
+    containers: i.containers.map((x) => ({
+      id: x.id,
+      name: x.name,
+      num: x.num ?? '',
+      count: x.count,
+      full_weight: x.full_weight,
+      deleted: x.deleted,
+    })),
+  };
+}
+/** What is wrong with an item draft, in words, or null. */
+export function itemDraftProblem(d: ItemDraft, creating: boolean): string | null {
+  if (!d.name.trim()) return 'Укажите название.';
+  if (!d.unit_id) return 'Выберите единицу измерения.';
+  if (creating && !d.accounting_category_id) return 'Выберите бухгалтерскую категорию.';
+  if (tengeInput(d.price) === null)
+    return 'Цена продажи: число в тенге, например 2500 или 2500,50.';
+  if (decimalInput(d.unit_weight) === null) return 'Вес единицы: число в кг, например 0,25.';
+  for (const x of d.containers) {
+    if (!x.name.trim()) return 'У фасовки нужно название.';
+    const n = decimalInput(x.count);
+    if (n === null || toQ(n) <= 0n) return `Фасовка «${x.name}»: количество больше нуля.`;
+    if (decimalInput(x.full_weight) === null) return `Фасовка «${x.name}»: вес с тарой - число.`;
+  }
+  return null;
+}
+const orNull = (v: string) => v || null;
+/** POST .../commands body of nomenclature_item_save (create with `expected` null). */
+export function itemCommand(id: string, expected: string | null, d: ItemDraft) {
+  return {
+    type: 'nomenclature_item_save',
+    id,
+    expected_updated_at: expected,
+    item: {
+      type: d.type,
+      name: d.name.trim(),
+      num: d.num.trim(),
+      code: d.code.trim(),
+      group_id: orNull(d.group_id),
+      unit_id: d.unit_id,
+      category_id: orNull(d.category_id),
+      accounting_category_id: orNull(d.accounting_category_id),
+      tax_category_id: orNull(d.tax_category_id),
+      cooking_place_id: orNull(d.cooking_place_id),
+      sale_price_minor: tengeInput(d.price) ?? '0',
+      unit_weight: decimalInput(d.unit_weight) ?? '0',
+      description: d.description,
+      containers: d.containers.map((x) => ({
+        id: x.id,
+        name: x.name.trim(),
+        num: x.num.trim(),
+        count: decimalInput(x.count) ?? '0',
+        full_weight: decimalInput(x.full_weight) ?? '0',
+        deleted: x.deleted,
+      })),
+    },
+  };
+}
+export function itemStateCommand(id: string, expected: string, deleted: boolean, renumber = false) {
+  return {
+    type: 'nomenclature_item_state',
+    id,
+    expected_updated_at: expected,
+    deleted,
+    ...(renumber ? { renumber: true } : {}),
+  };
+}
+
+export type LineDraft = {
+  item_id: string;
+  amount_in: string;
+  amount_middle: string;
+  amount_out: string;
+};
+export type ChartDraft = {
+  mode: 'create' | 'edit';
+  chart_id: string;
+  date_from: string;
+  assembled_amount: string;
+  writeoff_strategy: 'ASSEMBLE' | 'DIRECT';
+  output_comment: string;
+  technology: string;
+  description: string;
+  appearance: string;
+  organoleptic: string;
+  lines: LineDraft[];
+};
+/**
+ * A new version from `date` filled from `base` (iiko «+ Создать новую» starts from the card in
+ * force), or the edit of `base` itself.
+ */
+export function chartDraft(
+  base: ChartVersion | undefined,
+  mode: 'create' | 'edit',
+  chartId: string,
+  date: string,
+): ChartDraft {
+  return {
+    mode,
+    chart_id: mode === 'edit' && base ? base.id : chartId,
+    date_from: mode === 'edit' && base ? base.date_from : date,
+    assembled_amount: base?.assembled_amount ?? '1',
+    writeoff_strategy: base?.writeoff_strategy ?? 'ASSEMBLE',
+    output_comment: base?.output_comment ?? '',
+    technology: base?.technology ?? '',
+    description: base?.description ?? '',
+    appearance: base?.appearance ?? '',
+    organoleptic: base?.organoleptic ?? '',
+    lines: (base?.lines ?? []).map((l) => ({
+      item_id: l.item_id,
+      amount_in: l.amount_in,
+      amount_middle: l.amount_middle,
+      amount_out: l.amount_out,
+    })),
+  };
+}
+/** What is wrong with a chart draft, in words, or null. */
+export function chartDraftProblem(d: ChartDraft): string | null {
+  if (!day(d.date_from)) return 'Укажите дату начала действия.';
+  const y = decimalInput(d.assembled_amount);
+  if (y === null || toQ(y) <= 0n) return 'Норма закладки должна быть больше нуля.';
+  if (!d.lines.length) return 'Технологическая карта не заполнена: добавьте ингредиент.';
+  for (const [n, l] of d.lines.entries()) {
+    if (!l.item_id) return `Строка ${n + 1}: выберите ингредиент.`;
+    for (const v of [l.amount_in, l.amount_middle, l.amount_out])
+      if (decimalInput(v) === null) return `Строка ${n + 1}: брутто, нетто и выход - числа.`;
+  }
+  if (!d.lines.some((l) => toQ(decimalInput(l.amount_in) ?? '0') > 0n))
+    return 'Нужен хотя бы один ингредиент с брутто больше нуля.';
+  return null;
+}
+export function chartCommand(itemId: string, expected: string, d: ChartDraft, overwrite = false) {
+  return {
+    type: 'assembly_chart_save',
+    item_id: itemId,
+    expected_updated_at: expected,
+    mode: d.mode,
+    chart_id: d.chart_id,
+    date_from: d.date_from,
+    ...(overwrite ? { overwrite: true } : {}),
+    chart: {
+      assembled_amount: decimalInput(d.assembled_amount) ?? '0',
+      writeoff_strategy: d.writeoff_strategy,
+      output_comment: d.output_comment,
+      technology: d.technology,
+      description: d.description,
+      appearance: d.appearance,
+      organoleptic: d.organoleptic,
+      lines: d.lines.map((l) => ({
+        item_id: l.item_id,
+        amount_in: decimalInput(l.amount_in) ?? '0',
+        amount_middle: decimalInput(l.amount_middle) ?? '0',
+        amount_out: decimalInput(l.amount_out) ?? '0',
+      })),
+    },
+  };
+}
+export const chartDeleteCommand = (itemId: string, expected: string, chartId: string) => ({
+  type: 'assembly_chart_delete',
+  item_id: itemId,
+  expected_updated_at: expected,
+  chart_id: chartId,
+});
+/**
+ * The cost of a draft as iiko previews it while the card is edited: Σ брутто × the cost of each
+ * line item on the day (whole tiyn, half up per line as the card shows it), the cost of one unit
+ * of the yield, and whether every line has a price.
+ */
+export function draftCost(
+  d: ChartDraft,
+  unitCost: (id: string) => string | null,
+): { total_minor: string; unit_minor: string | null; complete: boolean } {
+  let total = 0n,
+    complete = true;
+  for (const l of d.lines) {
+    const amount = decimalInput(l.amount_in);
+    const cost = l.item_id ? unitCost(l.item_id) : null;
+    if (amount === null || cost === null) {
+      complete = false;
+      continue;
+    }
+    total += halfDiv(BigInt(cost) * toQ(amount), Q);
+  }
+  const y = decimalInput(d.assembled_amount);
+  const unit = y && toQ(y) > 0n ? halfDiv(total * Q, toQ(y)).toString() : null;
+  return { total_minor: total.toString(), unit_minor: unit, complete };
+}
+/** iiko's rights: today and later with charts.write, the past or a version in force with charts.write_past. */
+export function versionEditable(
+  v: { date_from: string },
+  today: string,
+  canWrite: boolean,
+  canPast: boolean,
+): boolean {
+  return canPast || (canWrite && v.date_from >= today);
 }

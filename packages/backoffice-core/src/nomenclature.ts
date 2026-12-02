@@ -4,7 +4,8 @@ import { BackofficeError as ErrorCode, parse } from './model.js';
 
 /**
  * «Номенклатура и техкарты» (owner 30.11.2026 and 01.12.2026: accounting exactly as iiko keeps
- * it; cloud 084, docs/operations/backoffice-nomenclature.md): GET .../ops/nomenclature. Read only.
+ * it; cloud 084, docs/operations/backoffice-nomenclature.md): GET .../ops/nomenclature. Read
+ * only; the changes are the commands of nomenclature-edit.ts (owner 02.12.2026).
  *
  * - `{}` or `{date}`: the whole nomenclature of the organization of the branch: the groups, the
  *   reference lists and every item with the card version in force on `date` (Almaty, default
@@ -173,6 +174,11 @@ type ItemRow = {
   containers: unknown[];
   modifiers: unknown[];
   deleted: boolean;
+  tax_category_id: string | null;
+  /** updated_at to the microsecond: the edit token of nomenclature-edit.ts. */
+  updated_at: string;
+  /** Kept by the back office: created or changed here, a later iiko import leaves it. */
+  local: boolean;
 };
 
 export async function readNomenclature(db: Db, branch: string, input: unknown, now: Date) {
@@ -189,7 +195,9 @@ export async function readNomenclature(db: Db, branch: string, input: unknown, n
   const items = (
     await db.query<ItemRow>(
       `SELECT id,type,name,num,code,group_id,unit_id,category_id,accounting_category_id,cooking_place_id,
-         sale_price_minor::text,unit_weight::text,description,containers,modifiers,deleted
+         sale_price_minor::text,unit_weight::text,description,containers,modifiers,deleted,tax_category_id,
+         to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') updated_at,
+         source_revision IS NULL local
        FROM bo_nomenclature_items WHERE organization_id=$1 ORDER BY name,id`,
       [org],
     )
@@ -367,6 +375,9 @@ export async function readNomenclature(db: Db, branch: string, input: unknown, n
       ...base,
       item: {
         ...itemView(item, unitName),
+        unit_id: item.unit_id,
+        tax_category_id: item.tax_category_id,
+        updated_at: item.updated_at,
         description: item.description,
         unit_weight: decimalText(scaled(item.unit_weight, 9), 9),
         containers: item.containers,
@@ -432,5 +443,6 @@ function itemView(i: ItemRow, unitName: Map<string, string>) {
     cooking_place_id: i.cooking_place_id,
     sale_price_minor: i.sale_price_minor,
     deleted: i.deleted,
+    local: i.local,
   };
 }
