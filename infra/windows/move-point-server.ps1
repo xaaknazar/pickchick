@@ -220,12 +220,12 @@ function Get-ExplicitSddl([string]$Sddl) {
     if ($raw.DiscretionaryAcl) {
         $acl = [Security.AccessControl.RawAcl]::new($raw.DiscretionaryAcl.Revision, $raw.DiscretionaryAcl.Count)
         foreach ($ace in $raw.DiscretionaryAcl) {
-            if (($ace.AceFlags -band [Security.AccessControl.AceFlags]::Inherited) -ne 0) { continue }
+            if ((([int]$ace.AceFlags) -band 0x10) -ne 0) { continue }
             $acl.InsertAce($acl.Count, $ace); $explicit = $true
         }
         $raw.DiscretionaryAcl = $acl
     }
-    $protected = ($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -ne 0
+    $protected = (([int]$raw.ControlFlags) -band 0x1000) -ne 0
     [pscustomobject]@{ sddl = $raw.GetSddlForm([Security.AccessControl.AccessControlSections]'Owner,Access'); explicit = ($explicit -or $protected); protected = $protected }
 }
 function Assert-EntryName([string]$Name) {
@@ -252,13 +252,13 @@ function Get-AclShape([string]$Sddl) {
     $aces = @()
     if ($raw.DiscretionaryAcl) {
         foreach ($ace in $raw.DiscretionaryAcl) {
-            if (($ace.AceFlags -band [Security.AccessControl.AceFlags]::Inherited) -ne 0) { continue }
+            if ((([int]$ace.AceFlags) -band 0x10) -ne 0) { continue }
             $sid = if ($ace -is [Security.AccessControl.KnownAce]) { $ace.SecurityIdentifier.Value } else { '' }
             $mask = if ($ace -is [Security.AccessControl.KnownAce]) { $ace.AccessMask } else { 0 }
             $aces += ('{0}|{1}|{2}|{3}' -f $ace.AceType, [int]$ace.AceFlags, $mask, $sid)
         }
     }
-    [pscustomobject]@{ owner = $raw.Owner.Value; protected = (($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -ne 0); aces = (@($aces | Sort-Object) -join ';') }
+    [pscustomobject]@{ owner = $raw.Owner.Value; protected = ((([int]$raw.ControlFlags) -band 0x1000) -ne 0); aces = (@($aces | Sort-Object) -join ';') }
 }
 function ConvertTo-JsonText($Value) {
     if ($null -eq $Value) { return 'null' }
