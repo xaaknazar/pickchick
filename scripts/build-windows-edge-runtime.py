@@ -108,6 +108,11 @@ ADMIN_FILES = (
     'infra/windows/station-plan-read-grant.mjs',
     'infra/windows/edge-backup-setup.mjs',
     'infra/windows/edge-backup-lib.mjs',
+    # The claim and services phases of the same installer: point-install-claim.mjs imports Node
+    # built-ins only; point-services.mjs imports menu-sync-upgrade-db.mjs and
+    # terminal-access-upgrade-db.mjs (shipped above) for the worker environments.
+    'infra/windows/point-install-claim.mjs',
+    'infra/windows/point-services.mjs',
 )
 
 
