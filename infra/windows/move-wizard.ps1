@@ -145,7 +145,7 @@ function Save-ServerNetwork {
         $ip = Get-NetIPAddress -AddressFamily IPv4 -IPAddress $a -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $ip) { continue }
         $config = Get-NetIPConfiguration -InterfaceIndex $ip.InterfaceIndex
-        $gateway = @($config.IPv4DefaultGateway | ForEach-Object { $_.NextHop }) | Select-Object -First 1
+        $gateway = @($config.IPv4DefaultGateway | Where-Object { $null -ne $_ } | ForEach-Object { $_.NextHop }) | Select-Object -First 1
         $dns = @((Get-DnsClientServerAddress -InterfaceIndex $ip.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
         $list += [ordered]@{ address = $a; prefix = [int]$ip.PrefixLength; gateway = [string]$gateway; dns = $dns; origin = $ip.PrefixOrigin.ToString(); interface = $ip.InterfaceAlias }
     }
@@ -163,10 +163,10 @@ function Set-ServerAddress($Entry) {
     if (-not $config.Count) { $config = @(Get-NetIPConfiguration | Where-Object { $_.NetAdapter -and $_.NetAdapter.Status -eq 'Up' }) }
     if (-not $config.Count) { throw 'NETWORK_DOWN: no connected network adapter.' }
     $nic = $config[0]; $index = $nic.InterfaceIndex
-    $gateway = if ($Entry.gateway) { $Entry.gateway } else { @($nic.IPv4DefaultGateway | ForEach-Object { $_.NextHop }) | Select-Object -First 1 }
+    $gateway = if ($Entry.gateway) { $Entry.gateway } else { @($nic.IPv4DefaultGateway | Where-Object { $null -ne $_ } | ForEach-Object { $_.NextHop }) | Select-Object -First 1 }
     $dns = @($Entry.dns | Where-Object { $_ }); if (-not $dns.Count -and $gateway) { $dns = @($gateway) }
     $before = [ordered]@{ interface = $nic.InterfaceAlias; addresses = @(Get-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 | ForEach-Object { $_.IPAddress + '/' + $_.PrefixLength + ' ' + $_.PrefixOrigin })
-        gateway = @($nic.IPv4DefaultGateway | ForEach-Object { $_.NextHop }); dns = @((Get-DnsClientServerAddress -InterfaceIndex $index -AddressFamily IPv4).ServerAddresses) }
+        gateway = @($nic.IPv4DefaultGateway | Where-Object { $null -ne $_ } | ForEach-Object { $_.NextHop }); dns = @((Get-DnsClientServerAddress -InterfaceIndex $index -AddressFamily IPv4).ServerAddresses) }
     Add-Log ('network before: ' + ($before | ConvertTo-Json -Compress -Depth 4))
     Set-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4 -Dhcp Disabled
     Get-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
