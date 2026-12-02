@@ -291,3 +291,113 @@
     grid-template-columns: 1fr;
   }
 }
+/* Editing «Номенклатура и техкарты» (owner 02.12.2026, nomenclature-editor.ts). */
+.op-dialog.nm-dialog-wide {
+  width: min(1180px, calc(100vw - 40px));
+}
+.nm-lines th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+.nm-lines td {
+  white-space: nowrap;
+}
+.nm-lines input {
+  width: 76px;
+  min-height: 36px;
+  padding: 4px 8px;
+  font: inherit;
+}
+.nm-lines td:first-child input {
+  width: 100%;
+  min-width: 190px;
+}
+.nm-lines td {
+  vertical-align: middle;
+}
+.nm-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.nm-totals {
+  margin-top: 12px;
+}
+.nm-container {
+  align-items: end;
+}
+.nm-container .check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nm-container .check input {
+  width: auto;
+  min-height: 0;
+}
+@media (max-width: 640px) {
+  .op-dialog.nm-dialog-wide {
+    width: calc(100vw - 16px);
+    padding: 16px;
+  }
+}
+.op-dialog.nm-dialog-wide fieldset {
+  min-width: 0;
+}
+.nm-lines-wrap {
+  overflow-x: auto;
+}
+/* «Меню и блюда» (owner 02.12.2026, menu-dishes.ts): the menu next to the dishes of iiko. */
+.nm-modes {
+  margin-bottom: 12px;
+}
+.md-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: baseline;
+  margin: 8px 0 12px;
+}
+.md-summary-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+.md-warn {
+  color: var(--red);
+}
+.md-badge {
+  display: inline-block;
+  color: var(--muted);
+  font-style: italic;
+}
+.md-confirm {
+  margin: 0 0 12px;
+}
+.md-table td {
+  vertical-align: top;
+  min-width: 150px;
+}
+.md-table td:first-child {
+  min-width: 200px;
+}
+.md-cell {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.md-cell.md-off {
+  opacity: 0.7;
+}
+.md-dish {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.md-option .md-name {
+  padding-left: 16px;
+}
+.md-option td:first-child small {
+  padding-left: 16px;
+}

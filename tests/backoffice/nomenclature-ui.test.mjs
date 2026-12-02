@@ -20,6 +20,21 @@ import {
   tabCounts,
   versionCost,
   writeoffText,
+  afterLoss,
+  chartCommand,
+  chartDraft,
+  chartDraftProblem,
+  decimalInput,
+  draftCost,
+  itemCommand,
+  itemDraft,
+  itemDraftProblem,
+  itemStateCommand,
+  lossPercent,
+  nomenclatureEditable,
+  tengeInput,
+  tengeText,
+  versionEditable,
 } from '../../apps/backoffice/dist/nomenclature-model.js';
 
 const branch = randomUUID();
@@ -271,4 +286,157 @@ test('the card: periods, write-off in words, food cost, quantities, agreement wi
     () => nomenclatureCard({ ...list([]), item: item(), versions: [], used_in: [] }, branch, id),
     /INVALID_RESPONSE/,
   );
+});
+
+test('editing (owner 02.12.2026): numbers as typed, losses, drafts and commands', () => {
+  assert.equal(nomenclatureEditable({ capabilities: { nomenclature: true } }), false);
+  assert.equal(nomenclatureEditable({ capabilities: { nomenclature_edit: true } }), true);
+  assert.equal(decimalInput('0,250'), '0.25');
+  assert.equal(decimalInput(' 12 '), '12');
+  assert.equal(decimalInput('1.0000000001'), null);
+  assert.equal(decimalInput('-1'), null);
+  assert.equal(decimalInput('01'), null);
+  assert.equal(tengeInput('2 500,5'), '250050');
+  assert.equal(tengeInput('2500'), '250000');
+  assert.equal(tengeInput('1,234'), null);
+  assert.equal(tengeText('250050'), '2500,50');
+  assert.equal(tengeText('250000'), '2500');
+  // iiko: нетто = брутто × (1 − потери при холодной); the percent back from the two amounts.
+  assert.equal(afterLoss('0.08', '25'), '0.06');
+  assert.equal(afterLoss('1', '0'), '1');
+  assert.equal(afterLoss('1', '101'), null);
+  assert.equal(lossPercent('0.08', '0.06'), '25,00');
+  assert.equal(lossPercent('3', '2'), '33,33');
+  assert.equal(lossPercent('1', '1'), '0,00');
+  assert.equal(lossPercent('0', '0'), '');
+  assert.equal(lossPercent('1', '2'), '');
+
+  const blank = itemDraft(null, 'PREPARED');
+  assert.equal(blank.type, 'PREPARED');
+  assert.equal(itemDraftProblem(blank, true), 'Укажите название.');
+  const d = { ...blank, name: ' Сахар ', unit_id: 'u', price: '150,5', unit_weight: '1' };
+  assert.equal(itemDraftProblem(d, true), 'Выберите бухгалтерскую категорию.');
+  assert.equal(itemDraftProblem(d, false), null);
+  d.accounting_category_id = 'a';
+  d.containers.push({
+    id: 'p',
+    name: 'Мешок',
+    num: '',
+    count: '0',
+    full_weight: '0',
+    deleted: false,
+  });
+  assert.match(itemDraftProblem(d, true), /Мешок/);
+  d.containers[0].count = '25';
+  assert.equal(itemDraftProblem(d, true), null);
+  const created = itemCommand('i', null, d);
+  assert.deepEqual(
+    { ...created, item: { ...created.item, containers: undefined } },
+    {
+      type: 'nomenclature_item_save',
+      id: 'i',
+      expected_updated_at: null,
+      item: {
+        type: 'PREPARED',
+        name: 'Сахар',
+        num: '',
+        code: '',
+        group_id: null,
+        unit_id: 'u',
+        category_id: null,
+        accounting_category_id: 'a',
+        tax_category_id: null,
+        cooking_place_id: null,
+        sale_price_minor: '15050',
+        unit_weight: '1',
+        description: '',
+        containers: undefined,
+      },
+    },
+  );
+  assert.deepEqual(created.item.containers, [
+    { id: 'p', name: 'Мешок', num: '', count: '25', full_weight: '0', deleted: false },
+  ]);
+  assert.deepEqual(itemStateCommand('i', 't', false, true), {
+    type: 'nomenclature_item_state',
+    id: 'i',
+    expected_updated_at: 't',
+    deleted: false,
+    renumber: true,
+  });
+  assert.equal('renumber' in itemStateCommand('i', 't', true), false);
+
+  const base = {
+    id: 'v1',
+    date_from: '2026-11-01',
+    date_to: null,
+    in_force: true,
+    assembled_amount: '2',
+    writeoff_strategy: 'ASSEMBLE',
+    writeoff_departments: null,
+    technology: 'Т',
+    description: '',
+    appearance: '',
+    organoleptic: '',
+    output_comment: '2 порции',
+    lines: [
+      {
+        item_id: 'oil',
+        name: 'Масло',
+        type: 'GOODS',
+        unit: 'л',
+        deleted: false,
+        amount_in: '0.06',
+        amount_middle: '0.06',
+        amount_out: '0.06',
+        package_count: '0',
+        unit_cost_minor: '90000',
+        cost_minor: '5400',
+      },
+    ],
+  };
+  const fresh = chartDraft(base, 'create', 'v2', '2026-12-03');
+  assert.equal(fresh.chart_id, 'v2');
+  assert.equal(fresh.date_from, '2026-12-03');
+  assert.equal(fresh.technology, 'Т');
+  const edit = chartDraft(base, 'edit', 'ignored', '2026-12-03');
+  assert.equal(edit.chart_id, 'v1');
+  assert.equal(edit.date_from, '2026-11-01');
+  assert.equal(chartDraftProblem(fresh), null);
+  assert.match(chartDraftProblem({ ...fresh, assembled_amount: '0' }), /Норма закладки/);
+  assert.match(chartDraftProblem({ ...fresh, lines: [] }), /добавьте ингредиент/);
+  assert.match(
+    chartDraftProblem({ ...fresh, lines: [{ ...fresh.lines[0], amount_in: '0' }] }),
+    /брутто больше нуля/,
+  );
+  assert.match(
+    chartDraftProblem({ ...fresh, lines: [...fresh.lines, { ...fresh.lines[0], item_id: '' }] }),
+    /Строка 2/,
+  );
+  const unitCost = (id) => (id === 'oil' ? '90000' : null);
+  assert.deepEqual(draftCost(fresh, unitCost), {
+    total_minor: '5400',
+    unit_minor: '2700',
+    complete: true,
+  });
+  fresh.lines[0].amount_in = '0,08';
+  fresh.lines.push({ item_id: 'x', amount_in: '1', amount_middle: '1', amount_out: '1' });
+  assert.deepEqual(draftCost(fresh, unitCost), {
+    total_minor: '7200',
+    unit_minor: '3600',
+    complete: false,
+  });
+  fresh.lines.pop();
+  const command = chartCommand('sauce', 't', fresh, true);
+  assert.equal(command.type, 'assembly_chart_save');
+  assert.equal(command.mode, 'create');
+  assert.equal(command.overwrite, true);
+  assert.deepEqual(command.chart.lines, [
+    { item_id: 'oil', amount_in: '0.08', amount_middle: '0.06', amount_out: '0.06' },
+  ]);
+  assert.equal('overwrite' in chartCommand('sauce', 't', fresh), false);
+  // iiko's rights: today and later with «Работа с техкартой», the past only with «... в прошлом».
+  assert.equal(versionEditable({ date_from: '2026-12-02' }, '2026-12-02', true, false), true);
+  assert.equal(versionEditable({ date_from: '2026-12-01' }, '2026-12-02', true, false), false);
+  assert.equal(versionEditable({ date_from: '2026-12-01' }, '2026-12-02', true, true), true);
 });

@@ -73,6 +73,16 @@ export const BackofficeErrorReasonSchema = z.enum([
   'KIOSK_MULTI_BRANCH_DISABLED',
   'KIOSK_BRANCH_PRIMARY',
   'KIOSK_BRANCH_VERSION',
+  // «Номенклатура и техкарты» (nomenclature-edit.ts, owner 02.12.2026): only with
+  // BACKOFFICE_CALCULATOR_ENABLED and the write rights of the 084 relations.
+  'NOMENCLATURE_NUM_TAKEN',
+  'NOMENCLATURE_GROUP_DELETED',
+  'NOMENCLATURE_HAS_CHART',
+  'NOMENCLATURE_IN_CHARTS',
+  'CHART_EXISTS',
+  'CHART_CYCLE',
+  'CHART_EMPTY',
+  'CHART_PAST_DATE',
   // «Добавить кассу» (DeviceAccessError in device-registry.ts, owner 02.12.2026).
   'EDGE_UPDATE_REQUIRED',
   // No active point server for a desk code or a kitchen password reset.

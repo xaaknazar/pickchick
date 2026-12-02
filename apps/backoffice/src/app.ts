@@ -24,9 +24,12 @@ import { DiscountsPage } from './discounts.js';
 import { DISCOUNTS_SECTION } from './discounts-model.js';
 import { SupplyPage } from './supply.js';
 import { NomenclaturePage } from './nomenclature.js';
+import { MenuDishesPage } from './menu-dishes.js';
+import { menuDishes, menuDishesAvailable, menuDishesEditable } from './menu-dishes-model.js';
 import {
   NOMENCLATURE_SECTION,
   nomenclatureAvailable,
+  nomenclatureEditable,
   nomenclatureCard,
   nomenclatureList,
 } from './nomenclature-model.js';
@@ -298,6 +301,28 @@ const supplyPage = new SupplyPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
 });
+/** One command of the nomenclature editors: null on success, otherwise the error. */
+const nomenclatureExecute = async (command: Record<string, unknown>, reason: string) => {
+  try {
+    if (await operations.execute(command, reason)) return null;
+    return operations.error ?? new ApiError('PENDING');
+  } catch (e) {
+    return e;
+  }
+};
+// «Меню и блюда» (owner 02.12.2026), inside «Номенклатура» with capabilities.menu_dishes.
+const menuDishesPage = new MenuDishesPage({
+  load: async () => {
+    const out = await operations.opsView('nomenclature', { menu: 'dishes' });
+    return menuDishes(out.value, out.branch);
+  },
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+  editable: () => menuDishesEditable(operations.data),
+  execute: nomenclatureExecute,
+  can: (permission) => operations.data !== null && permitted(operations.data, permission),
+  rights: (permission) => rightsText(operations.data, permission),
+});
 // «Номенклатура и техкарты» (owner 01.12.2026), only with capabilities.nomenclature.
 const nomenclaturePage = new NomenclaturePage({
   list: async (date) => {
@@ -310,6 +335,19 @@ const nomenclaturePage = new NomenclaturePage({
   },
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
+  // Editing (owner 02.12.2026), only with capabilities.nomenclature_edit.
+  editable: () => nomenclatureEditable(operations.data),
+  execute: async (command, reason) => {
+    try {
+      if (await operations.execute(command, reason)) return null;
+      return operations.error ?? new ApiError('PENDING');
+    } catch (e) {
+      return e;
+    }
+  },
+  can: (permission) => operations.data !== null && permitted(operations.data, permission),
+  rights: (permission) => rightsText(operations.data, permission),
+  menu: () => (menuDishesAvailable(operations.data) ? menuDishesPage : null),
 });
 // Lane bo-ui2 step 5 «Расстановка», only with capabilities.staff_assignment.
 const assignmentPage = new AssignmentPage({
@@ -1118,6 +1156,21 @@ function render() {
     return;
   }
   if (page === 'nomenclature') {
+    // An edit whose answer did not arrive is checked here, before the next one.
+    if (operations.pending) {
+      const n = notice(
+        'Результат прошлой правки ещё не подтверждён. Проверьте его, прежде чем менять номенклатуру.',
+      );
+      const recover = button(
+        'Проверить результат',
+        () => void operations.recover().then(() => nomenclaturePage.clear()),
+        'button primary',
+        'nm-recover',
+      );
+      recover.disabled = operations.busy;
+      n.append(recover);
+      content.append(n);
+    }
     nomenclaturePage.render(content);
     return;
   }
