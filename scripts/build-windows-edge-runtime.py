@@ -113,6 +113,9 @@ ADMIN_FILES = (
     # terminal-access-upgrade-db.mjs (shipped above) for the worker environments.
     'infra/windows/point-install-claim.mjs',
     'infra/windows/point-services.mjs',
+    # Its database step: Node built-ins and packages of the runtime closure (platform, database,
+    # pos-order-sync, edge-fulfillment) resolved from the installed app.
+    'infra/windows/point-streams-db.mjs',
 )
 
 
