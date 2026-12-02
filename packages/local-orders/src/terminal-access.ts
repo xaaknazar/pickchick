@@ -1,13 +1,17 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   DeviceAccessCommandSchema,
   DeviceAccessExchangeResponseSchema,
   DeviceAccessReceiptSchema,
+  POS_PAIR_PROOF_LABEL,
+  PosPairCredentialSchema,
+  PosPairProofRequestSchema,
+  PosPairRequestSchema,
   TerminalCredentialSchema,
   TerminalPairRequestSchema,
   UuidSchema,
   type DeviceAccessReceipt,
-  type TerminalMode,
+  type KitchenTerminalMode,
 } from '@pickchick/contracts';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
 import type { KitchenPasswordReset } from './kitchen-password-reset.js';
@@ -21,10 +25,16 @@ export function edgeDeviceAccessEnabled(env: Record<string, string | undefined> 
   return value === 'true';
 }
 export type TerminalAuth = { id: string; key: string };
+/** See PosPairProofRequestSchema. The key is the stored SHA-256 of the code, as raw bytes. */
+export function posPairProof(codeHash: string, certificateSha256: string, nonce: string) {
+  return createHmac('sha256', Buffer.from(codeHash, 'hex'))
+    .update(`${POS_PAIR_PROOF_LABEL}|${certificateSha256}|${nonce}`)
+    .digest('hex');
+}
 type TerminalSession = {
   terminalId: string;
   branchId: string;
-  mode: TerminalMode;
+  mode: KitchenTerminalMode;
   generation: number;
   valid: true;
 };
@@ -42,10 +52,11 @@ export async function authenticateTerminal(
   if (!UuidSchema.safeParse(auth.id).success || !/^[a-f0-9]{64}$/.test(auth.key))
     throw new OrderError('UNAUTHORIZED');
   const row = (
-    await db.query<{ mode: TerminalMode; generation: number }>(
+    await db.query<{ mode: KitchenTerminalMode; generation: number }>(
+      // A cash desk's LAN key is not a screen key: 'pos' rows never sign a terminal in.
       `SELECT r.mode,r.generation FROM terminal_access_registry r
     JOIN local_terminals t ON t.id=r.terminal_id AND t.branch_id=r.branch_id
-    WHERE r.terminal_id=$1 AND r.branch_id=$2 AND r.state='paired' AND r.key_hash=$3 AND t.active FOR SHARE OF r`,
+    WHERE r.terminal_id=$1 AND r.branch_id=$2 AND r.state='paired' AND r.key_hash=$3 AND r.mode<>'pos' AND t.active FOR SHARE OF r`,
       [auth.id, branch, terminalHash(auth.key)],
     )
   ).rows[0];
@@ -61,7 +72,8 @@ export async function authenticateManagedTerminal(
   if (!UuidSchema.safeParse(auth.id).success) throw new OrderError('UNAUTHORIZED');
   const terminal = (
     await db.query<{ device_access_managed: boolean; registered: boolean }>(
-      `SELECT device_access_managed,EXISTS(SELECT 1 FROM terminal_access_registry r WHERE r.terminal_id=t.id) AS registered
+      // A desk paired by code is a legacy terminal (no screen key); its 'pos' row does not count.
+      `SELECT device_access_managed,EXISTS(SELECT 1 FROM terminal_access_registry r WHERE r.terminal_id=t.id AND r.mode<>'pos') AS registered
      FROM local_terminals t WHERE t.id=$1 AND t.branch_id=$2`,
       [auth.id, branch],
     )
@@ -160,10 +172,11 @@ export class TerminalAccess {
       );
       if (rejected) return state;
       // Only an explicit command may allocate a new ID; collisions with all legacy IDs are rejected.
+      // A cash desk stays a legacy terminal: it signs in by PIN without a screen key.
       await db.query(
-        `INSERT INTO local_terminals(id,branch_id,active,device_access_managed) VALUES($1,$2,false,true)
+        `INSERT INTO local_terminals(id,branch_id,active,device_access_managed) VALUES($1,$2,false,$3)
         ON CONFLICT(id) DO UPDATE SET active=false`,
-        [command.terminalId, this.branchId],
+        [command.terminalId, this.branchId, command.mode !== 'pos'],
       );
       await db.query(
         `INSERT INTO terminal_access_registry(terminal_id,branch_id,edge_device_id,mode,name,generation,command_id,state,code_hash,key_hash,expires_at)
@@ -186,7 +199,8 @@ export class TerminalAccess {
       return state;
     });
   }
-  async pair(input: unknown) {
+  /** One bounded counter per branch for every code attempt (screens and desks together). */
+  private async attempt() {
     // Commit even invalid/unsuccessful attempts. Codes and IP addresses never become counter keys.
     const allowed = await transaction(this.pool, async (db) => {
       const result = await db.query(
@@ -199,6 +213,9 @@ export class TerminalAccess {
       return result.rowCount === 1;
     });
     if (!allowed) throw new TerminalRateLimitError();
+  }
+  async pair(input: unknown) {
+    await this.attempt();
     const parsed = TerminalPairRequestSchema.safeParse(input);
     if (!parsed.success) throw new OrderError('UNAUTHORIZED');
     const result = await transaction(this.pool, async (db) => {
@@ -206,7 +223,7 @@ export class TerminalAccess {
       const row = (
         await db.query(
           `SELECT *,expires_at<=clock_timestamp() AS expired FROM terminal_access_registry
-        WHERE branch_id=$1 AND edge_device_id=$2 AND code_hash=$3 AND state='pending'`,
+        WHERE branch_id=$1 AND edge_device_id=$2 AND code_hash=$3 AND state='pending' AND mode<>'pos'`,
           [this.branchId, this.edgeDeviceId, terminalHash(parsed.data.code)],
         )
       ).rows[0];
@@ -243,6 +260,101 @@ export class TerminalAccess {
     });
     if (!result) throw new OrderError('UNAUTHORIZED');
     return result;
+  }
+  /**
+   * «Подключение кассы», step 1: the desk does not trust this server yet. For each desk code still
+   * waiting here the edge proves it knows the code, bound to the gateway certificate the desk saw
+   * (`certificateSha256`, put in by the gateway itself, never by the client) and to the desk's
+   * nonce. Nothing about a code can be learned from the answer.
+   */
+  async posProof(input: unknown, certificateSha256: string) {
+    await this.attempt();
+    const parsed = PosPairProofRequestSchema.safeParse(input);
+    if (!parsed.success || !/^[a-f0-9]{64}$/.test(certificateSha256))
+      throw new OrderError('INVALID_REQUEST');
+    const rows = (
+      await this.pool.query<{ code_hash: string }>(
+        `SELECT code_hash FROM terminal_access_registry WHERE branch_id=$1 AND edge_device_id=$2
+      AND mode='pos' AND state='pending' AND expires_at>clock_timestamp() ORDER BY expires_at LIMIT 10`,
+        [this.branchId, this.edgeDeviceId],
+      )
+    ).rows;
+    return {
+      proofs: rows.map((row) => posPairProof(row.code_hash, certificateSha256, parsed.data.nonce)),
+    };
+  }
+  /**
+   * «Подключение кассы», step 2 (over the certificate the desk now trusts): the code turns the
+   * pending desk into an active legacy terminal and remembers the SHA-256 of the desk's own LAN
+   * key, by which the gateway admits it from any address of the point's network.
+   */
+  async posPair(input: unknown) {
+    await this.attempt();
+    const parsed = PosPairRequestSchema.safeParse(input);
+    if (!parsed.success) throw new OrderError('UNAUTHORIZED');
+    const result = await transaction(this.pool, async (db) => {
+      await branchLock(db, this.branchId);
+      const row = (
+        await db.query(
+          `SELECT *,expires_at<=clock_timestamp() AS expired FROM terminal_access_registry
+        WHERE branch_id=$1 AND edge_device_id=$2 AND code_hash=$3 AND state='pending' AND mode='pos'`,
+          [this.branchId, this.edgeDeviceId, terminalHash(parsed.data.code)],
+        )
+      ).rows[0];
+      if (!row) return null;
+      await db.query('SELECT id FROM local_terminals WHERE id=$1 FOR UPDATE', [row.terminal_id]);
+      if (row.expired) {
+        await db.query(
+          "UPDATE terminal_access_registry SET state='expired',code_hash=NULL WHERE terminal_id=$1",
+          [row.terminal_id],
+        );
+        await db.query(
+          "UPDATE terminal_access_commands SET state='expired' WHERE command_id=$1 AND state='applied'",
+          [row.command_id],
+        );
+        return null;
+      }
+      // One LAN key admits one desk: a key already in use cannot be registered twice.
+      if (
+        (
+          await db.query(
+            "SELECT 1 FROM terminal_access_registry WHERE mode='pos' AND state='paired' AND key_hash=$1",
+            [parsed.data.lanKeySha256],
+          )
+        ).rowCount
+      )
+        return null;
+      await db.query(
+        "UPDATE terminal_access_registry SET state='paired',code_hash=NULL,key_hash=$2 WHERE terminal_id=$1",
+        [row.terminal_id, parsed.data.lanKeySha256],
+      );
+      await db.query('UPDATE local_terminals SET active=true WHERE id=$1', [row.terminal_id]);
+      await db.query(
+        "UPDATE terminal_access_commands SET state='paired' WHERE command_id=$1 AND state='applied'",
+        [row.command_id],
+      );
+      return PosPairCredentialSchema.parse({
+        terminalId: row.terminal_id,
+        branchId: this.branchId,
+        name: row.name,
+      });
+    });
+    if (!result) throw new OrderError('UNAUTHORIZED');
+    return result;
+  }
+  /** SHA-256 of the LAN keys of paired desks: read by the LAN gateway over loopback only. */
+  async posLanKeys() {
+    return {
+      keys: (
+        await this.pool.query<{ key_hash: string }>(
+          `SELECT r.key_hash FROM terminal_access_registry r
+        JOIN local_terminals t ON t.id=r.terminal_id AND t.branch_id=r.branch_id
+        WHERE r.branch_id=$1 AND r.edge_device_id=$2 AND r.mode='pos' AND r.state='paired' AND t.active
+        ORDER BY r.terminal_id LIMIT 64`,
+          [this.branchId, this.edgeDeviceId],
+        )
+      ).rows.map((row) => row.key_hash),
+    };
   }
   session(auth: TerminalAuth) {
     if (!UuidSchema.safeParse(auth.id).success) throw new OrderError('UNAUTHORIZED');
@@ -342,6 +454,7 @@ export async function exchangeTerminalAccess(
     },
     body: JSON.stringify({
       protocolVersion: 1,
+      capabilities: ['pos'],
       receipts,
       resetReceipts,
       ...(repository.presenceEnabled ? { observations: await repository.observations() } : {}),

@@ -9,6 +9,7 @@ import {
   Inject,
   Param,
   Post,
+  UseFilters,
 } from '@nestjs/common';
 import { EdgeDeviceRoute, RESOURCE, Resources } from '@pickchick/platform';
 import { BackofficeError } from '@pickchick/backoffice-core';
@@ -27,6 +28,7 @@ import {
   kioskMultiBranchEnabled,
 } from '@pickchick/commerce-core';
 import type { KioskPairingOptions } from '@pickchick/backoffice-core/devices';
+import { BackofficeReasonException, BackofficeReasonFilter } from './backoffice-controller.js';
 
 /**
  * «Подключить киоск» (owner request 16.11.2026): only with BACKOFFICE_KIOSK_PAIRING_ENABLED=true,
@@ -68,6 +70,9 @@ async function run<T>(fn: () => Promise<T>) {
   try {
     return await fn();
   } catch (error) {
+    // «Сервер точки нужно обновить»: 409 CONFLICT with the precise reason for the back office.
+    if (error instanceof DeviceAccessError && error.code === 'EDGE_UPDATE_REQUIRED')
+      throw new BackofficeReasonException('CONFLICT', 'EDGE_UPDATE_REQUIRED');
     if (
       error instanceof BackofficeError ||
       error instanceof DeviceAccessError ||
@@ -110,6 +115,7 @@ function bounded(body: unknown) {
   return body;
 }
 @Controller('v1/admin/backoffice/branches/:branch/devices')
+@UseFilters(BackofficeReasonFilter)
 export class DeviceRegistryController {
   private readonly service: DeviceRegistry;
   constructor(@Inject(RESOURCE) resources: Resources) {

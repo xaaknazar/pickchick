@@ -25,6 +25,7 @@ export const V2_ASSETS = [
   ['v2/assets/menu-22.png', 'image/png'],
   ['v2/app.js', 'text/javascript'],
   ['v2/pin-login.js', 'text/javascript'],
+  ['v2/pairing-view.js', 'text/javascript'],
   ['v2/runtime.js', 'text/javascript'],
   ['v2/reference-view.js', 'text/javascript'],
   ['v2/sale-view.js', 'text/javascript'],

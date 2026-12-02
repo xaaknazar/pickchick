@@ -21,6 +21,7 @@ files:
   - preload.cjs
   - customer-display.mjs
   - customer-preload.cjs
+  - lan-pairing.mjs
   - renderer/index.html
   - renderer/styles.css
   - renderer/logo.png

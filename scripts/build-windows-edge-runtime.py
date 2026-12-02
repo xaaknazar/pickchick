@@ -97,6 +97,9 @@ ADMIN_FILES = (
     'infra/windows/kaspi-pos-upgrade-db.mjs',
     'infra/windows/native-edge-backup-ledger.json',
     'scripts/kaspi-terminal-setup.mjs',
+    # ADR-0020 (cash desk pairing by a back-office code): the guarded edge 029 -> 030 step; it reads
+    # the reviewed ledger next to it and imports nothing but Node built-ins and pg.
+    'infra/windows/pos-pairing-upgrade-db.mjs',
 )
 
 

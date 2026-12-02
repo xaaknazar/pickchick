@@ -73,8 +73,10 @@ test('mailbox rejects arbitrary roles, money actions, cross protocol fields and 
     expiresAt: '2026-10-09T10:10:00.000Z',
   };
   assert.equal(DeviceAccessCommandSchema.safeParse(cmd).success, true);
+  // A cash desk code (owner 02.12.2026) is a mailbox mode; arbitrary roles still are not.
+  assert.equal(DeviceAccessCommandSchema.safeParse({ ...cmd, mode: 'pos' }).success, true);
   for (const change of [
-    { mode: 'pos' },
+    { mode: 'cashier' },
     { action: 'payment' },
     { codeHash: null },
     { generation: 0 },

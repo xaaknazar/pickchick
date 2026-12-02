@@ -47,6 +47,7 @@ import {
 } from '../../infra/windows/pos-sales-upgrade-db.mjs';
 import { setDeskNumber } from '../../scripts/pos-sales-setup.mjs';
 import { kaspiPosMigration } from '../../infra/windows/kaspi-pos-upgrade-db.mjs';
+import { posPairingMigration } from '../../infra/windows/pos-pairing-upgrade-db.mjs';
 import {
   KDS_TABLES,
   assertKdsRuntimePrivileges,
@@ -1398,8 +1399,11 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             false,
           );
           assert.equal((await tool(kaspiPosMigration, { mode: 'apply', ...desk })).applied, true);
+          // ADR-0020: the cash desk pairing step 030 accepts what the 029 tool left.
+          assert.equal((await tool(posPairingMigration, { mode: 'inspect' })).applied, false);
+          assert.equal((await tool(posPairingMigration, { mode: 'apply' })).applied, true);
 
-          // The ledger is the reviewed 001-029 of the repository, byte for byte.
+          // The ledger is the reviewed 001-030 of the repository, byte for byte.
           const pinned = JSON.parse(
             await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
           );
@@ -1407,7 +1411,7 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             await ledger(pool),
             pinned.map(({ version, checksum }) => ({ version, checksum })),
           );
-          assert.equal(pinned.length, 29);
+          assert.equal(pinned.length, 30);
 
           // Every tool still verifies after the whole chain; the operator's grants survived it.
           assert.equal((await tool(posSalesMigration, { mode: 'inspect', ...pos })).applied, true);

@@ -19,6 +19,12 @@ import {
 } from '../../packages/backoffice-core/dist/device-registry.js';
 import { backofficeGrants } from '../../infra/staging/backoffice-grants.mjs';
 import { deviceRegistryGrants } from '../../infra/staging/device-registry-grants.mjs';
+import {
+  posPairingGrants,
+  posPairingPrivileges,
+  POS_PAIRING_RELATION,
+} from '../../infra/staging/pos-pairing-grants.mjs';
+import { runtimePrivileges } from '../../infra/staging/unified-menu-owner.mjs';
 
 async function fixture(fn) {
   return withSyncDatabases(async (c) => {
@@ -169,6 +175,219 @@ test('edge mailbox binds receipts and commands; stale generations do not reactiv
       'active',
     );
   }));
+const desk = (name = 'Касса 2') => ({
+  request_id: randomUUID(),
+  reason: 'Synthetic desk',
+  mode: 'pos',
+  name,
+});
+const receiptFor = (cmd, state) => ({
+  commandId: cmd.commandId,
+  terminalId: cmd.terminalId,
+  generation: cmd.generation,
+  state,
+});
+test('«Добавить кассу»: no desk code for a point server that never advertised pos', () =>
+  fixture(async (c) => {
+    await assert.rejects(c.registry.issue(c.manager.token, c.branch, desk()), {
+      code: 'EDGE_UPDATE_REQUIRED',
+    });
+    // An older edge sends no capabilities: it is remembered as none and still gets no desk code.
+    await exchangeDeviceAccess(c.cloud.pool, c.auth, { protocolVersion: 1, receipts: [] });
+    assert.deepEqual(
+      (
+        await c.cloud.pool.query(
+          'SELECT branch_id,capabilities FROM device_access_edge_capabilities WHERE edge_device_id=$1',
+          [c.device],
+        )
+      ).rows,
+      [{ branch_id: c.branch, capabilities: [] }],
+    );
+    await assert.rejects(c.registry.issue(c.manager.token, c.branch, desk()), {
+      code: 'EDGE_UPDATE_REQUIRED',
+    });
+    assert.equal(
+      (await c.cloud.pool.query("SELECT count(*) FROM devices WHERE kind='pos'")).rows[0].count,
+      '0',
+    );
+    assert.equal(
+      (await c.cloud.pool.query('SELECT count(*) FROM cloud_device_commands')).rows[0].count,
+      '0',
+    );
+    // Kitchen screens are unaffected by the capability.
+    assert.match(
+      (await c.registry.issue(c.manager.token, c.branch, c.body())).code,
+      /^([a-f0-9]{4}-){7}[a-f0-9]{4}$/,
+    );
+  }));
+test('«Добавить кассу»: desk code reaches only an edge that advertised pos; paired, then revoked', () =>
+  fixture(async (c) => {
+    const exchange = (receipts = [], capabilities) =>
+      exchangeDeviceAccess(c.cloud.pool, c.auth, {
+        protocolVersion: 1,
+        receipts,
+        ...(capabilities ? { capabilities } : {}),
+      });
+    await exchange([], ['pos']);
+    const before = (
+      await c.cloud.pool.query(
+        'SELECT changed_at FROM device_access_edge_capabilities WHERE edge_device_id=$1',
+        [c.device],
+      )
+    ).rows[0].changed_at;
+    await exchange([], ['pos', 'pos']);
+    assert.deepEqual(
+      (
+        await c.cloud.pool.query(
+          'SELECT capabilities,changed_at FROM device_access_edge_capabilities WHERE edge_device_id=$1',
+          [c.device],
+        )
+      ).rows[0],
+      { capabilities: ['pos'], changed_at: before },
+      'an unchanged advertisement is not rewritten',
+    );
+    const issued = await c.registry.issue(c.manager.token, c.branch, desk());
+    assert.match(issued.code, /^([a-f0-9]{4}-){7}[a-f0-9]{4}$/);
+    const ttl = Date.parse(issued.expires_at) - Date.now();
+    assert.ok(ttl <= 600_000 && ttl > 540_000, 'valid 10 minutes');
+    assert.deepEqual(
+      (
+        await c.cloud.pool.query(
+          'SELECT d.kind,d.name,d.status,r.mode FROM devices d JOIN device_terminal_registry r ON r.device_id=d.id WHERE d.id=$1',
+          [issued.device_id],
+        )
+      ).rows[0],
+      { kind: 'pos', name: 'Касса 2', status: 'pending', mode: 'pos' },
+    );
+    const stored = (
+      await c.cloud.pool.query('SELECT code_hash FROM cloud_device_commands WHERE id=$1', [
+        issued.command_id,
+      ])
+    ).rows[0];
+    assert.equal(stored.code_hash, hashDeviceCode(issued.code.replaceAll('-', '')));
+    // A screen code issued afterwards is delivered to an older edge; the desk code is withheld.
+    const screen = await c.registry.issue(c.manager.token, c.branch, c.body());
+    const old = await exchange();
+    assert.deepEqual(
+      old.commands.map((x) => x.commandId),
+      [screen.command_id],
+    );
+    assert.ok(!JSON.stringify(old).includes(issued.device_id));
+    assert.equal(
+      (
+        await c.cloud.pool.query('SELECT state FROM cloud_device_commands WHERE id=$1', [
+          issued.command_id,
+        ])
+      ).rows[0].state,
+      'pending',
+    );
+    // That exchange said «no pos»: a new desk code now asks for an update again.
+    await assert.rejects(c.registry.issue(c.manager.token, c.branch, desk('Касса 3')), {
+      code: 'EDGE_UPDATE_REQUIRED',
+    });
+    const pull = await exchange([], ['pos']);
+    const cmd = pull.commands.find((x) => x.commandId === issued.command_id);
+    assert.deepEqual(
+      {
+        mode: cmd.mode,
+        name: cmd.name,
+        action: cmd.action,
+        terminalId: cmd.terminalId,
+        codeHash: cmd.codeHash,
+      },
+      {
+        mode: 'pos',
+        name: 'Касса 2',
+        action: 'pair',
+        terminalId: issued.device_id,
+        codeHash: stored.code_hash,
+      },
+    );
+    await exchange([receiptFor(cmd, 'applied')], ['pos']);
+    assert.equal(
+      (await c.cloud.pool.query('SELECT status FROM devices WHERE id=$1', [issued.device_id]))
+        .rows[0].status,
+      'pending',
+    );
+    await exchange([receiptFor(cmd, 'paired')], ['pos']);
+    const row = (await c.registry.read(c.manager.token, c.branch)).devices.find(
+      (d) => d.id === issued.device_id,
+    );
+    assert.equal(row.kind, 'pos');
+    assert.equal(row.mode, 'pos');
+    assert.equal(row.status, 'active');
+    assert.equal(row.command_state, 'paired');
+    assert.ok(row.paired_at);
+    assert.ok(!JSON.stringify(row).includes(issued.code));
+    // Revoke works as for screens, and is likewise held back from an edge without pos.
+    await assert.rejects(
+      c.registry.revoke(c.manager.token, c.branch, {
+        request_id: randomUUID(),
+        reason: 'Synthetic desk revoke',
+        device_id: issued.device_id,
+        confirm_name: 'Касса 1',
+      }),
+      { reason: 'DEVICE_NAME_CONFIRMATION_REQUIRED' },
+    );
+    const revoke = await c.registry.revoke(c.manager.token, c.branch, {
+      request_id: randomUUID(),
+      reason: 'Synthetic desk revoke',
+      device_id: issued.device_id,
+      confirm_name: 'Касса 2',
+    });
+    assert.ok(!(await exchange()).commands.some((x) => x.commandId === revoke.command_id));
+    const rev = (await exchange([], ['pos'])).commands.find(
+      (x) => x.commandId === revoke.command_id,
+    );
+    assert.equal(rev.action, 'revoke');
+    assert.equal(rev.mode, 'pos');
+    await exchange([receiptFor(rev, 'applied')], ['pos']);
+    // A late paired receipt of the old generation cannot bring the desk back.
+    await exchange([receiptFor(cmd, 'paired')], ['pos']);
+    assert.equal(
+      (await c.registry.read(c.manager.token, c.branch)).devices.find(
+        (d) => d.id === issued.device_id,
+      ).status,
+      'revoked',
+    );
+    assert.deepEqual(
+      (await c.registry.events(c.manager.token, c.branch, issued.device_id)).events
+        .map((e) => e.action)
+        .sort(),
+      ['applied', 'applied', 'code_issued', 'delivered', 'delivered', 'paired', 'revoke_requested'],
+    );
+  }));
+test('«Добавить кассу»: a new code for a desk also needs the point server to know pos', () =>
+  fixture(async (c) => {
+    const advertise = (capabilities) =>
+      exchangeDeviceAccess(c.cloud.pool, c.auth, {
+        protocolVersion: 1,
+        receipts: [],
+        ...(capabilities ? { capabilities } : {}),
+      });
+    await advertise(['pos']);
+    const issued = await c.registry.issue(c.manager.token, c.branch, desk());
+    await advertise();
+    const again = { ...desk(), device_id: issued.device_id, confirm_name: 'Касса 2' };
+    await assert.rejects(c.registry.issue(c.manager.token, c.branch, again), {
+      code: 'EDGE_UPDATE_REQUIRED',
+    });
+    await advertise(['pos']);
+    const next = await c.registry.issue(c.manager.token, c.branch, {
+      ...again,
+      request_id: randomUUID(),
+    });
+    assert.equal(next.device_id, issued.device_id);
+    assert.equal(
+      (
+        await c.cloud.pool.query(
+          'SELECT generation FROM device_terminal_registry WHERE device_id=$1',
+          [issued.device_id],
+        )
+      ).rows[0].generation,
+      2,
+    );
+  }));
 test('restricted API role can issue and acknowledge access without any key or staff verifier writes', () =>
   fixture(async (c) => {
     const role = 'device_test_' + randomUUID().replaceAll('-', '');
@@ -183,6 +402,13 @@ test('restricted API role can issue and acknowledge access without any key or st
       );
       await c.cloud.pool.query(backofficeGrants(role, true));
       await c.cloud.pool.query(deviceRegistryGrants(role, true));
+      await c.cloud.pool.query(posPairingGrants(role, true, c.cloud.schema));
+      assert.deepEqual(
+        (await runtimePrivileges(c.cloud.pool, role)).filter((p) =>
+          p.startsWith(POS_PAIRING_RELATION + '|'),
+        ),
+        [...posPairingPrivileges(true)],
+      );
       const url = new URL(c.cloud.config.databaseUrl);
       url.searchParams.set('options', `-c search_path=${c.cloud.schema} -c role=${role}`);
       pool = createPool(url.toString());
@@ -195,8 +421,22 @@ test('restricted API role can issue and acknowledge access without any key or st
         confirm_login: 'kitchen',
       });
       await registry.resetEvents(c.manager.token, c.branch);
-      const pull = await exchangeDeviceAccess(pool, c.auth, { protocolVersion: 1, receipts: [] });
-      const cmd = pull.commands[0],
+      await assert.rejects(registry.issue(c.manager.token, c.branch, desk()), {
+        code: 'EDGE_UPDATE_REQUIRED',
+      });
+      await exchangeDeviceAccess(pool, c.auth, {
+        protocolVersion: 1,
+        receipts: [],
+        capabilities: ['pos'],
+      });
+      const deskCode = await registry.issue(c.manager.token, c.branch, desk());
+      const pull = await exchangeDeviceAccess(pool, c.auth, {
+        protocolVersion: 1,
+        receipts: [],
+        capabilities: ['pos'],
+      });
+      assert.ok(pull.commands.some((x) => x.terminalId === deskCode.device_id && x.mode === 'pos'));
+      const cmd = pull.commands.find((x) => x.mode !== 'pos'),
         reset = pull.resetCommands[0];
       await exchangeDeviceAccess(pool, c.auth, {
         protocolVersion: 1,
@@ -215,6 +455,20 @@ test('restricted API role can issue and acknowledge access without any key or st
         { code: '42501' },
       );
       await assert.rejects(pool.query('DELETE FROM device_events'), { code: '42501' });
+      await assert.rejects(pool.query('DELETE FROM device_access_edge_capabilities'), {
+        code: '42501',
+      });
+      await assert.rejects(
+        pool.query('UPDATE device_access_edge_capabilities SET branch_id=$1', [randomUUID()]),
+        { code: '42501' },
+      );
+      await c.cloud.pool.query(posPairingGrants(role, false, c.cloud.schema));
+      assert.deepEqual(
+        (await runtimePrivileges(c.cloud.pool, role)).filter((p) =>
+          p.startsWith(POS_PAIRING_RELATION + '|'),
+        ),
+        [],
+      );
       await c.cloud.pool.query(deviceRegistryGrants(role, false));
       await assert.rejects(registry.issue(c.manager.token, c.branch, c.body()), { code: '42501' });
     } finally {
@@ -395,6 +649,20 @@ test('actual HTTP controller + BO proxy preserves auth, exact routes and secret-
       const invalid = await request('/other', {});
       assert.equal(invalid.status, 404);
       await invalid.body.cancel();
+      // «Сервер точки нужно обновить»: a stable reason the cabinet can name, never a code.
+      const outdated = await request('/pairing-codes', desk());
+      assert.equal(outdated.status, 409);
+      const envelope = await outdated.json();
+      assert.equal(envelope.code, 'CONFLICT');
+      assert.deepEqual(envelope.error, { code: 'EDGE_UPDATE_REQUIRED' });
+      await exchangeDeviceAccess(c.cloud.pool, c.auth, {
+        protocolVersion: 1,
+        receipts: [],
+        capabilities: ['pos'],
+      });
+      const deskIssued = await request('/pairing-codes', desk());
+      assert.equal(deskIssued.status, 201);
+      assert.match((await deskIssued.json()).code, /^([a-f0-9]{4}-){7}[a-f0-9]{4}$/);
       await grantBackoffice(c.cloud.pool, c.manager.actor_id, c.branch, 'analyst');
       const denied = await request('/pairing-codes', c.body());
       assert.equal(denied.status, 403);

@@ -12,6 +12,11 @@ const modes = [
   { value: 'assembly', label: 'Кухня - сборка' },
   { value: 'display', label: 'Табло / LED' },
 ];
+const modeLabel = (mode: string) =>
+  mode === 'pos' ? 'Касса' : (modes.find((m) => m.value === mode)?.label ?? mode);
+/** Shown with a desk code (owner wording, 02.12.2026). */
+export const DESK_CODE_HINT =
+  'Откройте PickChick POS на новом моноблоке и введите этот код. Касса сама найдёт сервер точки.';
 const date = (v: string | null) =>
   v ? new Date(v).toLocaleString('ru-RU', { timeZone: 'Asia/Almaty' }) : 'Нет данных';
 function modal(title: string) {
@@ -54,6 +59,7 @@ export class DeviceAccessView {
       if (m.data.pairing_enabled !== false)
         actions.append(
           button('Подключить экран', () => this.pair(), 'button primary', 'device-add'),
+          button('Добавить кассу', () => this.addDesk(), 'button', 'device-desk-add'),
         );
       if (m.data.kiosk_pairing_enabled)
         actions.append(
@@ -107,19 +113,27 @@ export class DeviceAccessView {
     if (m.code) {
       const code = el('section', 'device-code');
       code.setAttribute('aria-label', 'Код подключения');
+      const desk = m.code.purpose === 'pos';
       code.append(
         el(
           'h3',
           '',
           m.code.purpose === 'kitchen-password-reset'
             ? 'Код восстановления пароля кухни'
-            : 'Код для нового экрана',
+            : desk
+              ? 'Код для новой кассы'
+              : 'Код для нового экрана',
         ),
         el('code', '', m.code.code),
+      );
+      if (desk) code.append(el('p', '', DESK_CODE_HINT));
+      code.append(
         el(
           'p',
           'muted',
-          `Действует до ${date(m.code.expires_at)}. Введите его в PickChick на нужном экране.`,
+          desk
+            ? `Код действует 10 минут, до ${date(m.code.expires_at)}, и показывается один раз.`
+            : `Действует до ${date(m.code.expires_at)}. Введите его в PickChick на нужном экране.`,
         ),
       );
       const copy = button(
@@ -260,7 +274,7 @@ export class DeviceAccessView {
       actions = el('td');
     const kinds: Record<string, string> = {
       edge: 'Кассовый моноблок / локальный сервер',
-      pos: 'Кассовое приложение',
+      pos: 'Касса',
       kiosk: 'Киоск iPad',
       kitchen: 'Кухня',
       display: 'Табло номеров',
@@ -268,13 +282,7 @@ export class DeviceAccessView {
     };
     name.append(
       el('strong', '', d.name),
-      el(
-        'span',
-        'muted',
-        d.mode
-          ? (modes.find((m) => m.value === d.mode)?.label ?? d.mode)
-          : (kinds[d.kind] ?? d.kind),
-      ),
+      el('span', 'muted', d.mode ? modeLabel(d.mode) : (kinds[d.kind] ?? d.kind)),
     );
     if (d.location) name.append(el('span', 'muted', d.location));
     const state = deviceConnection(d, this.model.now());
@@ -486,7 +494,9 @@ export class DeviceAccessView {
     dialog.append(button('Закрыть', () => dialog.close(), 'button'));
   }
   private pair(device?: DeviceRow) {
-    const d = modal(device ? 'Новый код для экрана' : 'Подключить экран');
+    const desk = device?.mode === 'pos',
+      what = desk ? 'кассы' : 'экрана';
+    const d = modal(device ? `Новый код для ${what}` : 'Подключить экран');
     let name = device?.name ?? '',
       mode = device?.mode ?? 'prep',
       reason = '',
@@ -510,10 +520,12 @@ export class DeviceAccessView {
         el(
           'p',
           '',
-          `После получения нового кода касса отключит прежнюю привязку «${name}». Потребуется снова ввести код на этом экране.`,
+          desk
+            ? `После получения нового кода сервер точки отключит прежнюю привязку «${name}». Потребуется снова ввести код на этой кассе.`
+            : `После получения нового кода касса отключит прежнюю привязку «${name}». Потребуется снова ввести код на этом экране.`,
         ),
         field(
-          'Введите название экрана',
+          `Введите название ${what}`,
           '',
           (v) => {
             confirmation = v;
@@ -565,6 +577,55 @@ export class DeviceAccessView {
         })(),
       'button primary',
       'device-issue',
+    );
+    d.append(
+      button('Отмена', () => d.close(), 'button'),
+      send,
+    );
+  }
+  /** «Добавить кассу»: a name is enough; the code and the hint appear above the list. */
+  private addDesk() {
+    const d = modal('Добавить кассу');
+    let name = '';
+    d.append(
+      el(
+        'p',
+        '',
+        'Сервер выдаст одноразовый код на 10 минут. Получайте его, когда новая касса рядом с вами.',
+      ),
+      field(
+        'Название кассы',
+        name,
+        (v) => {
+          name = v;
+        },
+        { required: true, max: 120, id: 'desk-name', hint: 'Например: Касса 2' },
+      ),
+    );
+    const error = el('p', 'notice error');
+    error.setAttribute('role', 'alert');
+    d.append(error);
+    const send = button(
+      'Получить код',
+      () =>
+        void (async () => {
+          if (!name.trim()) {
+            error.textContent = 'Введите название кассы.';
+            return;
+          }
+          send.disabled = true;
+          try {
+            if (await this.model.issueDesk(name.trim())) d.close();
+            else
+              error.textContent = this.model.uncertain
+                ? 'Ответ не получен. Обновите список: если касса появилась, а кода нет, нажмите у неё «Новый код».'
+                : message(this.model.error);
+          } finally {
+            send.disabled = false;
+          }
+        })(),
+      'button primary',
+      'device-desk-issue',
     );
     d.append(
       button('Отмена', () => d.close(), 'button'),
@@ -765,17 +826,20 @@ export class DeviceAccessView {
     );
   }
   private revoke(device: DeviceRow) {
-    const d = modal('Отключить экран');
+    const desk = device.mode === 'pos';
+    const d = modal(desk ? 'Отключить кассу' : 'Отключить экран');
     let confirmation = '',
       reason = '';
     d.append(
       el(
         'p',
         '',
-        `Касса отключит «${device.name}» после получения команды. Заказы и другие экраны останутся доступны.`,
+        desk
+          ? `Сервер точки отключит «${device.name}» после получения команды. На этой кассе нельзя будет работать, пока её не подключат снова. Другие кассы и экраны продолжат работу.`
+          : `Касса отключит «${device.name}» после получения команды. Заказы и другие экраны останутся доступны.`,
       ),
       field(
-        'Введите название экрана',
+        desk ? 'Введите название кассы' : 'Введите название экрана',
         '',
         (v) => {
           confirmation = v;
@@ -795,7 +859,7 @@ export class DeviceAccessView {
     error.setAttribute('role', 'alert');
     d.append(error);
     const send = button(
-      'Отключить экран',
+      desk ? 'Отключить кассу' : 'Отключить экран',
       () =>
         void (async () => {
           if (confirmation.trim() !== device.name || reason.trim().length < 3) {

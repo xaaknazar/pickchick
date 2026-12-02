@@ -734,6 +734,9 @@ const reasons: Record<string, string> = {
   CHART_PAST_DATE:
     'Техкарту в прошлом или уже действующую меняет только управляющий. Создайте новую версию с сегодняшнего дня.',
   KIOSK_BRANCH_VERSION: 'Настройку уже изменили. Список обновлён - проверьте и повторите.',
+  // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
+  EDGE_UPDATE_REQUIRED:
+    'Сервер точки нужно обновить. После обновления код для кассы можно будет получить здесь же.',
 };
 export const reasonMessage = (reason: string | undefined) =>
   reason === undefined ? undefined : reasons[reason];

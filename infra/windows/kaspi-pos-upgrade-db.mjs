@@ -45,9 +45,12 @@ export async function kaspiPosMigration(
   if (!['inspect', 'apply'].includes(mode)) throw refused('Invalid mode');
   const ns = identifier(schema);
   identifier(runtimeRole);
-  const pinned = JSON.parse(
+  // The reviewed ledger file runs past 029 once later steps are reviewed (030, ADR-0020): this
+  // step takes its first 29 rows only.
+  const reviewedLedger = JSON.parse(
     await readFile(join(appRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
   );
+  const pinned = Array.isArray(reviewedLedger) ? reviewedLedger.slice(0, PREVIOUS_LENGTH + 1) : [];
   const file = await readFile(join(appRoot, 'db/edge/migrations', KASPI_POS_MIGRATION));
   if (
     digest(file) !== KASPI_POS_SHA256 ||
