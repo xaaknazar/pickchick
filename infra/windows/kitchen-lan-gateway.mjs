@@ -8,6 +8,9 @@ import {
   PROFILES,
   PROFILE_NAMES,
   POS_MEDIA_PATH,
+  POS_PAIR_PROOF_PATH,
+  POS_LAN_KEYS_PATH,
+  LAN_CERTIFICATE_HEADER,
   allowedKitchenRoute,
 } from './lan-route-profiles.mjs';
 
@@ -56,15 +59,23 @@ const label = (value) =>
 export function clientProfiles({
   bindAddress,
   anyAddress,
+  posPairing,
   clientAddresses,
   clients,
   maxConnections,
 }) {
-  if (!privateIPv4(bindAddress) || (anyAddress !== undefined && anyAddress !== true))
+  // «Подключение кассы» needs a monoblock the gateway does not know yet to reach it, so it comes
+  // only with anyAddress (the whole local subnet, at most 24 connections per address).
+  if (
+    !privateIPv4(bindAddress) ||
+    (anyAddress !== undefined && anyAddress !== true) ||
+    (posPairing !== undefined && (posPairing !== true || anyAddress !== true))
+  )
     throw new Error('INVALID_LAN_GATEWAY_CONFIG');
   if (clientAddresses !== undefined) {
     if (
       anyAddress !== undefined ||
+      posPairing !== undefined ||
       clients !== undefined ||
       maxConnections !== undefined ||
       !Array.isArray(clientAddresses) ||
@@ -122,7 +133,68 @@ export function clientProfiles({
     profiles,
     keys,
     anyAddress: anyAddress === true,
+    posPairing: posPairing === true,
     maxConnections: maxConnections ?? DEFAULT_MAX_CONNECTIONS,
+  };
+}
+
+/** How long a list of paired desks read from the edge is trusted, and how often an unknown key
+ *  may make the gateway read it again. */
+export const POS_KEYS_TTL_MS = 15000;
+export const POS_KEYS_REFRESH_MS = 2000;
+/**
+ * LAN keys of desks paired by code live on the edge (02.12.2026), not in clients.json: the gateway
+ * reads their SHA-256 over loopback. An unknown key makes it read the list again at most once per
+ * POS_KEYS_REFRESH_MS; an unreadable list admits no desk by key.
+ */
+export function posKeyDirectory({ edgePort, timeoutMs, now = Date.now, fetcher = fetch }) {
+  let at = -Infinity;
+  let keys = new Set();
+  let loading;
+  const load = async () => {
+    const response = await fetcher(`http://127.0.0.1:${edgePort}${POS_LAN_KEYS_PATH}`, {
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return new Set();
+    }
+    if (
+      !response.ok ||
+      !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')
+    )
+      throw new Error('POS_KEYS_UNAVAILABLE');
+    const reader = response.body?.getReader();
+    const bytes = reader && (await readLimited(reader, 16384));
+    if (!bytes) throw new Error('POS_KEYS_UNAVAILABLE');
+    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !Array.isArray(value.keys) ||
+      value.keys.length > 64 ||
+      value.keys.some((key) => typeof key !== 'string' || !KEY_SHA256.test(key))
+    )
+      throw new Error('POS_KEYS_UNAVAILABLE');
+    return new Set(value.keys);
+  };
+  return async (sha256) => {
+    const age = now() - at;
+    if (age < POS_KEYS_TTL_MS && keys.has(sha256)) return true;
+    if (age < POS_KEYS_REFRESH_MS) return false;
+    loading ??= load().finally(() => {
+      loading = undefined;
+    });
+    try {
+      keys = await loading;
+      at = now();
+    } catch {
+      keys = new Set();
+      at = now();
+    }
+    return keys.has(sha256);
   };
 }
 
@@ -147,6 +219,8 @@ async function readLimited(reader, limit) {
 export function createKitchenLanGateway({
   bindAddress,
   anyAddress,
+  posPairing,
+  posKeys,
   port = 3443,
   clientAddresses,
   clients,
@@ -159,6 +233,7 @@ export function createKitchenLanGateway({
   const access = clientProfiles({
     bindAddress,
     anyAddress,
+    posPairing,
     clientAddresses,
     clients,
     maxConnections,
@@ -181,6 +256,9 @@ export function createKitchenLanGateway({
     timeoutMs > 15000
   )
     throw new Error('INVALID_LAN_GATEWAY_CONFIG');
+  const knownPosKey =
+    access.format === 'clients' ? (posKeys ?? posKeyDirectory({ edgePort, timeoutMs })) : null;
+  let certificateSha256;
   const server = createServer(
     {
       pfx,
@@ -215,15 +293,21 @@ export function createKitchenLanGateway({
       };
       const { localAddress, remoteAddress } = req.socket;
       const key = req.headers[LAN_KEY_HEADER];
-      // A key decides alone: an unknown key is refused even from a listed address.
-      const name =
-        key !== undefined
-          ? typeof key === 'string' && LAN_KEY.test(key)
-            ? access.keys.get(lanKeySha256(key))
-            : undefined
-          : access.anyAddress && remoteAddress === localAddress
+      // A key decides alone: an unknown key is refused even from a listed address. A key that is
+      // not in clients.json may belong to a desk paired by code (the edge's list, profile pos).
+      let name;
+      if (key !== undefined) {
+        if (typeof key === 'string' && LAN_KEY.test(key)) {
+          const sha256 = lanKeySha256(key);
+          name =
+            access.keys.get(sha256) ??
+            (knownPosKey && (await knownPosKey(sha256)) ? 'pos' : undefined);
+        }
+      } else
+        name =
+          access.anyAddress && remoteAddress === localAddress
             ? 'kitchen'
-            : access.profiles.get(remoteAddress);
+            : (access.profiles.get(remoteAddress) ?? (access.posPairing ? 'pairing' : undefined));
       const profile = name === undefined ? undefined : PROFILES[name];
       const host = `${access.anyAddress ? localAddress : bindAddress}:${port}`;
       if (
@@ -247,6 +331,17 @@ export function createKitchenLanGateway({
         return;
       }
       const headers = { Accept: 'application/json' };
+      if (name === 'pairing' && path === POS_PAIR_PROOF_PATH) {
+        // The desk checks the edge's proof against the certificate it saw: name this one.
+        const raw = req.socket.getCertificate?.()?.raw;
+        if (!raw) {
+          req.resume();
+          respond(503, { code: 'SERVICE_UNAVAILABLE' });
+          return;
+        }
+        certificateSha256 ??= createHash('sha256').update(raw).digest('hex');
+        headers[LAN_CERTIFICATE_HEADER] = certificateSha256;
+      }
       for (const name of profile.headers) {
         const value = req.headers[name];
         if (value !== undefined && (typeof value !== 'string' || value.length > 200)) {
@@ -391,6 +486,7 @@ export function createKitchenLanGateway({
 const CONFIG_KEYS = [
   'bindAddress',
   'anyAddress',
+  'posPairing',
   'port',
   'clientAddresses',
   'clients',
@@ -419,11 +515,16 @@ export async function loadKitchenLanGateway(configPath) {
     throw new Error('INVALID_LAN_GATEWAY_CONFIG');
   const { pfxPath, ...settings } = config;
   const server = createKitchenLanGateway({ ...settings, pfx: await readFile(pfxPath) });
-  const { format, profiles, keys, anyAddress, maxConnections } = clientProfiles(settings);
+  const { format, profiles, keys, anyAddress, posPairing, maxConnections } =
+    clientProfiles(settings);
   const clients = Object.fromEntries(PROFILE_NAMES.map((name) => [name, 0]));
   for (const [address, name] of profiles) if (address !== settings.bindAddress) clients[name]++;
   for (const name of keys.values()) clients[name]++;
-  return { server, settings, summary: { format, clients, anyAddress, maxConnections } };
+  return {
+    server,
+    settings,
+    summary: { format, clients, anyAddress, ...(posPairing ? { posPairing } : {}), maxConnections },
+  };
 }
 
 async function main() {

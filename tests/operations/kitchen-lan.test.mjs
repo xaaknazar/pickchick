@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { spawnSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { connect as connectTcp } from 'node:net';
 import { connect as connectTls } from 'node:tls';
 import {
@@ -21,6 +21,9 @@ import {
   LAN_KEY_HEADER,
   MAX_CLIENTS,
   MAX_CONNECTIONS_PER_ADDRESS,
+  POS_KEYS_REFRESH_MS,
+  POS_KEYS_TTL_MS,
+  posKeyDirectory,
 } from '../../infra/windows/kitchen-lan-gateway.mjs';
 import {
   PROFILES,
@@ -32,6 +35,10 @@ import {
   POS_CLIENT_VERSION,
   allowedDisplayRoute,
   allowedPosRoute,
+  LAN_CERTIFICATE_HEADER,
+  POS_LAN_KEYS_PATH,
+  POS_PAIR_PATH,
+  POS_PAIR_PROOF_PATH,
 } from '../../infra/windows/lan-route-profiles.mjs';
 import {
   APP_URL,
@@ -1201,7 +1208,12 @@ test('kitchen key over pinned TLS: any address of the subnet, the moved server f
     assert.equal((await lanCall(lan, '/edge/v1/fulfillment/stations')).status, 404, 'pos by IP');
     net.client = net.server;
     assert.equal((await lanCall(lan, '/healthz')).status, 200, 'the server itself, no key');
-    assert.equal(received.length, before, 'nothing refused reached the edge');
+    // An unknown key only makes the gateway read the list of desks paired by code (02.12.2026).
+    assert.deepEqual(
+      received.slice(before).map((r) => r.path),
+      ['/edge/v1/terminals/pos/lan-keys'],
+      'nothing refused reached the edge; one read of the paired desks for the unknown keys',
+    );
     net.client = '10.30.1.67';
 
     // ---- The kitchen app: pinned by SHA-256, finds the server after it moves. ----
@@ -1877,6 +1889,130 @@ test('PowerShell: the LAN script functions against synthetic gateways; their fil
     }
     edge.closeAllConnections();
     await new Promise((resolve) => edge.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('«Подключение кассы»: an unknown monoblock reaches only the pairing routes, the proof names the real certificate, a paired desk key opens the pos profile', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'pickchick-lan-pos-pairing-'));
+  const received = [];
+  const paired = new Set();
+  const edge = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received.push({ path: req.url, headers: req.headers, body: Buffer.concat(chunks).toString() });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    if (req.url === POS_LAN_KEYS_PATH) res.end(JSON.stringify({ keys: [...paired] }));
+    else res.end(JSON.stringify({ path: req.url }));
+  });
+  await new Promise((resolve) => edge.listen(0, '127.0.0.1', resolve));
+  const servers = [edge];
+  try {
+    const pki = await gatewayPki(directory, '10.40.0.5');
+    const port = await freePort();
+    const base = {
+      bindAddress: '10.40.0.5',
+      anyAddress: true,
+      port,
+      edgePort: edge.address().port,
+      pfx: pki.pfx,
+      passphrase: pki.passphrase,
+      timeoutMs: 2000,
+      clients: [{ address: '10.40.0.21', profile: 'pos' }],
+    };
+    assert.throws(
+      () => clientProfiles({ ...base, anyAddress: undefined, posPairing: true }),
+      /INVALID_LAN_GATEWAY_CONFIG/,
+      'pairing only with anyAddress',
+    );
+    assert.throws(() => clientProfiles({ ...base, posPairing: 'yes' }), /INVALID/);
+    assert.equal(clientProfiles({ ...base, posPairing: true }).posPairing, true);
+    let clock = 0;
+    const net = { server: '10.40.0.5', client: '10.40.3.99' };
+    const gateway = createKitchenLanGateway({
+      ...base,
+      posPairing: true,
+      posKeys: posKeyDirectory({
+        edgePort: base.edgePort,
+        timeoutMs: 2000,
+        now: () => clock,
+      }),
+    });
+    gateway.on('secureConnection', (socket) => {
+      Object.defineProperty(socket, 'localAddress', { value: net.server, configurable: true });
+      Object.defineProperty(socket, 'remoteAddress', { value: net.client, configurable: true });
+    });
+    await new Promise((resolve) => gateway.listen(port, '127.0.0.1', resolve));
+    servers.push(gateway);
+    const lan = { port, host: '10.40.0.5', cert: pki.cert };
+    const json = (body, headers = {}) => ({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+    const certificateSha256 = createHash('sha256')
+      .update(new X509Certificate(pki.cert).raw)
+      .digest('hex');
+
+    // An unknown monoblock: the two pairing routes, nothing else.
+    let answer = await lanCall(
+      lan,
+      POS_PAIR_PROOF_PATH,
+      json({ nonce: 'a'.repeat(64) }, { [LAN_CERTIFICATE_HEADER]: '0'.repeat(64) }),
+    );
+    assert.equal(answer.status, 200);
+    assert.equal(
+      received.at(-1).headers[LAN_CERTIFICATE_HEADER],
+      certificateSha256,
+      'the gateway names its own certificate, whatever the client claims',
+    );
+    answer = await lanCall(lan, POS_PAIR_PATH, json({ code: 'x', lanKeySha256: 'y' }));
+    assert.equal(answer.status, 200);
+    assert.equal(received.at(-1).headers[LAN_CERTIFICATE_HEADER], undefined);
+    const before = received.length;
+    for (const [path, options] of [
+      ['/edge/v1/pos/config?client_version=pos-desktop-0.6.6', {}],
+      ['/edge/v1/staff/pin', json({ pin: '1234' })],
+      ['/edge/v1/terminals/pair', json({ code: 'x' })],
+      [POS_LAN_KEYS_PATH, {}],
+      ['/edge/v1/fulfillment/stations', {}],
+      [POS_PAIR_PROOF_PATH, {}],
+    ])
+      assert.equal((await lanCall(lan, path, options)).status, 404, path);
+    assert.equal(received.length, before, 'nothing else reached the edge');
+
+    // A key the edge does not list: refused; once paired (the list read again): the pos profile.
+    const desk = randomBytes(32).toString('base64url');
+    const withKey = { headers: { [LAN_KEY_HEADER]: desk } };
+    assert.equal((await lanCall(lan, '/edge/v1/session', withKey)).status, 403);
+    paired.add(lanKeySha256(desk));
+    assert.equal(
+      (await lanCall(lan, '/edge/v1/session', withKey)).status,
+      403,
+      'the list is not read again within POS_KEYS_REFRESH_MS',
+    );
+    clock += POS_KEYS_REFRESH_MS;
+    answer = await lanCall(lan, '/edge/v1/pos/config?client_version=pos-desktop-0.6.6', withKey);
+    assert.equal(answer.status, 200);
+    assert.equal(
+      received.at(-1).headers[LAN_KEY_HEADER],
+      undefined,
+      'the key stays at the gateway',
+    );
+    assert.equal((await lanCall(lan, '/edge/v1/fulfillment/stations', withKey)).status, 404);
+    assert.equal(
+      (await lanCall(lan, POS_PAIR_PROOF_PATH, { ...json({}), ...withKey })).status,
+      404,
+    );
+    // Revoked on the edge: refused after the trusted period.
+    paired.clear();
+    clock += POS_KEYS_TTL_MS;
+    assert.equal((await lanCall(lan, '/edge/v1/session', withKey)).status, 403);
+  } finally {
+    for (const server of servers) {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
     await rm(directory, { recursive: true, force: true });
   }
 });
