@@ -600,6 +600,62 @@ test('every edge request of a desk with a key carries it, over the pinned certif
   }
 });
 
+test('the desk on the point server itself pairs over 127.0.0.1 and keeps that address', async () => {
+  const point = await pointServer();
+  // A connection to the server from the server: both ends are 127.0.0.1.
+  point.net.server = '127.0.0.1';
+  point.net.client = '127.0.0.1';
+  const profile = await profileDir();
+  const configPath = join(profile, 'config.json');
+  try {
+    const closed = await closedPort();
+    const routes = new Map([['127.0.0.1', point.port]]);
+    const dialed = [];
+    await assert.rejects(
+      pairDesk({ code: CODE, lanKeySha256: 'a'.repeat(64), hosts: ['8.8.8.8'] }),
+      /INVALID_PAIRING_HOSTS/,
+    );
+    const linked = await linkDesk({
+      profile,
+      configPath,
+      code: CODE,
+      validate: validateConfig,
+      hosts: ['127.0.0.1'],
+      interfaces: desk(SERVER),
+      dial: lanDial(routes, closed, dialed),
+    });
+    assert.deepEqual(
+      dialed.every((host) => host === '127.0.0.1'),
+      true,
+      'no subnet scan',
+    );
+    assert.equal(point.edge.pending.size, 0, 'the code is spent');
+    const written = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.equal(written.edgeHost, '127.0.0.1');
+    assert.equal(written.lanKey, true);
+    assert.deepEqual(validateConfig(written), linked.config);
+    // Without lanKey a loopback edgeHost is not a remote server config.
+    assert.throws(() => validateConfig({ ...written, lanKey: undefined }), /INVALID_POS_CONFIG/);
+    // Linked: by key over loopback, the pos profile; keyless loopback stays the kitchen's.
+    const handler = createProtocolHandler({
+      assetDir: pathToFileURL(sourceRoot + '/apps/pos/src/'),
+      config: written,
+      lanKey: linked.lanKey,
+      dial: lanDial(routes, closed),
+      lanSearch: { interfaces: () => desk(SERVER) },
+      fetchImpl: async () => {
+        throw new Error('never plain HTTP');
+      },
+    });
+    const answer = await handler(new Request(new URL('/edge/v1/session', APP_URL)));
+    assert.equal(answer.status, 200);
+    assert.equal(point.edge.received.at(-1).path, '/edge/v1/session');
+  } finally {
+    await point.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test('failures: wrong code, no server, no network, pairing off, rate limit, an expired code; nothing is written', async () => {
   const profile = await profileDir();
   const configPath = join(profile, 'config.json');

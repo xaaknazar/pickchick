@@ -12,6 +12,7 @@ import {
   POS_LAN_KEYS_PATH,
   LAN_CERTIFICATE_HEADER,
   allowedKitchenRoute,
+  allowedPairingRoute,
 } from './lan-route-profiles.mjs';
 
 export { allowedKitchenRoute };
@@ -303,11 +304,15 @@ export function createKitchenLanGateway({
             access.keys.get(sha256) ??
             (knownPosKey && (await knownPosKey(sha256)) ? 'pos' : undefined);
         }
-      } else
+      } else if (access.anyAddress && remoteAddress === localAddress)
+        // The server's own monoblock. Its desk («Установить основную кассу») pairs by code over
+        // 127.0.0.1 like any other desk: with posPairing, exactly the two pairing routes; every
+        // other keyless request from here stays the kitchen's.
         name =
-          access.anyAddress && remoteAddress === localAddress
-            ? 'kitchen'
-            : (access.profiles.get(remoteAddress) ?? (access.posPairing ? 'pairing' : undefined));
+          access.posPairing && allowedPairingRoute(req.method, req.url ?? '')
+            ? 'pairing'
+            : 'kitchen';
+      else name = access.profiles.get(remoteAddress) ?? (access.posPairing ? 'pairing' : undefined);
       const profile = name === undefined ? undefined : PROFILES[name];
       const host = `${access.anyAddress ? localAddress : bindAddress}:${port}`;
       if (

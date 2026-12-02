@@ -2008,6 +2008,19 @@ test('«Подключение кассы»: an unknown monoblock reaches only t
       assert.equal((await lanCall(lan, path, options)).status, 404, path);
     assert.equal(received.length, before, 'nothing else reached the edge');
 
+    // The server's own monoblock (both ends one address): the two pairing routes, and every other
+    // keyless request stays the kitchen's, as before.
+    net.client = net.server;
+    answer = await lanCall(lan, POS_PAIR_PATH, json({ code: 'x', lanKeySha256: 'y' }));
+    assert.equal(answer.status, 200);
+    assert.equal(received.at(-1).path, POS_PAIR_PATH);
+    assert.equal(
+      (await lanCall(lan, '/edge/v1/pos/config?client_version=pos-desktop-0.6.6', {})).status,
+      404,
+    );
+    assert.equal((await lanCall(lan, POS_PAIR_PROOF_PATH, {})).status, 404, 'GET is not a route');
+    net.client = '10.40.3.99';
+
     // A key the edge does not list: refused; once paired (the list read again): the pos profile.
     const desk = randomBytes(32).toString('base64url');
     const withKey = { headers: { [LAN_KEY_HEADER]: desk } };

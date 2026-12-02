@@ -248,7 +248,11 @@ export function validateUpstream({ edgeHost, edgeCertificatePem, lanKey } = {}) 
     if (lanKey !== undefined && lanKey !== true) throw new Error();
     if (typeof edgeHost !== 'string' || isIP(edgeHost) !== 4) throw new Error();
     const [a, b] = edgeHost.split('.').map(Number);
-    if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)))
+    // 127.0.0.1 only for a desk linked by code on the point server itself (pairDesk hosts).
+    if (
+      !(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) &&
+      !(lanKey === true && edgeHost === '127.0.0.1')
+    )
       throw new Error();
     if (typeof edgeCertificatePem !== 'string' || edgeCertificatePem.length > 16384)
       throw new Error();
