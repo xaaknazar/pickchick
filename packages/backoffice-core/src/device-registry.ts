@@ -56,6 +56,8 @@ export class DeviceAccessError extends Error {
       | 'CODE_ALREADY_ISSUED'
       | 'DEVICE_ACCESS_RATE_LIMITED'
       | 'EDGE_UNAVAILABLE'
+      /** «Добавить кассу»: the point server has not said it understands desk codes yet. */
+      | 'EDGE_UPDATE_REQUIRED'
       | 'DEVICE_ACCESS_UNAVAILABLE',
   ) {
     super(code);
@@ -64,6 +66,18 @@ export class DeviceAccessError extends Error {
 type Actor = { id: string; organization_id: string; role: 'manager' | 'analyst' };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const hashDeviceCode = (code: string) => createHash('sha256').update(code).digest('hex');
+/**
+ * Whether the point server last advertised `capability` in its own mailbox exchange (085). Read
+ * under the branch device-access lock that the exchange also holds, so the two never interleave.
+ */
+async function edgeAdvertises(db: DatabaseClient, edge: string, branch: string, capability: 'pos') {
+  return !!(
+    await db.query(
+      'SELECT 1 FROM device_access_edge_capabilities WHERE edge_device_id=$1 AND branch_id=$2 AND $3=ANY(capabilities)',
+      [edge, branch, capability],
+    )
+  ).rowCount;
+}
 export function deviceAccessEnabled(env: Record<string, string | undefined> = process.env) {
   const value = env['BACKOFFICE_DEVICE_ACCESS_ENABLED'] ?? 'false';
   if (!['true', 'false'].includes(value)) throw new Error('Invalid device access flag');
@@ -547,6 +561,13 @@ export class DeviceRegistry {
         )
           throw new BackofficeError('CONFLICT');
         edge = old.edge_device_id;
+        // A new code for a desk needs a point server that can receive it; a revoke can always wait.
+        if (
+          action === 'pair' &&
+          old.mode === 'pos' &&
+          !(await edgeAdvertises(db, edge, branch, 'pos'))
+        )
+          throw new DeviceAccessError('EDGE_UPDATE_REQUIRED');
         generation = Number(old.generation) + 1;
         if (generation > 2147483646) throw new BackofficeError('CONFLICT');
         await db.query(
@@ -564,6 +585,9 @@ export class DeviceRegistry {
         ).rows[0];
         if (!row) throw new DeviceAccessError('EDGE_UNAVAILABLE');
         edge = row.id;
+        // «Сервер точки нужно обновить»: an older edge would never see the code, so none is issued.
+        if (body.mode === 'pos' && !(await edgeAdvertises(db, edge, branch, 'pos')))
+          throw new DeviceAccessError('EDGE_UPDATE_REQUIRED');
         device = randomUUID();
         const pending = (
           await db.query<{ count: string }>(
@@ -579,7 +603,7 @@ export class DeviceRegistry {
             device,
             branch,
             actor.organization_id,
-            body.mode === 'display' ? 'display' : 'kitchen',
+            body.mode === 'display' ? 'display' : body.mode === 'pos' ? 'pos' : 'kitchen',
             body.name,
           ],
         );
@@ -648,6 +672,15 @@ export async function exchangeDeviceAccess(pool: DatabasePool, auth: DeviceAuth,
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
       'device-access:' + branch,
     ]);
+    // Absent capabilities is an older edge: remembered as none, so no desk code is issued for it.
+    const capabilities = [...new Set(body.capabilities ?? [])].sort();
+    const pos = capabilities.includes('pos');
+    await db.query(
+      `INSERT INTO device_access_edge_capabilities(edge_device_id,branch_id,capabilities) VALUES($1,$2,$3::text[])
+      ON CONFLICT(edge_device_id) DO UPDATE SET capabilities=excluded.capabilities,changed_at=clock_timestamp()
+      WHERE device_access_edge_capabilities.capabilities IS DISTINCT FROM excluded.capabilities`,
+      [auth.deviceId, branch, capabilities],
+    );
     const acknowledged: DeviceAccessReceipt[] = [];
     for (const receipt of body.receipts) {
       const cmd = (
@@ -765,13 +798,16 @@ export async function exchangeDeviceAccess(pool: DatabasePool, auth: DeviceAuth,
       );
     }
     // Late edge receipts remain acceptable: receipt loss must not hide an already paired screen.
+    // An edge that did not advertise 'pos' in this exchange would reject the whole answer over a
+    // desk command, so those stay pending (and out of the 25) until it does.
     const rows = (
       await db.query(
         `SELECT c.*,d.name,r.mode FROM cloud_device_commands c JOIN devices d ON d.id=c.device_id
       JOIN device_terminal_registry r ON r.device_id=c.device_id AND r.generation=c.generation
       WHERE c.edge_device_id=$1 AND c.branch_id=$2 AND c.state IN ('pending','delivered')
+      AND (r.mode<>'pos' OR $3::boolean)
       ORDER BY c.created_at,c.id LIMIT 25 FOR UPDATE OF c`,
-        [auth.deviceId, branch],
+        [auth.deviceId, branch, pos],
       )
     ).rows;
     for (const row of rows) {
