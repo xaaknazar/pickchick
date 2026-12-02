@@ -95,6 +95,17 @@ export const BACKOFFICE_P1_PERMISSIONS = [
    * (бухгалтер-калькулятор) save them, and records.write keeps the rest of the catalog.
    */
   'stock_records.write',
+  /**
+   * «Номенклатура и техкарты» (nomenclature-edit.ts, owner 02.12.2026: the back office is the
+   * master of the nomenclature), the three rights of iiko, while BACKOFFICE_CALCULATOR_ENABLED is
+   * on and the API role may write the 084 relations: create, edit, delete and restore an item
+   * («Редактирование элементов номенклатуры»); a card version from today on («Работа с
+   * технологической картой»); a version that starts in the past or is already in force («Работа
+   * с технологической картой в прошлом»).
+   */
+  'nomenclature.write',
+  'charts.write',
+  'charts.write_past',
 ] as const;
 export type BackofficeP1Permission = (typeof BACKOFFICE_P1_PERMISSIONS)[number];
 /**
@@ -214,6 +225,9 @@ export const CALCULATOR_ACCOUNTANT_PERMISSIONS: readonly BackofficeAnyPermission
   'stock_records.write',
   'menu_links.write',
   'consumption.write',
+  // 02.12.2026: the nomenclature and the cards from today on; the past stays the manager's.
+  'nomenclature.write',
+  'charts.write',
 ] as const);
 export function can(
   role: BackofficeEffectiveRole,

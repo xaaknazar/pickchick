@@ -15,6 +15,7 @@ import {
   quantityText,
   tabCounts,
   versionCost,
+  versionEditable,
   writeoffText,
   type ChartVersion,
   type ItemType,
@@ -24,6 +25,15 @@ import {
   type NomenclatureList,
   type NomenclatureListItem,
 } from './nomenclature-model.js';
+import type { MenuDishesPage } from './menu-dishes.js';
+import {
+  chartable,
+  chartDeleteDialog,
+  chartDialog,
+  itemDialog,
+  itemStateDialog,
+  type EditorContext,
+} from './nomenclature-editor.js';
 
 /** What app.ts hands to «Номенклатура и техкарты» (owner 01.12.2026). */
 export type NomenclatureCallbacks = {
@@ -32,6 +42,13 @@ export type NomenclatureCallbacks = {
   /** actor:branch: a change of login or branch starts the page anew. */
   scope: () => string;
   changed: () => void;
+  /** Editing (owner 02.12.2026): the server reports capabilities.nomenclature_edit. */
+  editable: () => boolean;
+  execute: (command: Record<string, unknown>, reason: string) => Promise<unknown>;
+  can: (permission: string) => boolean;
+  rights: (permission: string) => string | null;
+  /** «Меню и блюда» (owner 02.12.2026), while the server reports capabilities.menu_dishes. */
+  menu?: () => MenuDishesPage | null;
 };
 const almatyToday = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());
@@ -88,6 +105,8 @@ export class NomenclaturePage {
   private cardError = '';
   private version = '';
   private loading = false;
+  /** «Номенклатура» or «Меню и блюда». */
+  private mode: 'items' | 'menu' = 'items';
 
   constructor(private readonly callbacks: NomenclatureCallbacks) {}
 
@@ -120,6 +139,28 @@ export class NomenclaturePage {
         this.callbacks.changed();
       },
     );
+  }
+
+  /** The editors' context, or null while the list is not loaded. */
+  private editor(): EditorContext | null {
+    const list = this.list;
+    if (!list) return null;
+    return {
+      list,
+      execute: this.callbacks.execute,
+      can: this.callbacks.can,
+      rights: this.callbacks.rights,
+      saved: (id) => {
+        // The list and the card come anew: costs, versions and the edit token changed.
+        this.listFor = '';
+        this.reload();
+        if (this.stack.at(-1) === id) this.open(id, false);
+        else this.open(id);
+      },
+    };
+  }
+  private canEdit(permission: string) {
+    return this.callbacks.editable() && this.callbacks.can(permission);
   }
 
   private open(id: string, push = true) {
@@ -157,6 +198,32 @@ export class NomenclaturePage {
       this.renderCard(host);
       return;
     }
+    const menu = this.callbacks.menu?.() ?? null;
+    if (menu) {
+      const modes = el('nav', 'inventory-tabs nm-modes');
+      modes.setAttribute('aria-label', 'Номенклатура или меню');
+      for (const [key, label] of [
+        ['items', 'Номенклатура и техкарты'],
+        ['menu', 'Меню и блюда'],
+      ] as const) {
+        const b = button(
+          label,
+          () => {
+            this.mode = key;
+            this.callbacks.changed();
+          },
+          'tab' + (this.mode === key ? ' active' : ''),
+          `nomenclature-mode-${key}`,
+        );
+        b.setAttribute('aria-pressed', String(this.mode === key));
+        modes.append(b);
+      }
+      host.append(modes);
+      if (this.mode === 'menu') {
+        menu.render(host);
+        return;
+      }
+    } else this.mode = 'items';
     const head = el('div', 'inventory-toolbar');
     head.append(el('div', '', 'Номенклатура и техкарты'));
     const date = field(
@@ -170,6 +237,20 @@ export class NomenclaturePage {
       { type: 'date', id: 'nomenclature-date' },
     );
     head.append(date);
+    if (this.canEdit('nomenclature.write'))
+      head.append(
+        button(
+          '+ Новая позиция',
+          () => {
+            const ctx = this.editor();
+            if (!ctx) return;
+            const t = this.filter.type;
+            itemDialog(ctx, null, t === 'ALL' ? 'GOODS' : t);
+          },
+          'button primary',
+          'nomenclature-new',
+        ),
+      );
     host.append(head);
     if (this.error) {
       const n = el('p', 'notice error', this.error);
@@ -294,6 +375,7 @@ export class NomenclaturePage {
     const cell = el('span');
     cell.append(name);
     if (i.deleted) cell.append(el('span', 'op-badge', 'удалён'));
+    if (i.local) cell.append(el('span', 'op-badge', 'изменено в бэк-офисе'));
     const cost = el(
       'span',
       i.complete || i.cost_minor === null ? '' : 'op-badge bad',
@@ -364,6 +446,33 @@ export class NomenclaturePage {
     const title = el('h2', 'nomenclature-title', i.name);
     title.dataset.testid = 'nomenclature-card-title';
     host.append(title);
+    if (this.canEdit('nomenclature.write')) {
+      const actions = el('div', 'inventory-report-actions');
+      actions.append(
+        button(
+          'Изменить карточку',
+          () => {
+            const ctx = this.editor();
+            if (ctx && !i.deleted) itemDialog(ctx, c, i.type);
+          },
+          'button',
+          'nomenclature-edit',
+        ),
+        button(
+          i.deleted ? 'Восстановить' : 'Удалить',
+          () => {
+            const ctx = this.editor();
+            if (ctx) itemStateDialog(ctx, c);
+          },
+          'button subtle',
+          'nomenclature-state',
+        ),
+      );
+      if (i.deleted) (actions.firstChild as HTMLButtonElement).disabled = true;
+      host.append(actions);
+      if (i.deleted)
+        host.append(el('p', 'op-note', 'Удалённую позицию сначала восстановите, потом меняйте.'));
+    }
     const facts: [string, string][] = [
       ['Тип', TYPE_LABELS[i.type]],
       ['Артикул', i.num || '-'],
@@ -383,7 +492,12 @@ export class NomenclaturePage {
     ];
     if (i.type === 'DISH')
       facts.push(['Фудкост', foodCost(i.cost_minor, i.sale_price_minor) ?? '-']);
-    if (i.deleted) facts.unshift(['Состояние', 'Удалён в iiko']);
+    if (i.deleted) facts.unshift(['Состояние', 'Удалён']);
+    if (i.local)
+      facts.push([
+        'Изменения',
+        'Изменено в бэк-офисе: повторная выгрузка из iiko эту позицию не меняет',
+      ]);
     const dl = el('dl', 'nomenclature-facts');
     for (const [k, value] of facts) dl.append(el('dt', '', k), el('dd', '', value));
     host.append(dl);
@@ -404,8 +518,21 @@ export class NomenclaturePage {
       );
     }
     if (c.versions.length) this.renderChart(host, c);
-    else if (i.type !== 'GOODS' && i.type !== 'SERVICE')
+    else if (chartable(i.type)) {
       host.append(el('p', 'op-note', 'Техкарты нет.'));
+      if (this.canEdit('charts.write') && !i.deleted)
+        host.append(
+          button(
+            '+ Создать техкарту',
+            () => {
+              const ctx = this.editor();
+              if (ctx) chartDialog(ctx, c, 'create', undefined, almatyToday());
+            },
+            'button primary',
+            'nomenclature-chart-new',
+          ),
+        );
+    }
     if (i.modifiers.length) {
       host.append(el('h3', '', 'Схема модификаторов'));
       const list = el('ul', 'nomenclature-modifiers');
@@ -467,6 +594,53 @@ export class NomenclaturePage {
     host.append(versions);
     const v: ChartVersion | undefined = c.versions.find((x) => x.id === this.version);
     if (!v) return;
+    if (this.canEdit('charts.write') && !c.item.deleted && chartable(c.item.type)) {
+      const today = almatyToday();
+      const past = this.callbacks.can('charts.write_past');
+      // iiko: today and later with «Работа с технологической картой», the past and the version
+      // in force only with «... в прошлом».
+      const mayEdit = versionEditable(v, today, true, past);
+      const inForce = c.versions.find((x) => x.in_force) ?? c.versions.at(-1);
+      const actions = el('div', 'inventory-report-actions');
+      const create = button(
+        '+ Новая версия с даты',
+        () => {
+          const ctx = this.editor();
+          if (ctx) chartDialog(ctx, c, 'create', v ?? inForce, today);
+        },
+        'button primary',
+        'nomenclature-version-new',
+      );
+      const edit = button(
+        'Изменить эту версию',
+        () => {
+          const ctx = this.editor();
+          if (ctx && mayEdit) chartDialog(ctx, c, 'edit', v, today);
+        },
+        'button',
+        'nomenclature-version-edit',
+      );
+      const remove = button(
+        'Удалить версию',
+        () => {
+          const ctx = this.editor();
+          if (ctx && mayEdit) chartDeleteDialog(ctx, c, v);
+        },
+        'button subtle',
+        'nomenclature-version-delete',
+      );
+      edit.disabled = remove.disabled = !mayEdit;
+      actions.append(create, edit, remove);
+      host.append(actions);
+      if (!mayEdit)
+        host.append(
+          el(
+            'p',
+            'op-note',
+            'Эта версия началась в прошлом: менять или удалять её может только тот, у кого есть право работы с техкартой в прошлом. Создайте новую версию с сегодняшней даты.',
+          ),
+        );
+    }
     const total = versionCost(v);
     const unit = c.item.unit;
     const dl = el('dl', 'nomenclature-facts');

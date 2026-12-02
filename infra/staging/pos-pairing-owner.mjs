@@ -83,7 +83,8 @@ export async function migratePosPairing(client, directory) {
     guard(sha(await source(r.version)) === r.checksum, `Changed migration: ${r.version}`);
   }
   guard(!rows.some((r) => r.version === MIGRATION), 'Already deployed');
-  const pending = files.filter((f) => !rows.some((r) => r.version === f));
+  // Later migrations (086 of the menu, 02.12) are their own tools' business, not 085's.
+  const pending = files.filter((f) => f <= MIGRATION && !rows.some((r) => r.version === f));
   guard(
     pending.at(-1) === MIGRATION &&
       pending.slice(0, -1).every((f) => TOLERATED_PENDING.includes(f)),
