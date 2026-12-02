@@ -147,7 +147,6 @@ if ($EndToEnd) {
     $null = Register-ScheduledTask -TaskPath '\PickChick\' -TaskName 'PickChickTestTask' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0') -Trigger (New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.Date.AddMinutes(17)) -RepetitionInterval (New-TimeSpan -Hours 1)) -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest)
     $null = New-NetFirewallRule -Name PickChickKitchenLAN -DisplayName 'PickChick kitchen TLS only' -Direction Inbound -Action Allow -Enabled True -Profile Any -Protocol TCP -LocalAddress $address -LocalPort 3443 -RemoteAddress '192.168.3.67' -Program (Join-Path $edgeRoot 'node\node.exe')
     $before = @{}; foreach ($n in @('PickChickEdge', 'PickChickTestWorker', 'PickChickTestVirtual')) { $before[$n] = Get-ServiceRecord $n }
-    $hashes = @{}; foreach ($f in Get-ChildItem -LiteralPath $pf, $pd -Recurse -File -Force) { $hashes[$f.FullName] = Get-FileSha256 $f.FullName }
 
     $run = { param([string[]]$ToolArgs) $ErrorActionPreference = 'Continue'; $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool @ToolArgs 2>&1; $code = $LASTEXITCODE; $text = ($out | Out-String); Write-Output $text; if ($code -ne 0) { throw "tool exit $code" }; return }
     $inspect = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool -Mode Inspect | Out-String) | ConvertFrom-Json
@@ -164,6 +163,8 @@ if ($EndToEnd) {
     Remove-Item -LiteralPath (Join-Path $bundle '*.pcmove*') -Force
     $out = & $run @('-Mode', 'Export', '-Bundle', $bundle, '-Apply') | Out-String
     $null = $out -match 'EXPORTED file=\S+ sha256=([a-f0-9]{64})'; $sha = $Matches[1]
+    # Services are stopped now, so logs are still; these are the bytes the bundle must carry.
+    $hashes = @{}; foreach ($f in Get-ChildItem -LiteralPath $pf, $pd -Recurse -File -Force) { $hashes[$f.FullName] = Get-FileSha256 $f.FullName }
 
     # Becomes a new computer: nothing of the server left, the old operator account gone.
     foreach ($n in @('PickChickEdge', 'PickChickTestWorker', 'PickChickTestVirtual')) { & sc.exe delete $n | Out-Null }
