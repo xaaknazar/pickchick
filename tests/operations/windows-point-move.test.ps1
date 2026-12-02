@@ -162,7 +162,7 @@ if ($EndToEnd) {
     Check ((Get-Service PickChickEdge).Status -eq 'Stopped' -and (Get-CimInstance Win32_Service -Filter "Name='PickChickEdge'").StartMode -eq 'Disabled' -and (Get-ScheduledTask -TaskName PickChickTestTask -TaskPath '\PickChick\').State -eq 'Disabled') 'old server stopped and disabled'
     $out = & $run @('-Mode', 'Rollback', '-TargetNeverStarted', '-Apply') | Out-String
     Check ($out -match 'ROLLED_BACK' -and (Get-Service PickChickEdge).Status -eq 'Running' -and (Get-Service PickChickTestVirtual).Status -eq 'Stopped' -and (Get-ScheduledTask -TaskName PickChickTestTask -TaskPath '\PickChick\').State -ne 'Disabled') 'rollback restores the old server'
-    Remove-Item -LiteralPath (Join-Path $bundle '*.pcmove*') -Force
+    Remove-Item -Path (Join-Path $bundle '*.pcmove*') -Force
     $out = & $run @('-Mode', 'Export', '-Bundle', $bundle, '-Apply') | Out-String
     $null = $out -match 'EXPORTED file=\S+ sha256=([a-f0-9]{64})'; $sha = $Matches[1]
     # Services are stopped now, so logs are still; these are the bytes the bundle must carry.
