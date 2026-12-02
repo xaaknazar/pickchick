@@ -97,6 +97,11 @@ if ($EndToEnd) {
     $address = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.AddressState -eq 'Preferred' })[0].IPAddress
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
+    # The new computer first: Prepare refuses a computer that already holds a point server.
+    $run = { param([string[]]$ToolArgs) $ErrorActionPreference = 'Continue'; $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool @ToolArgs 2>&1; $code = $LASTEXITCODE; $text = ($out | Out-String); Write-Output $text; if ($code -ne 0) { Write-Host "---- tool $($ToolArgs -join ' ') exited $($code):"; Write-Host $text; throw "tool exit $code" }; return }
+    $out = & $run @('-Mode', 'Prepare', '-Bundle', $bundle) | Out-String
+    Check ($out -match 'PREPARED keyId=([a-f0-9]{16})') 'prepare'
+
     # The old operator: a local account that owns the protected folders and is deleted later, as on a new computer.
     $password = ConvertTo-SecureString ([Convert]::ToBase64String((New-RandomBytes 24)) + 'aA1!') -AsPlainText -Force
     $old = New-LocalUser -Name 'pcmoveold' -Password $password -AccountNeverExpires
@@ -148,11 +153,8 @@ if ($EndToEnd) {
     $null = New-NetFirewallRule -Name PickChickKitchenLAN -DisplayName 'PickChick kitchen TLS only' -Direction Inbound -Action Allow -Enabled True -Profile Any -Protocol TCP -LocalAddress $address -LocalPort 3443 -RemoteAddress '192.168.3.67' -Program (Join-Path $edgeRoot 'node\node.exe')
     $before = @{}; foreach ($n in @('PickChickEdge', 'PickChickTestWorker', 'PickChickTestVirtual')) { $before[$n] = Get-ServiceRecord $n }
 
-    $run = { param([string[]]$ToolArgs) $ErrorActionPreference = 'Continue'; $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool @ToolArgs 2>&1; $code = $LASTEXITCODE; $text = ($out | Out-String); Write-Output $text; if ($code -ne 0) { Write-Host "---- tool $($ToolArgs -join ' ') exited $($code):"; Write-Host $text; throw "tool exit $code" }; return }
     $inspect = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool -Mode Inspect | Out-String) | ConvertFrom-Json
     Check ($inspect.role -eq 'source' -and @($inspect.listeners | Where-Object { $_.service -eq 'PickChickEdge' -and $_.port -eq 3101 }).Count -eq 1) 'inspect sees the source server and its listener'
-    $out = & $run @('-Mode', 'Prepare', '-Bundle', $bundle) | Out-String
-    Check ($out -match 'PREPARED keyId=([a-f0-9]{16})') 'prepare'
     $out = & $run @('-Mode', 'Export', '-Bundle', $bundle) | Out-String
     Check ($out -match 'VERIFIED' -and (Get-Service PickChickEdge).Status -eq 'Running') 'export without -Apply changes nothing'
     $out = & $run @('-Mode', 'Export', '-Bundle', $bundle, '-Apply') | Out-String
