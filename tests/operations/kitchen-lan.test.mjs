@@ -1541,8 +1541,8 @@ test('every self-signed certificate of the Windows scripts allows keyCertSign (E
       if (/New-SelfSignedCertificate\b/.test(line) && !/^\s*#/.test(line)) calls.push([name, line]);
   assert.deepEqual(
     calls.map(([name]) => name),
-    ['install-kitchen-lan.ps1'],
-    'the kitchen gateway installer makes the only self-signed certificate',
+    ['install-kitchen-lan.ps1', 'install-point-services.ps1'],
+    'the kitchen gateway installer and the point server installer make the only self-signed certificates',
   );
   for (const [name, line] of calls)
     assert.match(

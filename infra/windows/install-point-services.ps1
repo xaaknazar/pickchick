@@ -38,6 +38,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $FoundationRelease = 'edge-0186902'
+# The delivered files beside this script (install-identity-rotation.ps1, the LAN gateway); as in
+# install-kitchen-lan.ps1, fall back to the invocation path when $PSScriptRoot is empty.
+$scriptRoot = $PSScriptRoot
+if (-not $scriptRoot -and $MyInvocation.MyCommand.Path) { $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $scriptRoot) { throw 'The folder of this script is unknown.' }
 $short = $SourceCommit.Substring(0, 7)
 $program = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PickChick'
 $data = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'PickChick'
@@ -253,7 +258,7 @@ function Install-LanGateway([string]$BranchLabel) {
     $profiles = Join-Path $lanServiceRoot 'lan-route-profiles.mjs'
     $check = Join-Path $lanServiceRoot 'kitchen-lan-check.mjs'
     foreach ($pair in @(@('kitchen-lan-gateway.mjs', $gateway), @('lan-route-profiles.mjs', $profiles), @('kitchen-lan-check.mjs', $check))) {
-        $source = Join-Path $PSScriptRoot $pair[0]
+        $source = Join-Path $scriptRoot $pair[0]
         Assert-OrdinaryPath $source
         [IO.File]::Copy($source, $pair[1], $false)
     }
@@ -268,7 +273,7 @@ function Install-LanGateway([string]$BranchLabel) {
     $secure = ConvertTo-SecureString $passphrase -AsPlainText -Force
     # CertSign as in install-kitchen-lan.ps1: Electron accepts the pinned self-signed certificate
     # as its own issuer only with keyCertSign.
-    $cert = New-SelfSignedCertificate -Type SSLServerAuthentication -KeyUsage DigitalSignature, KeyEncipherment, CertSign -Subject 'CN=PickChick Kitchen LAN' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy Exportable -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddYears(1) -TextExtension @("2.5.29.17={text}IPAddress=$($lan.Address)")
+    $cert = New-SelfSignedCertificate -Type SSLServerAuthentication -KeyUsage DigitalSignature,KeyEncipherment,CertSign -Subject 'CN=PickChick Kitchen LAN' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy Exportable -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddYears(1) -TextExtension @("2.5.29.17={text}IPAddress=$($lan.Address)")
     $null = Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $secure -CryptoAlgorithmOption AES256_SHA256 -ChainOption EndEntityCertOnly -NoProperties
     $secure.Dispose()
     Write-PrivateText $configPath (([ordered]@{
@@ -358,7 +363,7 @@ if ((Get-Service -Name PickChickKitchenLAN -ErrorAction SilentlyContinue) -or (T
 }
 if (@(Get-NetTCPConnection -LocalPort $lanPort -State Listen -ErrorAction SilentlyContinue).Count) { throw 'The LAN port 3443 is occupied.' }
 foreach ($name in @('kitchen-lan-gateway.mjs', 'lan-route-profiles.mjs', 'kitchen-lan-check.mjs')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) { throw 'The LAN gateway files are missing next to this script.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $scriptRoot $name) -PathType Leaf)) { throw 'The LAN gateway files are missing next to this script.' }
 }
 $null = Get-LanAddress
 foreach ($tool in @($ssh, $keygen)) {
@@ -444,7 +449,7 @@ $kitchen = Invoke-Kitchen
 Write-Step 'kitchen' @{ state = [string]$kitchen.state }
 
 # 10. Identity renewal before the 30 days of the claimed identity run out.
-$rotation = & (Join-Path $PSScriptRoot 'install-identity-rotation.ps1') -Mode Install -BranchId $written.branch_id -DeviceId $written.device_id -AutoRotate -IncludePosSync
+$rotation = & (Join-Path $scriptRoot 'install-identity-rotation.ps1') -Mode Install -BranchId $written.branch_id -DeviceId $written.device_id -AutoRotate -IncludePosSync
 Write-PrivateText (Join-Path $recordRoot 'identity-rotation.log') ([string]($rotation -join "`n")) -Replace
 Write-Step 'identity_rotation'
 
