@@ -2,7 +2,7 @@ import { DeviceAccessView } from './DeviceAccessView.js';
 import { DevicesModel } from '../devices-model.js';
 import { surface, rows, branch, actor } from '../../../operations-storybook/surface.mjs';
 export default { title: 'Backoffice/Devices' };
-function render(role = 'manager', showCode = false, kiosk = false) {
+function render(role = 'manager', showCode = false, kiosk = false, desk = false) {
   return surface('backoffice', (root) => {
     const css = globalThis.document.createElement('link');
     css.rel = 'stylesheet';
@@ -43,6 +43,39 @@ function render(role = 'manager', showCode = false, kiosk = false) {
         status: 'active',
         kiosk_pairing: { login: 'ipad-k7m2q9', expires_at: '2099-01-01T00:00:00Z' },
       });
+    // «Добавить кассу»: one paired desk and one waiting for its code.
+    if (desk)
+      devices.push(
+        {
+          id: '00000000-0000-4000-8000-000000000010',
+          name: 'Касса 1',
+          kind: 'pos',
+          status: 'active',
+          mode: 'pos',
+          generation: 1,
+          paired_at: '2026-12-02T05:00:00Z',
+          edge_device_id: rows[0].id,
+          edge_last_seen_at: now,
+          command_action: 'pair',
+          command_state: 'paired',
+          presence: null,
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000011',
+          name: 'Касса 2',
+          kind: 'pos',
+          status: 'pending',
+          mode: 'pos',
+          generation: 1,
+          paired_at: null,
+          edge_device_id: rows[0].id,
+          edge_last_seen_at: now,
+          command_action: 'pair',
+          command_state: 'applied',
+          code_expires_at: '2099-01-01T00:00:00Z',
+          presence: null,
+        },
+      );
     const snapshot = {
       kiosk_pairing_enabled: role === 'manager',
       branch_id: branch,
@@ -66,9 +99,10 @@ function render(role = 'manager', showCode = false, kiosk = false) {
     if (showCode)
       model.code = {
         command_id: actor,
-        device_id: rows[3].id,
+        device_id: desk ? '00000000-0000-4000-8000-000000000011' : rows[3].id,
         code: 'abcd-abcd-abcd-abcd-abcd-abcd-abcd-abcd',
         expires_at: '2099-01-01T00:00:00Z',
+        ...(desk ? { purpose: 'pos' } : {}),
       };
     if (kiosk)
       model.kiosk = {
@@ -85,3 +119,4 @@ export const Manager = { render: () => render() };
 export const Analyst = { render: () => render('analyst') };
 export const OneTimeCode = { render: () => render('manager', true) };
 export const KioskPairing = { render: () => render('manager', false, true) };
+export const DeskCode = { render: () => render('manager', true, false, true) };

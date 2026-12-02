@@ -48,6 +48,7 @@ export type IssuedCode = {
   command_id: string;
   code: string;
   expires_at: string;
+  /** 'kitchen-password-reset', or 'pos' for a desk code from «Добавить кассу». */
   purpose?: string;
 };
 export type KioskBranch = {
@@ -170,6 +171,14 @@ export class DevicesModel {
   async issue(body: Data) {
     return this.send('pairing-codes', body);
   }
+  /** «Добавить кассу»: a one-time code for PickChick POS on a new monoblock of this point. */
+  async issueDesk(name: string) {
+    return this.send('pairing-codes', {
+      mode: 'pos',
+      name,
+      reason: `Новая касса: ${name}`.slice(0, 500),
+    });
+  }
   async issueKiosk(body: Data) {
     return this.send('kiosk-pairing', body);
   }
@@ -240,7 +249,10 @@ export class DevicesModel {
           typeof raw['command_id'] !== 'string'
         )
           throw new ApiError('INVALID_RESPONSE');
-        this.code = raw as IssuedCode;
+        this.code = {
+          ...(raw as IssuedCode),
+          ...(action === 'pairing-codes' && body['mode'] === 'pos' ? { purpose: 'pos' } : {}),
+        };
       }
       if (action === 'kiosk-pairing') {
         if (
@@ -289,7 +301,20 @@ export class DevicesModel {
     return raw['events'].map(object);
   }
 }
+/** Wording for a cash desk: there «касса» is the device itself, the edge is «сервер точки». */
+function deskStatus(d: DeviceRow, now: number) {
+  if (d.command_state === 'rejected') return 'Сервер точки отклонил команду';
+  if (d.command_action === 'revoke' && ['pending', 'delivered'].includes(d.command_state ?? ''))
+    return 'Отключение ждёт сервер точки';
+  if (d.status === 'revoked') return 'Отключена';
+  if (d.command_action === 'pair' && d.command_state !== 'paired') {
+    if (d.code_expires_at && Date.parse(d.code_expires_at) <= now) return 'Код истёк';
+    return d.command_state === 'applied' ? 'Введите код на кассе' : 'Ждём сервер точки';
+  }
+  return d.paired_at ? 'Подключена' : 'Ожидает подключения';
+}
 export function deviceStatus(d: DeviceRow, now = Date.now()) {
+  if (d.mode === 'pos') return deskStatus(d, now);
   if (d.command_state === 'rejected') return 'Касса отклонила команду';
   if (d.command_action === 'revoke' && ['pending', 'delivered'].includes(d.command_state ?? ''))
     return 'Отключение ждёт кассу';
@@ -329,7 +354,10 @@ export function deviceConnection(
     return {
       label: 'Отключение ожидается',
       tone: 'warning',
-      detail: 'Касса ещё не подтвердила команду.',
+      detail:
+        d.mode === 'pos'
+          ? 'Сервер точки ещё не подтвердил команду.'
+          : 'Касса ещё не подтвердила команду.',
     };
   if (d.key_expires_at && Date.parse(d.key_expires_at) <= now)
     return {
@@ -349,6 +377,7 @@ export function deviceConnection(
   }
   const recent = (time?: string | null) =>
     !!time && now - Date.parse(time) < 90_000 && now - Date.parse(time) >= -30_000;
+  if (d.mode === 'pos') return deskConnection(d, now, recent);
   if (d.kind === 'edge')
     return recent(d.last_seen_at)
       ? {
@@ -429,5 +458,43 @@ export function deviceConnection(
       d.kind === 'kiosk'
         ? 'Киоск передаёт состояние приложения.'
         : 'Экран отвечает локальному серверу. Это не проверка изображения на дисплее.',
+  };
+}
+
+/** «Касса» rows (mode 'pos'): the desk signs in by PIN, so the edge only proves the pairing. */
+function deskConnection(
+  d: DeviceRow,
+  now: number,
+  recent: (time?: string | null) => boolean,
+): { label: string; tone: string; detail: string } {
+  if (!d.paired_at) {
+    const failed =
+      d.command_state === 'rejected' ||
+      d.command_state === 'expired' ||
+      (!!d.code_expires_at && Date.parse(d.code_expires_at) <= now);
+    return {
+      label: deviceStatus(d, now),
+      tone: failed ? 'warning' : 'neutral',
+      detail: failed
+        ? 'Нажмите «Новый код» и введите его в PickChick POS на этой кассе.'
+        : 'Откройте PickChick POS на кассе и введите код. Касса сама найдёт сервер точки.',
+    };
+  }
+  if (d.presence && recent(d.presence.observed_at))
+    return {
+      label: 'Касса на связи',
+      tone: 'good',
+      detail: 'Касса отвечает серверу точки.',
+    };
+  if (!recent(d.edge_last_seen_at))
+    return {
+      label: 'Состояние неизвестно',
+      tone: 'warning',
+      detail: 'Нет свежего ответа сервера точки. Касса может работать в локальной сети.',
+    };
+  return {
+    label: 'Подключена',
+    tone: 'good',
+    detail: 'Касса подключена к серверу точки. Сотрудники входят по своему PIN.',
   };
 }

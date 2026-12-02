@@ -18,6 +18,7 @@ with sync_playwright() as p:
         ("backoffice-devices--analyst", "Устройства точки"),
         ("backoffice-devices--one-time-code", "Устройства точки"),
         ("backoffice-devices--kiosk-pairing", "Устройства точки"),
+        ("backoffice-devices--desk-code", "Устройства точки"),
         ("kitchen-terminalpairing--kitchen", "Подключение кухни"),
         ("kitchen-terminalpairing--assembly", "Подключение сборки"),
         ("kitchen-terminalpairing--display", "Подключение табло"),
@@ -38,10 +39,19 @@ with sync_playwright() as p:
                 expect(page.get_by_text("Ждём ввода на iPad", exact=True)).to_be_visible()
                 assert page.get_by_role("button", name="Подключить киоск", exact=True).count() == 1
                 page.screenshot(path=str(output / (story + "-" + str(width) + ".png")), full_page=True)
+            if "desk-code" in story:
+                expect(page.get_by_role("heading", name="Код для новой кассы", exact=True)).to_be_visible()
+                expect(page.get_by_text("Касса сама найдёт сервер точки.", exact=False).first).to_be_visible()
+                desk = page.get_by_role("row").filter(has=page.get_by_text("Касса 1", exact=True))
+                expect(desk.get_by_text("Подключена", exact=True)).to_be_visible()
+                assert desk.get_by_role("button", name="Отключить", exact=True).count() == 1
+                assert page.get_by_role("button", name="Добавить кассу", exact=True).count() == 1
+                page.screenshot(path=str(output / (story + "-" + str(width) + ".png")), full_page=True)
             if "analyst" in story:
                 assert page.get_by_role("button", name="Подключить киоск", exact=True).count() == 0
                 assert page.get_by_role("button", name="Восстановить пароль кухни", exact=True).count() == 0
                 assert page.get_by_role("button", name="Подключить экран", exact=True).count() == 0
+                assert page.get_by_role("button", name="Добавить кассу", exact=True).count() == 0
             if "devices--manager" in story:
                 edge = page.get_by_role("row").filter(has=page.get_by_text("Касса Abay Plaza", exact=True))
                 assert edge.get_by_role("button", name="Отключить", exact=True).count() == 0

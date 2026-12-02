@@ -719,6 +719,9 @@ const reasons: Record<string, string> = {
     'Киоски на нескольких точках пока не включены на сервере. Сообщите владельцу.',
   KIOSK_BRANCH_PRIMARY: 'На основной точке киоски включены всегда.',
   KIOSK_BRANCH_VERSION: 'Настройку уже изменили. Список обновлён - проверьте и повторите.',
+  // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
+  EDGE_UPDATE_REQUIRED:
+    'Сервер точки нужно обновить. После обновления код для кассы можно будет получить здесь же.',
 };
 export const reasonMessage = (reason: string | undefined) =>
   reason === undefined ? undefined : reasons[reason];

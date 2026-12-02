@@ -306,3 +306,96 @@ test('a waiting kiosk says what to do on the iPad; an expired one asks for new d
   assert.match(deviceConnection(d).detail, /ipad-k7m2q9/);
   assert.equal(deviceConnection(d, Date.now() + 120_000).label, 'Данные для iPad истекли');
 });
+test('«Добавить кассу»: a desk code is sent as mode pos, kept in memory and leaves once the desk paired', async () => {
+  const branch = randomUUID(),
+    device = randomUUID(),
+    command = randomUUID(),
+    expires_at = new Date(Date.now() + 600_000).toISOString(),
+    sent = [];
+  let state = 'applied';
+  const model = new DevicesModel(
+    async (path, req) => {
+      if (req) {
+        sent.push({ path, body: req.body });
+        return {
+          device_id: device,
+          command_id: command,
+          code: 'abcd-'.repeat(7) + 'abcd',
+          expires_at,
+        };
+      }
+      return {
+        ...snapshot(branch),
+        pairing_enabled: true,
+        devices: [
+          {
+            id: device,
+            name: 'Касса 2',
+            kind: 'pos',
+            status: state === 'paired' ? 'active' : 'pending',
+            mode: 'pos',
+            command_id: command,
+            command_action: 'pair',
+            command_state: state,
+            code_expires_at: expires_at,
+          },
+        ],
+      };
+    },
+    () => {},
+  );
+  await model.load(randomUUID(), branch);
+  assert.equal(await model.issueDesk('Касса 2'), true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, `branches/${branch}/devices/pairing-codes`);
+  assert.equal(sent[0].body.mode, 'pos');
+  assert.equal(sent[0].body.name, 'Касса 2');
+  assert.ok(sent[0].body.reason.length >= 3);
+  assert.equal(model.code.purpose, 'pos');
+  assert.equal(model.code.code, 'abcd-'.repeat(7) + 'abcd');
+  state = 'paired';
+  await model.load(model.actor, branch);
+  assert.equal(model.code, null, 'the desk entered the code: it is no longer shown');
+});
+test('a desk reads as «Касса» with the point server named plainly; an old server asks for an update', async () => {
+  const { deviceConnection } = await import('../../apps/backoffice/dist/devices-model.js');
+  const { message } = await import('../../apps/backoffice/dist/api.js');
+  const now = Date.now(),
+    recent = new Date(now).toISOString(),
+    desk = {
+      kind: 'pos',
+      mode: 'pos',
+      status: 'pending',
+      paired_at: null,
+      edge_last_seen_at: recent,
+      command_action: 'pair',
+      command_state: 'delivered',
+      code_expires_at: new Date(now + 60_000).toISOString(),
+    };
+  assert.equal(deviceStatus(desk, now), 'Ждём сервер точки');
+  assert.equal(deviceStatus({ ...desk, command_state: 'applied' }, now), 'Введите код на кассе');
+  assert.equal(
+    deviceStatus({ ...desk, command_state: 'applied', code_expires_at: recent }, now + 1),
+    'Код истёк',
+  );
+  assert.equal(deviceConnection({ ...desk, command_state: 'rejected' }, now).tone, 'warning');
+  const paired = { ...desk, status: 'active', paired_at: recent, command_state: 'paired' };
+  assert.equal(deviceStatus(paired, now), 'Подключена');
+  assert.deepEqual(
+    [deviceConnection(paired, now).label, deviceConnection(paired, now).tone],
+    ['Подключена', 'good'],
+  );
+  assert.equal(
+    deviceConnection({ ...paired, edge_last_seen_at: null }, now).label,
+    'Состояние неизвестно',
+  );
+  const revoking = { ...paired, command_action: 'revoke', command_state: 'delivered' };
+  assert.equal(deviceStatus(revoking, now), 'Отключение ждёт сервер точки');
+  assert.match(deviceConnection(revoking, now).detail, /Сервер точки/);
+  assert.equal(deviceStatus({ ...paired, status: 'revoked' }, now), 'Отключена');
+  assert.equal(deviceConnection({ ...paired, status: 'revoked' }, now).label, 'Доступ отключён');
+  assert.match(
+    message(new ApiError('CONFLICT', 409, 'EDGE_UPDATE_REQUIRED')),
+    /^Сервер точки нужно обновить/,
+  );
+});

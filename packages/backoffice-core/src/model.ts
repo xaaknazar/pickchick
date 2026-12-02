@@ -73,6 +73,8 @@ export const BackofficeErrorReasonSchema = z.enum([
   'KIOSK_MULTI_BRANCH_DISABLED',
   'KIOSK_BRANCH_PRIMARY',
   'KIOSK_BRANCH_VERSION',
+  // «Добавить кассу» (DeviceAccessError in device-registry.ts, owner 02.12.2026).
+  'EDGE_UPDATE_REQUIRED',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {
