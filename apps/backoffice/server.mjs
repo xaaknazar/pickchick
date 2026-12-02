@@ -505,6 +505,8 @@ const assets = new Map([
     'inventory',
     'inventory-model',
     'devices-model',
+    // «Установить основную кассу» (owner 02.12.2026).
+    'point-install-model',
     'components/DeviceAccessView',
     'kiosk-incidents-model',
     'components/KioskIncidentsView',
