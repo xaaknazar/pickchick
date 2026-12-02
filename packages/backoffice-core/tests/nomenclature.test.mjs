@@ -14,9 +14,14 @@ import {
   grantBackoffice,
   scaled,
 } from '../dist/index.js';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
+  TOLERATED_PENDING,
   applyIikoExport,
   decimal,
+  deployNomenclature,
+  migrateNomenclature,
   prepareIikoExport,
   tiyn,
 } from '../../../infra/staging/nomenclature-owner.mjs';
@@ -199,6 +204,99 @@ test('grants: SELECT only, reset of the 084 relations', () => {
   assert.doesNotMatch(on, /INSERT|UPDATE|DELETE/);
   assert.doesNotMatch(off, /GRANT/);
   assert.throws(() => backofficeNomenclatureGrants('bad role', { enabled: true }));
+});
+
+// The cloud ledger of 02.12.2026: everything up to 082 except 078; 083 and 084 not yet.
+const MIGRATIONS = fileURLToPath(new URL('../../../db/cloud/migrations/', import.meta.url));
+function ledger(missing) {
+  const files = readdirSync(MIGRATIONS)
+    .filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n))
+    .sort();
+  const rows = files
+    .filter((n) => n < '085' && !missing.includes(n))
+    .map((version) => ({
+      version,
+      scope: 'cloud',
+      checksum: createHash('sha256')
+        .update(readFileSync(MIGRATIONS + version, 'utf8'))
+        .digest('hex'),
+    }));
+  const queries = [];
+  const client = {
+    queries,
+    async query(sql, params) {
+      if (/^SELECT version,checksum,scope FROM schema_migrations/.test(sql)) return { rows };
+      if (/^SELECT version FROM schema_migrations/.test(sql))
+        return { rows: rows.map(({ version }) => ({ version })) };
+      queries.push(params ? params[0] : sql.slice(0, 40));
+      return { rows: [] };
+    },
+  };
+  return client;
+}
+const PROD = [
+  '078_cloud_app_splash.sql',
+  '083_cloud_webkassa_receipts.sql',
+  '084_cloud_backoffice_nomenclature.sql',
+];
+
+test('deploy-084: tolerates only 078/083 pending; applies 084, or 083 then 084 on request', async () => {
+  assert.deepEqual(TOLERATED_PENDING, PROD.slice(0, 2));
+  const only = ledger(PROD);
+  const result = await deployNomenclature(only, {
+    directory: MIGRATIONS,
+    migrate: migrateNomenclature,
+    inspect: true,
+  });
+  assert.deepEqual(result.applied, ['084_cloud_backoffice_nomenclature.sql']);
+  assert.deepEqual(
+    only.queries.filter((q) => /^\d{3}_/.test(q)),
+    ['084_cloud_backoffice_nomenclature.sql'],
+  );
+  const both = ledger(PROD);
+  const ordered = await deployNomenclature(both, {
+    directory: MIGRATIONS,
+    migrate: migrateNomenclature,
+    inspect: false,
+    with083: true,
+  });
+  assert.deepEqual(ordered.applied, PROD.slice(1));
+  assert.deepEqual(
+    both.queries.filter((q) => /^\d{3}_/.test(q)),
+    PROD.slice(1),
+  );
+  // Nothing pending but 084: the same; --with-083 then has nothing to apply and refuses.
+  assert.deepEqual(await migrateNomenclature(ledger(PROD.slice(2)), MIGRATIONS), [
+    '084_cloud_backoffice_nomenclature.sql',
+  ]);
+  await assert.rejects(
+    migrateNomenclature(ledger(PROD.slice(2)), MIGRATIONS, { with083: true }),
+    /083 is not pending/,
+  );
+  // Another pending migration, a changed file or an applied 084 are refused before any write.
+  for (const [missing, error] of [
+    [[...PROD, '081_cloud_kiosk_branch_settings.sql'], /Unexpected pending migrations/],
+  ]) {
+    const client = ledger(missing);
+    await assert.rejects(migrateNomenclature(client, MIGRATIONS), error);
+    assert.deepEqual(client.queries, []);
+  }
+  const changed = ledger(PROD);
+  const original = changed.query;
+  changed.query = async (sql, params) => {
+    const answer = await original(sql, params);
+    if (/^SELECT version,checksum/.test(sql))
+      answer.rows[3] = { ...answer.rows[3], checksum: '0'.repeat(64) };
+    return answer;
+  };
+  await assert.rejects(migrateNomenclature(changed, MIGRATIONS), /Changed migration/);
+  await assert.rejects(
+    deployNomenclature(ledger(PROD.slice(0, 2)), {
+      directory: MIGRATIONS,
+      migrate: migrateNomenclature,
+    }),
+    /Already deployed/,
+  );
 });
 
 test('import on PostgreSQL: rows, a repeat changes nothing, a removed version goes', () =>

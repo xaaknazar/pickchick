@@ -2,16 +2,17 @@
  * «Номенклатура и техкарты» (owner 30.11.2026 and 01.12.2026: accounting exactly as iiko keeps
  * it; docs/operations/backoffice-nomenclature.md): the guarded owner steps of cloud 084.
  *
- *   node infra/staging/nomenclature-owner.mjs inspect-084
- *   node infra/staging/nomenclature-owner.mjs deploy-084
+ *   node infra/staging/nomenclature-owner.mjs inspect-084 [--with-083]
+ *   node infra/staging/nomenclature-owner.mjs deploy-084 [--with-083]
  *   node infra/staging/nomenclature-owner.mjs grants <on|off>
  *   node infra/staging/nomenclature-owner.mjs import <export.json> --organization <uuid>
  *   node infra/staging/nomenclature-owner.mjs import <export.json> --organization <uuid> --apply --expect <plan sha256>
  *
  * Run inside the candidate API image as the cloud owner (CLOUD_DATABASE_URL of pickchick_owner on
  * pickchick_cloud), in ONE transaction each.
- * - deploy-084: the migration ledger must hold every file before 084 byte for byte (migrate()
- *   refuses anything else), then 084 alone with its ledger row, then the grants with the flag off.
+ * - deploy-084: every applied migration must match its file byte for byte, and nothing but 084 and
+ *   the tolerated 078/083 (TOLERATED_PENDING) may be pending; then 084 with its ledger row (083
+ *   before it with --with-083), then the grants with the flag off.
  *   inspect-084 does the same and rolls back.
  * - grants on|off: SELECT of the API role on the 084 relations (backoffice-nomenclature-grants.mjs).
  * - import: the iiko export (the JSON written by the nomenclature page of iikoWeb, see the doc) is
@@ -497,17 +498,64 @@ export async function applyIikoExport(client, organization, prepared, meta) {
   return { import_id: id, removed_charts: removed, ...prepared.counts };
 }
 
-/** deploy-084: exactly 084 on an exact ledger, then the grants with the flag off. */
-export async function deployNomenclature(client, { directory, migrate, inspect }) {
+/**
+ * Migrations of other workstreams that the cloud ledger of 02.12.2026 does not hold yet: 078 (app
+ * splash, behind its flag; already out of order, after 079-082 went in) and 083 (Webkassa receipts
+ * of the cloud worker, not running yet). deploy-084 leaves them pending, or applies 083 first with
+ * --with-083 so the ledger stays in order; any other pending migration is refused.
+ */
+export const TOLERATED_PENDING = Object.freeze([
+  '078_cloud_app_splash.sql',
+  '083_cloud_webkassa_receipts.sql',
+]);
+const WEBKASSA_083 = '083_cloud_webkassa_receipts.sql';
+
+/** deploy-084: 084 (and 083 with --with-083) on an exact ledger, then the grants with the flag off. */
+export async function deployNomenclature(client, { directory, migrate, inspect, with083 = false }) {
   const before = (
     await client.query('SELECT version FROM schema_migrations ORDER BY version')
   ).rows.map((r) => r.version);
   guard(!before.includes(MIGRATION), 'Already deployed');
   guard(before.at(-1) < MIGRATION, 'Unexpected migration ledger');
-  const applied = await migrate(client, directory);
-  guard(applied.length === 1 && applied[0] === MIGRATION, 'Unexpected pending migrations');
+  const applied = await migrate(client, directory, { with083 });
+  guard(applied.at(-1) === MIGRATION, 'Unexpected pending migrations');
   await client.query(backofficeNomenclatureGrants('pickchick_app', { enabled: false }));
   return { inspect, applied, relations: BACKOFFICE_NOMENCLATURE_RELATIONS };
+}
+
+/**
+ * Ledger-exact migrate() for 084 on the owner's open transaction (the pool's own is not used):
+ * every applied file byte for byte, pending only 084 and the tolerated ones; applies 083 (when
+ * asked and pending) and 084 in order, each recorded with its checksum.
+ */
+export async function migrateNomenclature(client, directory, { with083 = false } = {}) {
+  const { readdir } = await import('node:fs/promises');
+  const files = (await readdir(directory)).filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n)).sort();
+  const rows = (await client.query('SELECT version,checksum,scope FROM schema_migrations')).rows;
+  const source = (name) => readFile(new URL(name, `file://${directory}/`), 'utf8');
+  const sha = (text) => createHash('sha256').update(text).digest('hex');
+  for (const r of rows) {
+    guard(r.scope === 'cloud' && files.includes(r.version), 'Unexpected migration ledger');
+    guard(sha(await source(r.version)) === r.checksum, `Changed migration: ${r.version}`);
+  }
+  const pending = files.filter((f) => !rows.some((r) => r.version === f));
+  guard(
+    pending.at(-1) === MIGRATION &&
+      pending.slice(0, -1).every((f) => TOLERATED_PENDING.includes(f)),
+    'Unexpected pending migrations',
+  );
+  const order = [...(with083 && pending.includes(WEBKASSA_083) ? [WEBKASSA_083] : []), MIGRATION];
+  guard(!with083 || order.length === 2, 'Migration 083 is not pending');
+  for (const name of order) {
+    const sql = await source(name);
+    await client.query(sql);
+    await client.query('INSERT INTO schema_migrations(version,checksum,scope) VALUES($1,$2,$3)', [
+      name,
+      sha(sql),
+      'cloud',
+    ]);
+  }
+  return order;
 }
 
 function parseArguments(argv) {
@@ -516,7 +564,13 @@ function parseArguments(argv) {
     const at = rest.indexOf(name);
     return at >= 0 ? rest[at + 1] : undefined;
   };
-  if (command === 'inspect-084' || command === 'deploy-084') return { command };
+  if (command === 'inspect-084' || command === 'deploy-084') {
+    guard(
+      rest.every((arg) => arg === '--with-083'),
+      `${command} takes only --with-083`,
+    );
+    return { command, with083: rest.includes('--with-083') };
+  }
   if (command === 'grants') {
     guard(['on', 'off'].includes(rest[0]), 'grants takes on or off');
     return { command, enabled: rest[0] === 'on' };
@@ -531,31 +585,6 @@ function parseArguments(argv) {
     return { command, file: rest[0], organization, apply, expect };
   }
   throw new NomenclatureGuardError('Unknown command');
-}
-
-/** Ledger-exact migrate() of 084 on the owner's open transaction (the pool's own is not used). */
-async function migrateOne(client, directory) {
-  const { readdir } = await import('node:fs/promises');
-  const files = (await readdir(directory)).filter((n) => /^\d{3}_[a-z_]+\.sql$/.test(n)).sort();
-  const rows = (await client.query('SELECT version,checksum,scope FROM schema_migrations')).rows;
-  const sha = async (name) =>
-    createHash('sha256')
-      .update(await readFile(new URL(name, `file://${directory}/`), 'utf8'))
-      .digest('hex');
-  for (const r of rows) {
-    guard(r.scope === 'cloud' && files.includes(r.version), 'Unexpected migration ledger');
-    guard((await sha(r.version)) === r.checksum, `Changed migration: ${r.version}`);
-  }
-  const pending = files.filter((f) => !rows.some((r) => r.version === f));
-  guard(pending.length === 1 && pending[0] === MIGRATION, 'Unexpected pending migrations');
-  const sql = await readFile(new URL(MIGRATION, `file://${directory}/`), 'utf8');
-  await client.query(sql);
-  await client.query('INSERT INTO schema_migrations(version,checksum,scope) VALUES($1,$2,$3)', [
-    MIGRATION,
-    createHash('sha256').update(sql).digest('hex'),
-    'cloud',
-  ]);
-  return [MIGRATION];
 }
 
 async function main(argv) {
@@ -608,8 +637,9 @@ async function main(argv) {
     } else
       result = await deployNomenclature(c, {
         directory,
-        migrate: migrateOne,
+        migrate: migrateNomenclature,
         inspect: args.command === 'inspect-084',
+        with083: args.with083,
       });
     await c.query(args.command === 'inspect-084' ? 'ROLLBACK' : 'COMMIT');
     console.log(JSON.stringify(result));
