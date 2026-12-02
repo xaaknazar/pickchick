@@ -1819,6 +1819,20 @@ test('PowerShell: the LAN script functions against synthetic gateways; their fil
         'gateway-keys.json',
         { format: 'clients', clients: { kitchen: 1, display: 0, pos: 1 }, anyAddress: true },
       ],
+      // -PosPairing On, then Off (02.12.2026): pairing only with every address; Off keeps it.
+      [
+        'gateway-pairing.json',
+        {
+          format: 'clients',
+          clients: { kitchen: 1, display: 1, pos: 2 },
+          anyAddress: true,
+          posPairing: true,
+        },
+      ],
+      [
+        'gateway-paired-off.json',
+        { format: 'clients', clients: { kitchen: 1, display: 1, pos: 2 }, anyAddress: true },
+      ],
     ]) {
       const check = spawnSync(process.execPath, [gateway, '--check', join(out, file)], {
         encoding: 'utf8',
@@ -1829,6 +1843,7 @@ test('PowerShell: the LAN script functions against synthetic gateways; their fil
       assert.equal(summary.format, expected.format);
       assert.deepEqual(summary.clients, expected.clients);
       assert.equal(summary.anyAddress, expected.anyAddress, file);
+      assert.equal(summary.posPairing, expected.posPairing, file);
     }
     // The key the script makes is hashed the same way by the script and by the gateway.
     const made = JSON.parse(await readFile(join(out, 'lan-key.json'), 'utf8'));
@@ -1858,6 +1873,18 @@ test('PowerShell: the LAN script functions against synthetic gateways; their fil
     });
     assert.equal(posConfigs['pos-kept.json'].printer.deviceName, 'Old queue');
     assert.equal(posConfigs['pos-fresh.json'].printer.deviceName, 'Receipt 80');
+    // A desk linked by a back-office code (POS 0.6.6, ADR-0020): the script keeps `lanKey: true`
+    // and the desk still starts. pos-desktop learns the key in 0.6.6; before that merge its
+    // validateConfig refuses the key, so the start check waits for it.
+    const linked = JSON.parse(await readFile(join(out, 'pos-lankey.json'), 'utf8'));
+    assert.equal(linked.lanKey, true);
+    assert.equal(linked.terminalId, '10000000-0000-4000-8000-000000000011');
+    if (
+      (
+        await readFile(new URL('../../apps/pos-desktop/protocol.mjs', import.meta.url), 'utf8')
+      ).includes("'lanKey'")
+    )
+      assert.equal(validatePos(linked).lanKey, true);
     // kitchen-desktop as packaged: security.mjs next to the kitchen gateway it copies at build.
     const desktop = join(directory, 'kitchen-desktop');
     await mkdir(desktop);
