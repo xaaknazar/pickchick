@@ -2074,6 +2074,83 @@ button:focus-visible {
   color: rgba(255, 255, 255, 0.55);
   text-align: center;
 }
+.install {
+  justify-content: safe center;
+}
+.install-keypad[hidden] {
+  display: none;
+}
+.install-point .install-again {
+  display: block;
+  margin: 12px auto 0;
+}
+/* «Установка основной кассы»: 31 symbols of the back-office alphabet + ⌫ + Стереть = 10 x 4. */
+.install-keypad {
+  grid-template-columns: repeat(10, 64px);
+  gap: 10px;
+}
+.install-keypad .pairing-key {
+  height: 62px;
+  font-size: 24px;
+}
+.install-keypad .pairing-key-wide {
+  grid-column: span 4;
+  font-size: 20px;
+}
+.install-keypad .pairing-key-wide:last-child {
+  grid-column: span 5;
+}
+.pairing-link {
+  margin-top: 18px;
+  min-height: 56px;
+  padding: 0 24px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 18px;
+  background: transparent;
+  color: #fff;
+  font-family: Montserrat, sans-serif;
+  font-weight: 700;
+  font-size: 18px;
+  cursor: pointer;
+}
+.pairing-link:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+.pairing-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.install-point {
+  margin-top: 16px;
+  width: 100%;
+  padding: 18px 22px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.12);
+  text-align: left;
+}
+.install-point-name {
+  font-family: Montserrat, sans-serif;
+  font-weight: 800;
+  font-size: 26px;
+}
+.install-registers {
+  margin: 10px 0 0;
+  padding-left: 22px;
+  font-size: 18px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.85);
+}
+.install-note {
+  margin: 12px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #ffd2a8;
+}
+.install-point .install-go {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+}
 @media (max-height: 900px) {
   .pairing-logo {
     width: 76px;
@@ -2104,11 +2181,27 @@ button:focus-visible {
   .pairing-footer {
     margin-top: 16px;
   }
+  .install-keypad {
+    grid-template-columns: repeat(10, 56px);
+    gap: 8px;
+  }
+  .install-keypad .pairing-key {
+    height: 50px;
+    font-size: 20px;
+  }
+  .pairing-link {
+    margin-top: 10px;
+    min-height: 48px;
+  }
 }
 @media (max-width: 700px) {
-  .pairing-keypad {
+  .pairing-keypad,
+  .install-keypad {
     grid-template-columns: repeat(8, minmax(0, 1fr));
     width: 100%;
+  }
+  .install-keypad {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
   }
   .pairing-code {
     font-size: 16px;

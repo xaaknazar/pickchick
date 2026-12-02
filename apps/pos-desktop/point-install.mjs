@@ -59,6 +59,8 @@ export const POINT_INSTALL_MESSAGES = Object.freeze({
   RATE_LIMITED: 'Слишком много попыток. Подождите 10 минут и повторите.',
   UNAVAILABLE: 'Облако PickChick сейчас не отвечает. Повторите через несколько минут.',
   INVALID_REQUEST: 'Код введён не полностью. Проверьте 10 знаков из бэк-офиса.',
+  NOT_READY:
+    'Точка найдена. Установка сервера с кассы появится в следующей версии PickChick POS; код пока не расходуется.',
 });
 
 async function call(fetchImpl, origin, path, init) {

@@ -22,8 +22,11 @@ const element = (tag, className, text) => {
   return node;
 };
 
-/** Draws the screen into `root`. `api` is the preload's pickchickPosPairing. */
-export function showPairing(root, config, api = globalThis.pickchickPosPairing) {
+/**
+ * Draws the screen into `root`. `api` is the preload's pickchickPosPairing. `openInstall`, when
+ * given, opens «Установка основной кассы» (install-view.js) for the first register of a point.
+ */
+export function showPairing(root, config, api = globalThis.pickchickPosPairing, openInstall) {
   let digits = '',
     busy = false,
     done = false,
@@ -155,7 +158,14 @@ export function showPairing(root, config, api = globalThis.pickchickPosPairing) 
     if (!done) input.focus();
   });
   form.append(input, keypad, status, submit);
-  screen.append(logo, title, hint, form, footer);
+  screen.append(logo, title, hint, form);
+  if (typeof openInstall === 'function') {
+    const main = element('button', 'pairing-link', 'Это основная касса точки (сервер)');
+    main.type = 'button';
+    main.addEventListener('click', () => !busy && !done && openInstall());
+    screen.append(main);
+  }
+  screen.append(footer);
   root.replaceChildren(screen);
   sync();
   input.focus();

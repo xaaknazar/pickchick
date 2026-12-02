@@ -24,6 +24,13 @@ import {
 } from './customer-display.mjs';
 import { createJournalStore, journalsSettled } from './journal.mjs';
 import { linkDesk, PAIRING_MESSAGES, PairingError, readLanKey } from './lan-pairing.mjs';
+import {
+  checkInternet,
+  cloudOrigin,
+  inspectPoint,
+  POINT_INSTALL_MESSAGES,
+  PointInstallError,
+} from './point-install.mjs';
 import { createPrinter } from './printer.mjs';
 import {
   APP_URL,
@@ -450,6 +457,65 @@ else {
           return refuse(error.code, error.retryAfter);
         } finally {
           linking = false;
+        }
+      });
+      // «Установить основную кассу» (point-install.mjs): own channel, only while unlinked. The
+      // cloud is the one this build updates from; the code is never logged.
+      let inspecting = false;
+      ipcMain.handle('pickchick-pos:point-install-v1', async (event, message) => {
+        if (
+          !window ||
+          window.isDestroyed() ||
+          event.sender !== window.webContents ||
+          event.senderFrame !== window.webContents.mainFrame ||
+          event.senderFrame.url !== APP_URL
+        )
+          throw new Error('POINT_INSTALL_UNAVAILABLE');
+        const refuse = (code) => ({
+          ok: false,
+          code,
+          message: POINT_INSTALL_MESSAGES[code] ?? POINT_INSTALL_MESSAGES.UNAVAILABLE,
+        });
+        if (!pairing) return refuse('UNAVAILABLE');
+        if (
+          !message ||
+          typeof message !== 'object' ||
+          Array.isArray(message) ||
+          Object.keys(message).length !== 2 ||
+          !['inspect', 'install'].includes(message.operation) ||
+          typeof message.code !== 'string' ||
+          message.code.length > 40
+        )
+          return refuse('INVALID_REQUEST');
+        // The server installer comes with the next step of the plan (point-server-install.md).
+        if (message.operation === 'install') return refuse('NOT_READY');
+        if (inspecting) return refuse('UNAVAILABLE');
+        inspecting = true;
+        try {
+          let origin = null;
+          try {
+            origin = cloudOrigin(
+              JSON.parse(
+                await readFile(
+                  fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+                  'utf8',
+                ),
+              ).feed,
+            );
+          } catch {
+            origin = null;
+          }
+          if (!origin) return refuse('UNAVAILABLE');
+          const fetchImpl = (url, init) => net.fetch(url, init);
+          if (!(await checkInternet({ fetch: fetchImpl, origin }))) return refuse('OFFLINE');
+          return {
+            ok: true,
+            point: await inspectPoint({ fetch: fetchImpl, origin, code: message.code }),
+          };
+        } catch (error) {
+          return refuse(error instanceof PointInstallError ? error.code : 'UNAVAILABLE');
+        } finally {
+          inspecting = false;
         }
       });
       // Customer display (second screen): own session, fixed assets only, no edge.

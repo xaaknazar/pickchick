@@ -102,3 +102,37 @@ test('internet check: any answer below 500 from the cloud', async () => {
     false,
   );
 });
+
+test('the main-register screen keeps only the back-office alphabet and shows the code as XXXXX-XXXXX', async () => {
+  const { INSTALL_ALPHABET, formatInstallCode, installCodeSymbols } = await import(
+    pathToFileURL(desktopFile('../pos/src/v2/install-view.js')).href
+  );
+  assert.equal(INSTALL_ALPHABET.length, 31);
+  assert.doesNotMatch(INSTALL_ALPHABET, /[01IOL]/);
+  assert.equal(installCodeSymbols(' k7m2q-9xrtp '), 'K7M2Q9XRTP');
+  assert.equal(installCodeSymbols('O0I1L-K7M2Q9XRTPZZ'), 'K7M2Q9XRTP');
+  assert.equal(formatInstallCode('K7M2Q9XRTP'), 'K7M2Q-9XRTP');
+  assert.equal(formatInstallCode('K7M2'), 'K7M2');
+  assert.equal(normalizeInstallCode(formatInstallCode('K7M2Q9XRTP')), 'K7M2Q9XRTP');
+  assert.equal(codeKind(formatInstallCode('K7M2Q9XRTP')), 'main');
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(desktopFile('../pos/src/v2/install-view.js'), 'utf8');
+  assert.doesNotMatch(source, /тест|TEST/i);
+  assert.doesNotMatch(
+    source,
+    /fetch\(|XMLHttpRequest|innerHTML/,
+    'the page only hands the code to main',
+  );
+});
+
+test('the install screen ships with the POS and main answers it on its own channel', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { V2_ASSETS } = await import(pathToFileURL(desktopFile('v2-assets.mjs')).href);
+  assert.ok(V2_ASSETS.some(([name]) => name === 'v2/install-view.js'));
+  const builder = await readFile(desktopFile('electron-builder.yml'), 'utf8');
+  assert.match(builder, /^\s*- point-install\.mjs$/m);
+  const preload = await readFile(desktopFile('preload.cjs'), 'utf8');
+  assert.match(preload, /pickchickPosInstall/);
+  assert.match(preload, /pickchick-pos:point-install-v1/);
+  assert.match(preload, /pickchickPosPairing/, 'the desk pairing bridge stays');
+});

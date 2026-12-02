@@ -92,3 +92,18 @@ contextBridge.exposeInMainWorld('pickchickPosPairing', {
       code: typeof code === 'string' ? code.slice(0, 64) : '',
     }),
 });
+
+// «Установить основную кассу» (owner 02.12.2026, point-install.mjs): its own channel, only the
+// typed 10-symbol code crosses, as text. Main answers {ok:true, point} or {ok:false, code, message}.
+contextBridge.exposeInMainWorld('pickchickPosInstall', {
+  inspect: (code) =>
+    ipcRenderer.invoke('pickchick-pos:point-install-v1', {
+      operation: 'inspect',
+      code: typeof code === 'string' ? code.slice(0, 40) : '',
+    }),
+  install: (code) =>
+    ipcRenderer.invoke('pickchick-pos:point-install-v1', {
+      operation: 'install',
+      code: typeof code === 'string' ? code.slice(0, 40) : '',
+    }),
+});
