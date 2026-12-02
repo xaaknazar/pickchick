@@ -3,7 +3,7 @@
  * point becomes its server. The owner types the 10-symbol code from the back office into the same
  * field as a desk code; this module, in main only, checks the internet, asks the cloud which point
  * the code opens (POST /v1/point-install/inspect, the code stays open) and later hands the code to
- * the elevated server installer, which claims it. A 32-hex desk code never comes here: it goes to
+ * the elevated server installer (point-kit.mjs), which claims it. A 32-hex desk code never comes here: it goes to
  * lan-pairing.mjs unchanged.
  *
  * Nothing here trusts the network answer beyond its shape: names are cut to display length and
@@ -60,7 +60,9 @@ export const POINT_INSTALL_MESSAGES = Object.freeze({
   UNAVAILABLE: 'Облако PickChick сейчас не отвечает. Повторите через несколько минут.',
   INVALID_REQUEST: 'Код введён не полностью. Проверьте 10 знаков из бэк-офиса.',
   NOT_READY:
-    'Точка найдена. Установка сервера с кассы появится в следующей версии PickChick POS; код пока не расходуется.',
+    'Установка сервера работает только в установленной программе PickChick POS на Windows; код не расходуется.',
+  HAS_SERVER:
+    'У этой точки уже есть основная касса. Для этого компьютера получите в бэк-офисе код «Добавить кассу».',
 });
 
 async function call(fetchImpl, origin, path, init) {

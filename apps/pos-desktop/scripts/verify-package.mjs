@@ -73,6 +73,7 @@ const expectedInputs = [
     'customer-preload.cjs',
     'lan-pairing.mjs',
     'point-install.mjs',
+    'point-kit.mjs',
     'package.json',
     'package-lock.json',
     'electron-builder.yml',
@@ -119,6 +120,7 @@ assert.deepEqual(
     '/customer-preload.cjs',
     '/lan-pairing.mjs',
     '/point-install.mjs',
+    '/point-kit.mjs',
     '/package.json',
     '/renderer',
     '/renderer/asset-manifest.json',
@@ -148,6 +150,7 @@ for (const name of [
   'customer-preload.cjs',
   'lan-pairing.mjs',
   'point-install.mjs',
+  'point-kit.mjs',
 ])
   assert.equal(
     hash(readEntry(name)),

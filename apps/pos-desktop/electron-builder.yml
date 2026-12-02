@@ -23,6 +23,7 @@ files:
   - customer-preload.cjs
   - lan-pairing.mjs
   - point-install.mjs
+  - point-kit.mjs
   - renderer/index.html
   - renderer/styles.css
   - renderer/logo.png

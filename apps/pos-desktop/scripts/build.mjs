@@ -53,6 +53,7 @@ for (const path of [
     'customer-preload.cjs',
     'lan-pairing.mjs',
     'point-install.mjs',
+    'point-kit.mjs',
     'package.json',
     'package-lock.json',
     'electron-builder.yml',

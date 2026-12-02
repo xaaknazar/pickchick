@@ -9,7 +9,7 @@ import {
   ipcMain,
   net,
 } from 'electron';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { clearInterval, setInterval } from 'node:timers';
@@ -29,8 +29,10 @@ import {
   cloudOrigin,
   inspectPoint,
   POINT_INSTALL_MESSAGES,
+  normalizeInstallCode,
   PointInstallError,
 } from './point-install.mjs';
+import { createPointInstall, POINT_KIT_STEPS } from './point-kit.mjs';
 import { createPrinter } from './printer.mjs';
 import {
   APP_URL,
@@ -41,7 +43,7 @@ import {
   validateConfig,
 } from './protocol.mjs';
 import { watchRenderer } from './renderer-recovery.mjs';
-import { createUpdater, readFeed } from './updater.mjs';
+import { createUpdater, readFeed, validateFeed } from './updater.mjs';
 
 // This origin and profile are part of the existing POS journal's storage identity.
 // They must not depend on the app version, installation path, or a random port.
@@ -404,6 +406,16 @@ else {
       // the server, checks its proof, pairs, writes config.json and reloads into the PIN login.
       let linking = false;
       let retryUntil = 0;
+      const openLinked = (linked) => {
+        config = linked.config;
+        lanKey = linked.lanKey;
+        pairing = false;
+        handler = protocolHandler();
+        // The renderer shows the success, then the desk opens its PIN login.
+        setTimeout(() => {
+          if (window && !window.isDestroyed()) void window.loadURL(APP_URL).catch(() => {});
+        }, 1500);
+      };
       ipcMain.handle('pickchick-pos:pairing-v1', async (event, message) => {
         if (
           !window ||
@@ -442,14 +454,7 @@ else {
             code: message.code,
             validate: validateConfig,
           });
-          config = linked.config;
-          lanKey = linked.lanKey;
-          pairing = false;
-          handler = protocolHandler();
-          // The renderer shows the success, then the desk opens its PIN login.
-          setTimeout(() => {
-            if (window && !window.isDestroyed()) void window.loadURL(APP_URL).catch(() => {});
-          }, 1500);
+          openLinked(linked);
           return { ok: true, name: linked.name };
         } catch (error) {
           if (!(error instanceof PairingError)) return refuse('SERVER_ERROR');
@@ -462,6 +467,62 @@ else {
       // «Установить основную кассу» (point-install.mjs): own channel, only while unlinked. The
       // cloud is the one this build updates from; the code is never logged.
       let inspecting = false;
+      const installFeed = await readFile(
+        fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+        'utf8',
+      )
+        .then(
+          (text) => validateFeed(JSON.parse(text).feed),
+          () => null,
+        )
+        .catch(() => null);
+      const installOrigin = installFeed ? cloudOrigin(installFeed) : null;
+      const pointInstall =
+        installFeed && installOrigin && process.platform === 'win32'
+          ? createPointInstall({
+              fetch: (url, init) => net.fetch(url, init),
+              feed: installFeed,
+              origin: installOrigin,
+              staging: join(profile, 'point-kit'),
+              whoami: () =>
+                new Promise((resolve, reject) =>
+                  execFile(
+                    join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'),
+                    ['/user', '/fo', 'csv', '/nh'],
+                    { windowsHide: true, timeout: 10_000 },
+                    (error, stdout) => (error ? reject(error) : resolve(stdout)),
+                  ),
+                ),
+              elevate: (args) =>
+                new Promise((resolve) => {
+                  const child = spawn(
+                    join(
+                      process.env.SystemRoot ?? 'C:\\Windows',
+                      'System32',
+                      'WindowsPowerShell',
+                      'v1.0',
+                      'powershell.exe',
+                    ),
+                    args,
+                    { windowsHide: true, stdio: 'ignore' },
+                  );
+                  child.once('error', () => resolve(1));
+                  child.once('exit', (code) => resolve(code ?? 1));
+                }),
+              // This desk on its own server: over 127.0.0.1, whatever address the router gives.
+              link: async (code) => {
+                if (!pairing) return;
+                const linked = await linkDesk({
+                  profile,
+                  configPath,
+                  code,
+                  validate: validateConfig,
+                  hosts: ['127.0.0.1'],
+                });
+                openLinked(linked);
+              },
+            })
+          : null;
       ipcMain.handle('pickchick-pos:point-install-v1', async (event, message) => {
         if (
           !window ||
@@ -482,13 +543,27 @@ else {
           typeof message !== 'object' ||
           Array.isArray(message) ||
           Object.keys(message).length !== 2 ||
-          !['inspect', 'install'].includes(message.operation) ||
+          !['inspect', 'install', 'status'].includes(message.operation) ||
           typeof message.code !== 'string' ||
           message.code.length > 40
         )
           return refuse('INVALID_REQUEST');
-        // The server installer comes with the next step of the plan (point-server-install.md).
-        if (message.operation === 'install') return refuse('NOT_READY');
+        if (message.operation === 'status') {
+          const progress = pointInstall ? pointInstall.status() : { phase: 'idle' };
+          return {
+            ok: true,
+            progress: {
+              phase: progress.phase,
+              text:
+                progress.phase === 'failed'
+                  ? progress.message
+                  : progress.phase === 'download'
+                    ? `${POINT_KIT_STEPS.download} ${progress.file} из ${progress.files}`
+                    : (POINT_KIT_STEPS[progress.phase] ?? ''),
+            },
+          };
+        }
+        if (message.operation === 'install' && !pointInstall) return refuse('NOT_READY');
         if (inspecting) return refuse('UNAVAILABLE');
         inspecting = true;
         try {
@@ -508,10 +583,13 @@ else {
           if (!origin) return refuse('UNAVAILABLE');
           const fetchImpl = (url, init) => net.fetch(url, init);
           if (!(await checkInternet({ fetch: fetchImpl, origin }))) return refuse('OFFLINE');
-          return {
-            ok: true,
-            point: await inspectPoint({ fetch: fetchImpl, origin, code: message.code }),
-          };
+          const point = await inspectPoint({ fetch: fetchImpl, origin, code: message.code });
+          if (message.operation === 'inspect') return { ok: true, point };
+          // Install: the code still opens a point without a server; the bootstrap claims it.
+          if (point.server) return refuse('HAS_SERVER');
+          if (!pointInstall.start(normalizeInstallCode(message.code), point.branch.id))
+            return refuse('UNAVAILABLE');
+          return { ok: true, started: true };
         } catch (error) {
           return refuse(error instanceof PointInstallError ? error.code : 'UNAVAILABLE');
         } finally {

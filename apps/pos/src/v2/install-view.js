@@ -148,18 +148,47 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
       } catch {
         answer = null;
       }
+      if (answer?.ok === true && answer.started === true) {
+        // The install runs in main; the screen follows it until the desk opens its PIN login.
+        install.hidden = true;
+        again.hidden = true;
+        await follow();
+        return;
+      }
       busy = false;
-      if (answer?.ok === true) say('Сервер точки установлен. Открываем кассу…', 'ok');
-      else
-        say(
-          typeof answer?.message === 'string' && answer.message
-            ? answer.message.slice(0, 300)
-            : UNAVAILABLE,
-          'error',
-        );
+      say(
+        typeof answer?.message === 'string' && answer.message
+          ? answer.message.slice(0, 300)
+          : UNAVAILABLE,
+        'error',
+      );
       sync();
     });
     result.append(install, again);
+  }
+  async function follow() {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      let answer;
+      try {
+        answer = await api.status();
+      } catch {
+        answer = null;
+      }
+      const progress = answer?.ok === true ? answer.progress : null;
+      const text = typeof progress?.text === 'string' ? progress.text.slice(0, 300) : '';
+      if (progress?.phase === 'failed') {
+        busy = false;
+        say(text || UNAVAILABLE, 'error');
+        sync();
+        return;
+      }
+      if (progress?.phase === 'linked') {
+        say(text, 'ok');
+        return;
+      }
+      if (text) say(text);
+    }
   }
   function sync() {
     const formatted = formatInstallCode(symbols);
