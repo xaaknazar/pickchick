@@ -312,7 +312,7 @@ public static class PcMoveNative {
   [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern IntPtr OpenService(IntPtr scm, string name, uint access);
   [DllImport("advapi32.dll", SetLastError=true)] static extern bool CloseServiceHandle(IntPtr h);
   [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ChangeServiceConfig(IntPtr s, uint type, uint start, uint error, string path, string group, IntPtr tag, string deps, string account, string password, string display);
-  [DllImport("advapi32.dll", SetLastError=true)] static extern bool ChangeServiceConfig2(IntPtr s, uint level, IntPtr info);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ChangeServiceConfig2(IntPtr s, uint level, IntPtr info);
   [DllImport("advapi32.dll", SetLastError=true)] static extern bool SetServiceObjectSecurity(IntPtr s, uint info, byte[] sd);
   [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
   [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool LookupPrivilegeValue(string s, string n, out long luid);
