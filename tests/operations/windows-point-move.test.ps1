@@ -148,7 +148,7 @@ if ($EndToEnd) {
     $null = New-NetFirewallRule -Name PickChickKitchenLAN -DisplayName 'PickChick kitchen TLS only' -Direction Inbound -Action Allow -Enabled True -Profile Any -Protocol TCP -LocalAddress $address -LocalPort 3443 -RemoteAddress '192.168.3.67' -Program (Join-Path $edgeRoot 'node\node.exe')
     $before = @{}; foreach ($n in @('PickChickEdge', 'PickChickTestWorker', 'PickChickTestVirtual')) { $before[$n] = Get-ServiceRecord $n }
 
-    $run = { param([string[]]$ToolArgs) $ErrorActionPreference = 'Continue'; $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool @ToolArgs 2>&1; $code = $LASTEXITCODE; $text = ($out | Out-String); Write-Output $text; if ($code -ne 0) { throw "tool exit $code" }; return }
+    $run = { param([string[]]$ToolArgs) $ErrorActionPreference = 'Continue'; $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool @ToolArgs 2>&1; $code = $LASTEXITCODE; $text = ($out | Out-String); Write-Output $text; if ($code -ne 0) { Write-Host "---- tool $($ToolArgs -join ' ') exited $($code):"; Write-Host $text; throw "tool exit $code" }; return }
     $inspect = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool -Mode Inspect | Out-String) | ConvertFrom-Json
     Check ($inspect.role -eq 'source' -and @($inspect.listeners | Where-Object { $_.service -eq 'PickChickEdge' -and $_.port -eq 3101 }).Count -eq 1) 'inspect sees the source server and its listener'
     $out = & $run @('-Mode', 'Prepare', '-Bundle', $bundle) | Out-String
