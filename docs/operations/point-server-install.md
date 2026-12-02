@@ -61,6 +61,26 @@
 записанного шага или откатывает до чистого компьютера. Все секреты рождаются на компьютере, в
 вывод и журналы не попадают.
 
+## Раскладка: та же, что у сервера после лестницы
+
+Будущие инструменты обновления находят сервер по зашитым путям, поэтому свежая установка кладёт
+файлы туда же, где их оставляет лестница:
+
+- `C:\Program Files\PickChick\Edge\edge-0186902\` - имя каталога фундамента сохраняется: здесь
+  `node\node.exe`, обёртка `PickChickEdge.exe` и `PickChickEdge.xml` (их ищут `update-runtime-head-0xx`,
+  `install-kitchen-lan.ps1`, `install-native-device-access.ps1`). Приложения 0186902 нет.
+- `C:\Program Files\PickChick\Edge\edge-<sha7 текущей версии>\app` - рантайм текущей версии; к нему
+  привязаны все пять служб Node (Edge, FulfillmentWorker, MenuSyncWorker, DeviceAccessWorker,
+  PosSync), как после последнего `update-runtime-head-0xx`.
+- `C:\Program Files\PickChick\Postgres\18.6-3`, данные `C:\ProgramData\PickChick\Postgres\18\data`.
+- `C:\ProgramData\PickChick\EdgeTools\edge-0186902\` - инструменты текущей версии и `private\`
+  (`foundation-state.json` формата `pickchick-native-state-v1` с `complete=true`,
+  `foundation-credentials.json`, `edge-owner.env`), `foundation-stage1.json`.
+- Запись установки `C:\ProgramData\PickChick\EdgeTools\point-install-<sha7>\completed.json`
+  (`schema`, `sourceCommit`, исходные XML служб `original-<i>.xml`) вместо цепочки записей ступеней.
+  Правило для следующих инструментов обновления (031 и дальше): предшественником принимается либо
+  `runtime-head-0xx-<sha7>`, либо `point-install-<sha7>` той же версии схемы.
+
 ## Проверка
 
 Windows CI на чистой машине: установка с подставным облаком, затем те же проверки, что у
