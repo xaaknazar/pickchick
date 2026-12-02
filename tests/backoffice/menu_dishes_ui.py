@@ -3,8 +3,9 @@
 See menu-dishes-browser.test.mjs. The manager: the tab inside «Номенклатура», the summary per
 channel, the hall links of the menu sheets marked to check, the Glovo wrapper suggested by its
 card and accepted, the confirmation of the rest, a link removed and set again from the list by
-артикул, then a new publication with another hall price shown under «Цены расходятся», and the
-same table on a phone. Screenshots at 1440x900 and 390x844, scale 1, Asia/Almaty. Synthetic data.
+артикул (goods are offered for an option, as in iiko's modifier scheme), then a new publication
+with another hall price shown under «Цены расходятся», «Добавить в меню» from the card of a dish
+without a product (the draft of «Меню и цены» and the hall link), and the same table on a phone. Screenshots at 1440x900 and 390x844, scale 1, Asia/Almaty. Synthetic data.
 """
 import json
 import sys
@@ -116,9 +117,12 @@ with sync_playwright() as pw:
     d = manager.get_by_test_id('md-link-dialog')
     d.get_by_test_id('md-dish').fill('нет такого')
     d.get_by_test_id('md-save').click()
-    expect(d).to_contain_text('Выберите блюдо из списка.')
+    expect(d).to_contain_text('Выберите позицию из списка.')
     options = d.locator('#md-dishes option').evaluate_all('(o) => o.map((x) => x.value)')
     assert 'Синтетический соус · 00031' in options, options
+    # Goods may be options too (the owner's dips are goods in iiko); a заготовка never.
+    assert 'С* Синтетическое масло · 00002' in options, options
+    assert not any(o.startswith('П* ') for o in options), options
     d.get_by_test_id('md-dish').fill('Синтетический соус · 00031')
     d.get_by_test_id('md-save').click()
     expect(d).not_to_be_attached()
@@ -140,6 +144,32 @@ with sync_playwright() as pw:
     expect(hall).to_contain_text('2 600')
     expect(hall).to_contain_text('2 500')
     capture(manager, 'menu-dishes-prices-1440.png', True)
+
+    # «Добавить в меню»: the linked burger has no button; the wings become a draft product.
+    manager.get_by_test_id('nomenclature-mode-items').click()
+    title = manager.get_by_test_id('nomenclature-card-title')
+    manager.get_by_role('button', name='Синтетический бургер', exact=True).click()
+    expect(title).to_have_text('Синтетический бургер')
+    expect(manager.locator('.nomenclature-facts').first).to_contain_text('Позиция меню в зале')
+    expect(manager.get_by_test_id('nomenclature-edit')).to_be_visible()
+    expect(manager.get_by_test_id('nomenclature-menu-add')).not_to_be_attached()
+    manager.get_by_test_id('nomenclature-back').click()
+    manager.get_by_role('button', name='Синтетические крылья', exact=True).click()
+    expect(title).to_have_text('Синтетические крылья')
+    manager.get_by_test_id('nomenclature-menu-add').click()
+    d = manager.get_by_test_id('menu-add-dialog')
+    expect(d).to_contain_text('1 800')
+    expect(d.get_by_test_id('menu-add-category')).to_have_value('main')
+    no_long_dashes(manager)
+    capture(manager, 'menu-dishes-add-1440.png')
+    d.get_by_test_id('menu-add-save').click()
+    expect(d).not_to_be_attached()
+    expect(manager.locator('.nomenclature-facts').first).to_contain_text(
+        'Синтетические крылья (в черновике, появится после публикации меню)')
+    expect(manager.get_by_test_id('nomenclature-menu-add')).not_to_be_attached()
+    manager.get_by_test_id('nomenclature-back').click()
+    open_menu(manager)
+    expect(manager.get_by_test_id('md-drafts')).to_contain_text('Синтетические крылья')
     manager.close()
 
     phone = session(config['manager'], 390, 844)

@@ -98,7 +98,7 @@ export class MenuDishesPage {
       el(
         'p',
         'op-note',
-        'Как в iiko: позиция меню - это блюдо номенклатуры с его ценой и техкартой. У Glovo, Яндекса и Wolt свои блюда, в техкарте которых блюдо зала и упаковка; напитки и соусы комбо - модификаторы.',
+        'Как в iiko: позиция меню - это блюдо номенклатуры с его ценой и техкартой. У Glovo, Яндекса и Wolt свои блюда, в техкарте которых блюдо зала и упаковка; напитки и соусы комбо - позиции схемы модификаторов: модификаторы, блюда или товары.',
       ),
     );
     if (this.error) {
@@ -166,12 +166,24 @@ export class MenuDishesPage {
     };
     page.append(confirmHost, tableHost);
     drawTable();
-    if (v.orphans.length)
+    // «Добавить в меню»: products of the draft join the table once the menu is published.
+    const drafts = v.orphans.filter((o) => o.in_draft === true);
+    if (drafts.length) {
+      const note = el(
+        'p',
+        'op-note',
+        `Добавлены в черновик меню из номенклатуры: ${drafts.map((o) => o.link.name ?? o.catalog_key).join(', ')}. Они появятся в таблице после публикации меню в «Меню и цены».`,
+      );
+      note.dataset.testid = 'md-drafts';
+      page.append(note);
+    }
+    const gone = v.orphans.length - drafts.length;
+    if (gone)
       page.append(
         el(
           'p',
           'op-note',
-          `Привязки к позициям, которых больше нет в меню: ${v.orphans.length}. Они не мешают и останутся в истории.`,
+          `Привязки к позициям, которых больше нет в меню: ${gone}. Они не мешают и останутся в истории.`,
         ),
       );
   }
@@ -297,7 +309,7 @@ export class MenuDishesPage {
     const box = dialog(
       `${r.name_ru}: ${CHANNEL_LABELS[channel]}`,
       option
-        ? 'Опция комбо - это модификатор номенклатуры (как в iiko).'
+        ? 'Опция комбо - это позиция схемы модификаторов номенклатуры: модификатор, блюдо или товар (как в iiko, например дип-соус).'
         : channel === 'hall'
           ? 'Блюдо номенклатуры, которое продаётся в зале, в приложении и в киоске.'
           : `Блюдо для ${CHANNEL_SHORT[channel]}: в iiko это отдельное блюдо, в техкарте которого блюдо зала и упаковка.`,
@@ -314,7 +326,7 @@ export class MenuDishesPage {
     box.append(list);
     let text = c.link ? dishLabel(c.link) : c.suggestion ? dishLabel(c.suggestion) : '';
     const pick = field(
-      option ? 'Модификатор или блюдо' : 'Блюдо',
+      option ? 'Модификатор, блюдо или товар' : 'Блюдо',
       text,
       (value) => (text = value),
       {
@@ -333,7 +345,7 @@ export class MenuDishesPage {
       async (reason, show) => {
         const dish = dishByLabel(choices, text);
         if (!dish) {
-          show(['Выберите блюдо из списка.']);
+          show([option ? 'Выберите позицию из списка.' : 'Выберите блюдо из списка.']);
           return;
         }
         const failed = await this.callbacks.execute(

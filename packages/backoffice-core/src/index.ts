@@ -1387,7 +1387,11 @@ export class Backoffice {
           result = done.result;
           before = done.before;
           entity = done.entity;
-        } else if (c.type === 'menu_dish_link_save' || c.type === 'menu_dish_links_confirm') {
+        } else if (
+          c.type === 'menu_dish_link_save' ||
+          c.type === 'menu_dish_links_confirm' ||
+          c.type === 'menu_dish_draft_link'
+        ) {
           // «Единое меню» (menu-dishes.ts): 084 and 086 with their write rights.
           if (
             !(await nomenclatureReady(db)) ||

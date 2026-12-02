@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { withSyncDatabases } from '../../../tests/helpers/sync.mjs';
-import { provisionCatalogManager } from '../../catalog-admin/dist/index.js';
+import { CatalogAdmin, provisionCatalogManager } from '../../catalog-admin/dist/index.js';
 import { CatalogPayloadSchema } from '@pickchick/catalog-admin/contracts';
 import {
   Backoffice,
@@ -153,12 +153,15 @@ test('suggestions: one candidate only; wrappers by their card, options by the wr
   ];
   const dishes = new Map([
     dish('h', 'DISH', 'Синтетический бургер'),
-    dish('g', 'DISH', 'Д Бургер в пакете', ['h', 'box'], ['dm']),
+    dish('g', 'DISH', 'Д Бургер в пакете', ['h', 'box'], ['dm', 'dk']),
     dish('y', 'DISH', 'Я Синтетический бургер'),
     dish('w1', 'DISH', 'В Синтетический бургер'),
     dish('w2', 'DISH', 'В Синтетический бургер (1порц)'),
     dish('m', 'MODIFIER', '-синтетический соус'),
     dish('dm', 'MODIFIER', '--синтетический соус +50 т'),
+    // Goods in a modifier scheme (iiko allows it: the owner's dips are goods).
+    dish('k', 'GOODS', 'С* Синтетический дип'),
+    dish('dk', 'GOODS', 'С* Синтетический дип'),
   ]);
   // The hall option link comes from the sheets (no name match for a modifier is guessed).
   const links = new Map([
@@ -175,6 +178,38 @@ test('suggestions: one candidate only; wrappers by their card, options by the wr
   assert.equal(s.get('burger:sauce:sauce|glovo'), 'dm'); // the wrapper's scheme
   assert.equal(s.has('burger:sauce:sauce|hall'), false); // linked already
   assert.equal(s.has('cola|hall'), false);
+  // A sauce that is goods in the hall finds the goods of the wrapper's scheme.
+  const goods = suggestLinks(
+    rows,
+    dishes,
+    new Map([
+      [
+        'burger:sauce:sauce|hall',
+        { catalog_key: 'burger:sauce:sauce', channel: 'hall', item_id: 'k', source: 'import' },
+      ],
+    ]),
+  );
+  assert.equal(goods.get('burger:sauce:sauce|glovo'), 'dk');
+});
+
+test('sheet import: an option takes a modifier, a dish or goods by артикул; a product a dish', () => {
+  const sheets = {
+    positions: sheetRows('slug\tiiko_sku\nburger\t00004\ncola\t00021\n'),
+    groups: sheetRows('group_id\toption_id\tiiko_sku\nsauce\tsauce\t00004\n'),
+  };
+  const items = [
+    { id: 'box', num: '00004', type: 'GOODS' },
+    { id: 'burger', num: '00021', type: 'DISH' },
+  ];
+  const plan = planSheetLinks({ ...sheets, catalog: catalog(), items, existing: new Set() });
+  assert.deepEqual(
+    plan.links.map((l) => [l.catalog_key, l.item_id]),
+    [
+      ['burger:sauce:sauce', 'box'],
+      ['cola', 'burger'],
+    ],
+  );
+  assert.deepEqual(plan.missing, [{ catalog_key: 'burger', num: '00004' }]);
 });
 
 // The cloud ledger once 084 (and 085 of the POS pairing) went in: 078 still pending by design.
@@ -263,7 +298,7 @@ test('menu dishes: sheet import, suggestions, prices, confirm, edit and rights',
     const plan = await inTransaction(c, async (client) => {
       const items = (
         await client.query(
-          "SELECT id,num,type FROM bo_nomenclature_items WHERE organization_id=$1 AND NOT deleted AND type IN ('DISH','MODIFIER')",
+          "SELECT id,num,type FROM bo_nomenclature_items WHERE organization_id=$1 AND NOT deleted AND type IN ('DISH','MODIFIER','GOODS')",
           [c.org],
         )
       ).rows;
@@ -303,6 +338,8 @@ test('menu dishes: sheet import, suggestions, prices, confirm, edit and rights',
     assert.equal(v.coverage.glovo.suggested, 1);
     assert.equal(v.price_differences, 0);
     assert.ok(v.dishes.some((d) => d.item_id === I.sauce && d.type === 'MODIFIER'));
+    assert.ok(v.dishes.some((d) => d.item_id === I.box && d.type === 'GOODS'));
+    assert.ok(!v.dishes.some((d) => d.item_id === I.marinated)); // a заготовка is never offered
 
     // Rights: the shift lead has no nomenclature.write.
     const confirm = {
@@ -362,11 +399,28 @@ test('menu dishes: sheet import, suggestions, prices, confirm, edit and rights',
     assert.equal(cell(await view(), 'cola', 'wolt').link.item_id, I.burger);
     await bo.command(manager.token, c.branch, request(save('cola', 'wolt', null, I.burger)));
     assert.equal(cell(await view(), 'cola', 'wolt').link, null);
+    // An option may take goods (an iiko modifier scheme holds goods); a product never does.
+    await assert.rejects(
+      bo.command(manager.token, c.branch, request(save('cola', 'hall', I.box, null))),
+      refused('INVALID_REQUEST'),
+    );
+    await assert.rejects(
+      bo.command(
+        manager.token,
+        c.branch,
+        request(save('burger:sauce:sauce', 'glovo', I.fried, null)),
+      ),
+      refused('INVALID_REQUEST'),
+    );
+    const sauceGlovo = 'burger:sauce:sauce';
+    await bo.command(manager.token, c.branch, request(save(sauceGlovo, 'glovo', I.box, null)));
+    assert.equal(cell(await view(), sauceGlovo, 'glovo').link.type, 'GOODS');
+    await bo.command(manager.token, c.branch, request(save(sauceGlovo, 'glovo', null, I.box)));
     const audit = await c.cloud.pool.query(
       "SELECT count(*)::int n FROM bo_audit WHERE branch_id=$1 AND action LIKE 'menu_dish%'",
       [c.branch],
     );
-    assert.equal(audit.rows[0].n, 3);
+    assert.equal(audit.rows[0].n, 5);
 
     // A new publication with another hall price: the difference shows; the import keeps links.
     await publish(c, 2, catalog('260000'));
@@ -392,4 +446,105 @@ test('menu dishes: sheet import, suggestions, prices, confirm, edit and rights',
     });
     assert.equal(again.links.length, 0);
     assert.equal(again.kept.length, 2);
+  }));
+
+test('«Добавить в меню»: the editor saves the draft, the dish links in the hall, publish', () =>
+  withSyncDatabases(async (c) => {
+    await load(c);
+    const manager = await person(c, 'Синтетический управляющий', 'manager');
+    const shift = await person(c, 'Синтетический начальник смены', 'analyst', 'shift_manager');
+    await publish(c, 1, catalog());
+    const bo = new Backoffice(c.cloud.pool, true, CALC);
+    const admin = new CatalogAdmin(c.cloud.pool, { enabled: true });
+    const card = async () =>
+      (await bo.ops(manager.token, c.branch, 'nomenclature', { id: I.burger })).menu;
+    // The burger is not linked yet; a goods card has no menu.
+    assert.deepEqual(await card(), { hall: [] });
+    assert.equal((await bo.ops(manager.token, c.branch, 'nomenclature', { id: I.box })).menu, null);
+
+    // The cabinet: the blank product with the dish's name and price, saved by the editor's path.
+    const state = await admin.read(manager.token, c.branch);
+    const added = {
+      ...state.draft.payload.products.find((p) => p.id === 'cola'),
+      id: 'dish-00021',
+      sku: '00021',
+      name: text('Синтетический бургер'),
+      price_minor: '250000',
+    };
+    const saved = await admin.save(manager.token, c.branch, {
+      request_id: randomUUID(),
+      expected_revision: state.draft.revision,
+      payload: {
+        ...state.draft.payload,
+        content_reviewed: true,
+        // Aggregator prices publish only to the cashier branch (owner flag), not here.
+        products: [
+          ...state.draft.payload.products.map((p) => {
+            const copy = { ...p };
+            delete copy.channel_prices_minor;
+            return copy;
+          }),
+          added,
+        ],
+      },
+    });
+    const revision = saved.draft.revision;
+    assert.equal(revision, 2);
+    const link = (over = {}) => ({
+      type: 'menu_dish_draft_link',
+      catalog_key: 'dish-00021',
+      item_id: I.burger,
+      expected_draft_revision: revision,
+      ...over,
+    });
+    await assert.rejects(bo.command(shift.token, c.branch, request(link())), refused('FORBIDDEN'));
+    for (const [over, check] of [
+      [{ expected_draft_revision: 1 }, refused('CONFLICT')],
+      [{ item_id: I.sauce }, refused('INVALID_REQUEST')], // a modifier
+      [{ item_id: I.glovo }, refused('INVALID_REQUEST')], // the Glovo wrapper «Д …»
+      [{ catalog_key: 'nope' }, refused('NOT_FOUND', 'CATALOG_ITEM_NOT_FOUND')],
+      [{ catalog_key: 'cola' }, refused('INVALID_REQUEST')], // published: the table links it
+    ])
+      await assert.rejects(bo.command(manager.token, c.branch, request(link(over))), check);
+    await bo.command(manager.token, c.branch, request(link()));
+    assert.deepEqual(await card(), {
+      hall: [
+        {
+          catalog_key: 'dish-00021',
+          name_ru: 'Синтетический бургер',
+          published: false,
+          in_draft: true,
+        },
+      ],
+    });
+    // Once is enough: the dish is in the draft of the menu now.
+    await assert.rejects(bo.command(manager.token, c.branch, request(link())), refused('CONFLICT'));
+    let v = await bo.ops(manager.token, c.branch, 'nomenclature', { menu: 'dishes' });
+    assert.deepEqual(
+      v.orphans.map((o) => [o.catalog_key, o.channel, o.in_draft]),
+      [['dish-00021', 'hall', true]],
+    );
+    assert.equal(
+      (
+        await c.cloud.pool.query(
+          "SELECT source FROM bo_menu_dish_links WHERE branch_id=$1 AND catalog_key='dish-00021'",
+          [c.branch],
+        )
+      ).rows[0].source,
+      'manager',
+    );
+
+    // Live only when the manager publishes the menu, as today.
+    await admin.publish(manager.token, c.branch, {
+      request_id: randomUUID(),
+      expected_revision: revision,
+      expected_published_version: 1,
+      confirmation: 'publish_catalog',
+    });
+    v = await bo.ops(manager.token, c.branch, 'nomenclature', { menu: 'dishes' });
+    assert.deepEqual(v.orphans, []);
+    const hall = v.rows.find((r) => r.catalog_key === 'dish-00021').cells.hall;
+    assert.equal(hall.link.item_id, I.burger);
+    assert.equal(hall.link.price_same, true);
+    assert.equal((await card()).hall[0].published, true);
   }));

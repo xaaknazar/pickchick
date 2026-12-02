@@ -17,10 +17,11 @@
  *   (packages/catalog-admin/fixtures/manager-menu-*: positions.tsv and groups.tsv carry the iiko
  *   артикул of every product and option). Every product and option of the head publication of
  *   the branch whose sheet row has an артикул is linked in the hall channel to the live item of the
- *   organization with that артикул (a dish for a product, a modifier or dish for an option), as
- *   source `import`: the back office shows it as «проверьте» until the manager confirms it. A cell
- *   that already has a link is never changed. Without --apply it prints the plan (links, what was
- *   not found) and its SHA-256; with --apply and the same SHA-256 it writes it.
+ *   organization with that артикул (a dish for a product; a modifier, dish or goods for an
+ *   option), as source `import`: the back office shows it as «проверьте» until the manager
+ *   confirms it. A cell that already has a link is never changed. Without --apply it prints the
+ *   plan (links, what was not found) and its SHA-256; with --apply and the same SHA-256 it
+ *   writes it.
  * Output is names, counts and hashes, never the connection string.
  */
 import { readFile } from 'node:fs/promises';
@@ -52,10 +53,13 @@ export function sheetRows(text) {
   });
 }
 
+/** An iiko modifier scheme may hold goods too (the owner's ketchup and BBQ dips are goods). */
+const OPTION_TYPES = ['MODIFIER', 'DISH', 'GOODS'];
+
 /**
  * The plan of the import (pure): `catalog` = the head publication payload, `items` = the live
- * DISH and MODIFIER items {id,num,type}, `existing` = the catalog_key|channel cells that have a
- * link. Returns the links to write, what is not found and the plan SHA-256.
+ * DISH, MODIFIER and GOODS items {id,num,type}, `existing` = the catalog_key|channel cells that
+ * have a link. Returns the links to write, what is not found and the plan SHA-256.
  */
 export function planSheetLinks({ positions, groups, catalog, items, existing }) {
   const product = new Map();
@@ -90,7 +94,7 @@ export function planSheetLinks({ positions, groups, catalog, items, existing }) 
     add(p.id, product.get(p.id), ['DISH']);
     for (const g of p.modifier_groups ?? [])
       for (const o of g.options ?? [])
-        add(`${p.id}:${g.id}:${o.id}`, option.get(`${g.id}:${o.id}`), ['MODIFIER', 'DISH']);
+        add(`${p.id}:${g.id}:${o.id}`, option.get(`${g.id}:${o.id}`), OPTION_TYPES);
   }
   links.sort((a, b) => a.catalog_key.localeCompare(b.catalog_key));
   return { links, missing, kept, plan: digest(links) };
@@ -112,7 +116,7 @@ async function readPlanInput(client, branch) {
   const items = (
     await client.query(
       `SELECT id,num,type FROM bo_nomenclature_items
-       WHERE organization_id=$1 AND NOT deleted AND type IN ('DISH','MODIFIER')`,
+       WHERE organization_id=$1 AND NOT deleted AND type IN ('DISH','MODIFIER','GOODS')`,
       [org],
     )
   ).rows;

@@ -5,12 +5,19 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { allowedPath } from '../../apps/backoffice/dist/api.js';
 import { allowed } from '../../apps/backoffice/server.mjs';
+import { commandPermission } from '../../apps/backoffice/dist/operations-model.js';
+import { nomenclatureCard } from '../../apps/backoffice/dist/nomenclature-model.js';
+import { emptyProduct } from '../../apps/backoffice/dist/domain.js';
 import {
   confirmCommand,
   confirmable,
   dishByLabel,
   dishLabel,
+  draftLinkCommand,
+  isWrapperName,
   linkCommand,
+  menuAddable,
+  menuProduct,
   menuDishes,
   menuDishesAvailable,
   menuDishesEditable,
@@ -42,6 +49,7 @@ const link = (d, source = 'manager', same = true) => ({
 const BURGER = dish('b', 'Синтетический бургер', '00021');
 const GLOVO = dish('g', 'Д Синтетический бургер', '00022', 'DISH', 290000);
 const SAUCE = dish('s', '-синтетический соус', '00031', 'MODIFIER', 0);
+const DIP = dish('k', 'С* Дип-соус Кетчуп', '00229', 'GOODS', 0);
 const row = (key, cells, over = {}) => ({
   catalog_key: key,
   kind: key.includes(':') ? 'option' : 'product',
@@ -104,8 +112,11 @@ test('ops/nomenclature?menu=dishes in the cabinet, the operator proxy and the ga
     new URL('../../apps/backoffice/server.mjs', import.meta.url),
     'utf8',
   );
-  for (const module of ['menu-dishes', 'menu-dishes-model'])
+  for (const module of ['menu-dishes', 'menu-dishes-model', 'menu-add'])
     assert.match(server, new RegExp(`'${module}',`), module + ' is served');
+  // «Добавить в меню» saves the draft through the catalog editor's own route.
+  assert.equal(allowedPath(`branches/${branch}/draft`), true);
+  assert.equal(allowed('PUT', `/v1/admin/catalog/branches/${branch}/draft`), true);
 });
 
 test('the answer is checked; capabilities', () => {
@@ -165,18 +176,132 @@ test('filters, search, the confirmation and the commands', () => {
     item_id: 'b',
     expected_item_id: null,
   });
-  // The picker: a product takes a dish, an option a modifier or a dish; the exact label.
-  const all = [BURGER, GLOVO, SAUCE];
+  // The picker: a product takes a dish, an option a modifier, a dish or goods (the dips are
+  // goods in iiko's modifier scheme); the exact label.
+  const all = [BURGER, GLOVO, SAUCE, DIP, dish('p', 'П* Заготовка', '00011', 'PREPARED', 0)];
   assert.deepEqual(
     pickable(all, false).map((d) => d.item_id),
     ['b', 'g'],
   );
   assert.deepEqual(
     pickable(all, true).map((d) => d.item_id),
-    ['b', 'g', 's'],
+    ['b', 'g', 's', 'k'],
   );
+  assert.equal(dishByLabel(pickable(all, true), 'С* Дип-соус Кетчуп · 00229').item_id, 'k');
   assert.equal(dishLabel(SAUCE), '-синтетический соус · 00031');
   assert.equal(dishByLabel(all, ' Синтетический бургер · 00021 ').item_id, 'b');
   assert.equal(dishByLabel(all, 'Синтетический бургер'), null);
   assert.equal(dishLabel({ ...BURGER, name: null, num: null }), 'Удалённая позиция');
+});
+
+test('«Добавить в меню»: when the card offers it, the draft product and the link command', () => {
+  const item = {
+    id: '11111111-1111-4111-8111-000000000021',
+    type: 'DISH',
+    name: 'Синтетический бургер',
+    num: '00021',
+    sale_price_minor: '250000',
+    deleted: false,
+  };
+  const menu = (hall = []) => ({ hall });
+  const at = (published, in_draft) => ({
+    catalog_key: 'burger',
+    name_ru: 'Бургер',
+    published,
+    in_draft,
+  });
+  assert.equal(menuAddable(item, menu()), true);
+  assert.equal(menuAddable(item, menu([at(false, false)])), true); // the product left the menu
+  assert.equal(menuAddable(item, menu([at(true, true)])), false);
+  assert.equal(menuAddable(item, menu([at(false, true)])), false); // in the draft already
+  assert.equal(menuAddable(item, null), false); // before 086
+  assert.equal(menuAddable(item, undefined), false); // an older server
+  assert.equal(menuAddable({ ...item, deleted: true }, menu()), false);
+  assert.equal(menuAddable({ ...item, type: 'GOODS' }, menu()), false);
+  assert.equal(menuAddable({ ...item, name: 'Д Синтетический бургер' }, menu()), false);
+  assert.equal(isWrapperName('Я Бургер'), true);
+  assert.equal(isWrapperName('Ядрёный бургер'), false);
+
+  const text = (ru) => ({ ru, kk: '' });
+  const payload = {
+    categories: [
+      { id: 'main', name: text('Основное') },
+      { id: 'burgers', name: text('Бургеры') },
+    ],
+    products: [{ ...emptyProduct({ categories: [{ id: 'main' }] }), id: 'cola', sku: '00021' }],
+  };
+  const made = menuProduct(payload, item, 'burgers', new Set(['cola']));
+  assert.equal(made.existing, false);
+  assert.equal(made.product.id, 'dish-00021');
+  assert.equal(made.product.sku, '00021-2'); // the артикул is taken by the cola
+  assert.deepEqual(made.product.name, text('Синтетический бургер'));
+  assert.equal(made.product.price_minor, '250000');
+  assert.equal(made.product.category_id, 'burgers');
+  assert.equal(made.product.available, true); // shown once the menu is published
+  assert.equal(made.product.kind, 'item');
+  // A retry finds the product an earlier try put in the draft; a published one is not reused.
+  const again = { ...payload, products: [...payload.products, made.product] };
+  assert.equal(menuProduct(again, item, 'main', new Set(['cola'])).existing, true);
+  assert.equal(
+    menuProduct(again, item, 'main', new Set(['cola', 'dish-00021'])).product.id,
+    'dish-00021-2',
+  );
+  assert.equal(
+    menuProduct(payload, { ...item, num: 'с кириллицей' }, 'main', new Set()).product.id,
+    'dish-11111111',
+  );
+  assert.deepEqual(draftLinkCommand('dish-00021', item.id, 4), {
+    type: 'menu_dish_draft_link',
+    catalog_key: 'dish-00021',
+    item_id: item.id,
+    expected_draft_revision: 4,
+  });
+  assert.equal(commandPermission(draftLinkCommand('x', item.id, 1)), 'nomenclature.write');
+});
+
+test('the nomenclature card carries the hall products of a dish', () => {
+  const id = randomUUID();
+  const card = (menu) => ({
+    schema_version: 1,
+    view: 'nomenclature',
+    branch_id: branch,
+    as_of: '2026-12-02T10:00:00.000Z',
+    date: '2026-12-02',
+    imported: null,
+    item: {
+      id,
+      type: 'DISH',
+      name: 'Синтетический бургер',
+      num: '00021',
+      code: '21',
+      group_id: null,
+      unit: 'порц',
+      category_id: null,
+      accounting_category_id: null,
+      cooking_place_id: null,
+      sale_price_minor: '250000',
+      deleted: false,
+      versions: 0,
+      chart: null,
+      cost_minor: null,
+      cost_source: null,
+      complete: false,
+      missing: [],
+      iiko_cost_minor: null,
+      description: '',
+      unit_weight: '0',
+      containers: [],
+      modifiers: [],
+      modifier_names: {},
+    },
+    versions: [],
+    used_in: [],
+    ...(menu === undefined ? {} : { menu }),
+  });
+  const hall = [{ catalog_key: 'dish-00021', name_ru: null, published: false, in_draft: true }];
+  assert.equal(nomenclatureCard(card(undefined), branch, id).menu, undefined); // older server
+  assert.equal(nomenclatureCard(card(null), branch, id).menu, null);
+  assert.equal(nomenclatureCard(card({ hall }), branch, id).menu.hall[0].in_draft, true);
+  for (const bad of [{}, { hall: [{ ...hall[0], published: 'no' }] }, { hall: [{}] }])
+    assert.throws(() => nomenclatureCard(card(bad), branch, id), /INVALID_RESPONSE/);
 });

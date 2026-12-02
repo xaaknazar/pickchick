@@ -8,7 +8,8 @@ import { CatalogKeySchema } from './consumption.js';
  * docs/operations/backoffice-menu-dishes.md). In iiko a position of the menu IS a dish of the
  * nomenclature with its price and tech card; every aggregator has its own wrapper dish («Д …»
  * Glovo, «Я …» Яндекс, «В …» Wolt) whose card holds the hall dish and the packaging, and the
- * options of a combo are modifiers of the dish's modifier scheme, again per channel.
+ * options of a combo are the items of the dish's modifier scheme, again per channel: modifiers,
+ * dishes or goods (iiko lets a scheme hold goods; the owner's ketchup and BBQ dips are goods).
  *
  * GET .../ops/nomenclature?menu=dishes (the public gateway lists the views, so the menu rides the
  * view of the nomenclature): every product and option of the head publication of the branch in each
@@ -18,13 +19,20 @@ import { CatalogKeySchema } from './consumption.js';
  * links the owner tool imported, or the suggestions, as the table showed them), right
  * nomenclature.write.
  *
+ * «Добавить в меню» (as in iiko, where a dish is the menu position): the nomenclature card of a
+ * live dish without a product in the hall offers it. The cabinet adds the product to the head
+ * draft of the catalog through the editor's own draft save (catalog-admin, PUT
+ * .../catalog/branches/:id/draft with its revision check and its catalog right), then
+ * menu_dish_draft_link links that draft product in the hall. The product goes live only when the
+ * manager publishes the menu; until then the table lists its link apart (`orphans[].in_draft`).
+ *
  * Suggestions are conservative: only a single candidate is offered, never a guess.
  * - hall product: the one dish (not a wrapper) whose name is the name of the product;
  * - aggregator product: the one wrapper of the channel whose card in force holds the hall dish,
  *   or, without one, whose name without the prefix is the hall dish's name;
- * - aggregator option: in the modifier scheme of the product's wrapper, the one modifier whose
- *   name is the hall modifier's name without dashes and surcharge («-кола жб +100 т» ↔
- *   «-кола жб +150 т»).
+ * - aggregator option: in the modifier scheme of the product's wrapper, the one item (modifier,
+ *   dish or goods) whose name is the hall item's name without dashes and surcharge
+ *   («-кола жб +100 т» ↔ «-кола жб +150 т»).
  * Names compare in lower case, ё as е, without brackets, surcharges and units after a number.
  */
 type Db = Pick<DatabaseClient, 'query'>;
@@ -287,6 +295,38 @@ async function headCatalog(db: Db, branch: string) {
     ).rows[0] ?? null
   );
 }
+/** The head draft of the catalog of the branch (catalog-admin writes it), or null. */
+async function headDraft(db: Db, branch: string) {
+  const ok = (
+    await db.query<{ ok: boolean }>(
+      `SELECT bool_and(CASE WHEN to_regclass(t) IS NULL THEN false
+         ELSE has_table_privilege(t,'SELECT') END) ok
+       FROM unnest(ARRAY['catalog_branch_heads','catalog_draft_versions']) t`,
+    )
+  ).rows[0]?.ok;
+  if (!ok) return null;
+  const row = (
+    await db.query<{ revision: number; payload: unknown }>(
+      `SELECT v.revision,v.payload FROM catalog_branch_heads h
+       JOIN catalog_draft_versions v ON v.branch_id=h.branch_id AND v.revision=h.draft_revision
+       WHERE h.branch_id=$1`,
+      [branch],
+    )
+  ).rows[0];
+  if (!row) return null;
+  const products = DraftProducts.parse(row.payload).products;
+  return { revision: row.revision, products: new Map(products.map((p) => [p.id, p.name.ru])) };
+}
+const DraftProducts = z.object({
+  products: z.array(z.object({ id: slug, name: z.object({ ru: z.string() }) })),
+});
+/** The product ids (not options) of the head publication. */
+const publishedProducts = (catalog: { payload: unknown } | null) =>
+  new Map(
+    (catalog ? menuRows(catalog.payload) : [])
+      .filter((r) => r.kind !== 'option')
+      .map((r) => [r.catalog_key, r.name_ru]),
+  );
 const almatyDay = (now: Date) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(now);
 function schemeIds(list: unknown, depth = 0): string[] {
@@ -300,7 +340,10 @@ function schemeIds(list: unknown, depth = 0): string[] {
   }
   return out;
 }
-/** Live dishes and modifiers of the organization with their card in force and scheme. */
+/**
+ * Live dishes, modifiers and goods of the organization with their card in force and scheme (an
+ * option may be any of them; a product only a dish).
+ */
 async function dishesOf(db: Db, org: string, now: Date) {
   const items = (
     await db.query<{
@@ -312,7 +355,8 @@ async function dishesOf(db: Db, org: string, now: Date) {
       modifiers: unknown;
     }>(
       `SELECT id,type,name,num,sale_price_minor::text,modifiers FROM bo_nomenclature_items
-       WHERE organization_id=$1 AND NOT deleted AND type IN ('DISH','MODIFIER') ORDER BY name,id`,
+       WHERE organization_id=$1 AND NOT deleted AND type IN ('DISH','MODIFIER','GOODS')
+       ORDER BY name,id`,
       [org],
     )
   ).rows;
@@ -377,6 +421,7 @@ export async function readMenuDishes(db: Db, branch: string, input: unknown, now
   const catalog = await headCatalog(db, branch);
   const dishes = await dishesOf(db, org, now);
   const links = await linksOf(db, branch);
+  const draft = await headDraft(db, branch);
   const rows = catalog ? menuRows(catalog.payload) : [];
   const suggestions = suggestLinks(rows, dishes, links);
   const known = new Set<string>();
@@ -445,21 +490,49 @@ export async function readMenuDishes(db: Db, branch: string, input: unknown, now
     rows: out,
     coverage,
     price_differences: differences,
-    // Links of products and options the head catalog no longer has (a changed slug).
+    // Links of products and options the head catalog no longer has (a changed slug), or does not
+    // have yet: a product «Добавить в меню» put in the draft (in_draft) goes live on publication.
     orphans: [...links.values()]
       .filter((l) => !known.has(cellKey(l.catalog_key, l.channel)))
       .map((l) => ({
         catalog_key: l.catalog_key,
         channel: l.channel,
         link: dishView(dishes.get(l.item_id), l.item_id),
+        in_draft: draft?.products.has(l.catalog_key) ?? false,
       })),
-    // What the picker offers: every live dish and modifier.
+    // What the picker offers: every live dish, modifier and goods (the cabinet filters by kind).
     dishes: [...dishes.values()].map((d) => ({
       item_id: d.id,
       name: d.name,
       num: d.num,
       type: d.type,
       price_minor: Number(d.sale_price_minor),
+    })),
+  };
+}
+
+/**
+ * The hall products of the branch a nomenclature item is linked to, for its card: published,
+ * still only in the draft, or neither (the product left the menu). Null before 086.
+ */
+export async function readItemMenu(db: Db, branch: string, item: string) {
+  if (!(await menuDishesReady(db))) return null;
+  const keys = (
+    await db.query<{ catalog_key: string }>(
+      `SELECT catalog_key FROM bo_menu_dish_links
+       WHERE branch_id=$1 AND channel='hall' AND item_id=$2 AND strpos(catalog_key,':')=0
+       ORDER BY catalog_key`,
+      [branch, item],
+    )
+  ).rows.map((r) => r.catalog_key);
+  const published = publishedProducts(await headCatalog(db, branch));
+  const draft = (await headDraft(db, branch))?.products ?? new Map<string, string>();
+  return {
+    hall: keys.map((key) => ({
+      catalog_key: key,
+      name_ru: published.get(key) ?? draft.get(key) ?? null,
+      published: published.has(key),
+      in_draft: draft.has(key),
     })),
   };
 }
@@ -487,13 +560,33 @@ export const MenuDishLinksConfirmCommand = z
   .refine(
     (c) => new Set(c.links.map((l) => cellKey(l.catalog_key, l.channel))).size === c.links.length,
   );
+/**
+ * «Добавить в меню»: link in the hall the product the cabinet has just put in the head draft of
+ * the catalog through the editor's draft save; expected_draft_revision = the draft it answered.
+ */
+export const MenuDishDraftLinkCommand = z.strictObject({
+  type: z.literal('menu_dish_draft_link'),
+  catalog_key: slug,
+  item_id: z.uuid(),
+  expected_draft_revision: z.int().min(1),
+});
 export type MenuDishCommand =
-  z.infer<typeof MenuDishLinkSaveCommand> | z.infer<typeof MenuDishLinksConfirmCommand>;
-export const MENU_DISH_COMMANDS = ['menu_dish_link_save', 'menu_dish_links_confirm'] as const;
+  | z.infer<typeof MenuDishLinkSaveCommand>
+  | z.infer<typeof MenuDishLinksConfirmCommand>
+  | z.infer<typeof MenuDishDraftLinkCommand>;
+export const MENU_DISH_COMMANDS = [
+  'menu_dish_link_save',
+  'menu_dish_links_confirm',
+  'menu_dish_draft_link',
+] as const;
 
-/** A product links to a dish; an option to a modifier or a dish (iiko's modifier scheme). */
+/**
+ * A product links to a dish; an option to a modifier, a dish or goods (what iiko's modifier
+ * scheme may hold).
+ */
+export const MENU_OPTION_TYPES: readonly string[] = Object.freeze(['MODIFIER', 'DISH', 'GOODS']);
 const fits = (key: string, dish: Dish) =>
-  key.includes(':') ? dish.type === 'MODIFIER' || dish.type === 'DISH' : dish.type === 'DISH';
+  key.includes(':') ? MENU_OPTION_TYPES.includes(dish.type) : dish.type === 'DISH';
 
 /**
  * One menu-dish command in the caller's transaction (the shared envelope holds the branch lock,
@@ -507,12 +600,6 @@ export async function menuDishCommand(
   now: Date,
 ) {
   const org = await organizationOf(db, branch);
-  const catalog = await headCatalog(db, branch);
-  if (!catalog) throw new ErrorCode('NOT_READY', 'CATALOG_NOT_PUBLISHED');
-  const rows = menuRows(catalog.payload);
-  const byKey = new Map(rows.map((r) => [r.catalog_key, r]));
-  const dishes = await dishesOf(db, org, now);
-  const links = await linksOf(db, branch);
   const write = (key: string, ch: MenuDishChannel, item: string) =>
     db.query(
       `INSERT INTO bo_menu_dish_links(branch_id,organization_id,catalog_key,channel,item_id,source,updated_by)
@@ -521,6 +608,43 @@ export async function menuDishCommand(
        SET item_id=EXCLUDED.item_id,source='manager',updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()`,
       [branch, org, key, ch, item, actor],
     );
+  if (c.type === 'menu_dish_draft_link') {
+    // A live dish of the hall: never an aggregator's wrapper, a modifier or goods.
+    const dish = (await dishesOf(db, org, now)).get(c.item_id);
+    if (!dish || dish.type !== 'DISH' || wrapperOf(dish.name) !== null)
+      throw new ErrorCode('INVALID_REQUEST');
+    // Exactly the draft the editor's save answered, and a product only that draft has.
+    const draft = await headDraft(db, branch);
+    if (!draft || draft.revision !== c.expected_draft_revision) throw new ErrorCode('CONFLICT');
+    if (!draft.products.has(c.catalog_key))
+      throw new ErrorCode('NOT_FOUND', 'CATALOG_ITEM_NOT_FOUND');
+    const published = publishedProducts(await headCatalog(db, branch));
+    // A published product is linked in the table of the menu, not here.
+    if (published.has(c.catalog_key)) throw new ErrorCode('INVALID_REQUEST');
+    const links = await linksOf(db, branch);
+    if (links.has(cellKey(c.catalog_key, 'hall'))) throw new ErrorCode('CONFLICT');
+    // The dish is a product of the menu (or of its draft) already.
+    for (const l of links.values())
+      if (
+        l.channel === 'hall' &&
+        l.item_id === c.item_id &&
+        !l.catalog_key.includes(':') &&
+        (published.has(l.catalog_key) || draft.products.has(l.catalog_key))
+      )
+        throw new ErrorCode('CONFLICT');
+    await write(c.catalog_key, 'hall', c.item_id);
+    return {
+      result: { catalog_key: c.catalog_key, channel: 'hall' as const, item_id: c.item_id },
+      before: null,
+      entity: null,
+    };
+  }
+  const catalog = await headCatalog(db, branch);
+  if (!catalog) throw new ErrorCode('NOT_READY', 'CATALOG_NOT_PUBLISHED');
+  const rows = menuRows(catalog.payload);
+  const byKey = new Map(rows.map((r) => [r.catalog_key, r]));
+  const dishes = await dishesOf(db, org, now);
+  const links = await linksOf(db, branch);
   if (c.type === 'menu_dish_link_save') {
     const old = links.get(cellKey(c.catalog_key, c.channel));
     if ((old?.item_id ?? null) !== c.expected_item_id) throw new ErrorCode('CONFLICT');
