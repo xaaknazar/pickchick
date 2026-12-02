@@ -131,8 +131,11 @@ PostgreSQL), переводит все службы PickChick в «Отключ�
 
 3. `BACKUP_DESTINATION_MISSING`: места копий старого компьютера здесь нет, задача копий
    оставлена выключенной. Указать новое место тем же инструментом копий (ключ архива прежний,
-   старые копии читаются): `install-edge-backup.ps1 -Mode Install -BranchId <uuid точки>
--Destination '<папка>' [-AllowSameDisk]` ([edge-backup.md](../../infra/windows/edge-backup.md)).
+   старые копии читаются, порядок в [edge-backup.md](../../infra/windows/edge-backup.md)):
+
+   ```powershell
+   .\install-edge-backup.ps1 -Mode Install -BranchId <uuid точки> -Destination '<папка>' [-AllowSameDisk]
+   ```
 
 ### 5. Проверка точки
 
