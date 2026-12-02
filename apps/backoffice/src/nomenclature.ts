@@ -26,6 +26,7 @@ import {
   type NomenclatureListItem,
 } from './nomenclature-model.js';
 import type { MenuDishesPage } from './menu-dishes.js';
+import type { RealizationPage } from './realization.js';
 import {
   chartable,
   chartDeleteDialog,
@@ -49,6 +50,8 @@ export type NomenclatureCallbacks = {
   rights: (permission: string) => string | null;
   /** «Меню и блюда» (owner 02.12.2026), while the server reports capabilities.menu_dishes. */
   menu?: () => MenuDishesPage | null;
+  /** «Акт реализации» (stage 3, 02.12.2026), shown with «Меню и блюда». */
+  realization?: () => RealizationPage | null;
 };
 const almatyToday = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());
@@ -106,7 +109,7 @@ export class NomenclaturePage {
   private version = '';
   private loading = false;
   /** «Номенклатура» or «Меню и блюда». */
-  private mode: 'items' | 'menu' = 'items';
+  private mode: 'items' | 'menu' | 'realization' = 'items';
 
   constructor(private readonly callbacks: NomenclatureCallbacks) {}
 
@@ -202,9 +205,12 @@ export class NomenclaturePage {
     if (menu) {
       const modes = el('nav', 'inventory-tabs nm-modes');
       modes.setAttribute('aria-label', 'Номенклатура или меню');
+      const realization = this.callbacks.realization?.() ?? null;
+      if (!realization && this.mode === 'realization') this.mode = 'items';
       for (const [key, label] of [
         ['items', 'Номенклатура и техкарты'],
         ['menu', 'Меню и блюда'],
+        ...(realization ? ([['realization', 'Акт реализации']] as const) : []),
       ] as const) {
         const b = button(
           label,
@@ -221,6 +227,10 @@ export class NomenclaturePage {
       host.append(modes);
       if (this.mode === 'menu') {
         menu.render(host);
+        return;
+      }
+      if (this.mode === 'realization' && realization) {
+        realization.render(host);
         return;
       }
     } else this.mode = 'items';

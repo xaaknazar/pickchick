@@ -36,6 +36,7 @@ import {
 } from './roles.js';
 import { readCosting } from './costing.js';
 import { nomenclatureReady, readNomenclature } from './nomenclature.js';
+import { isRealizationQuery, readRealization } from './realization.js';
 import { nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
 import {
   isMenuQuery,
@@ -135,6 +136,7 @@ export * from './roles.js';
 export * from './costing.js';
 export * from './nomenclature.js';
 export * from './menu-dishes.js';
+export * from './realization.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -903,6 +905,8 @@ export class Backoffice {
           if (!(await nomenclatureReady(db))) throw new ErrorCode('NOT_READY');
           return readMenuDishes(db, branch, input, new Date());
         }
+        // «Акт реализации» (02.12, stage 3): `{realization: date}`, read only (realization.ts).
+        if (isRealizationQuery(input)) return readRealization(db, branch, input, new Date());
         return readNomenclature(db, branch, input, new Date());
       }
       // «Скорость кухни» (owner 27.11): read only, every role reads.

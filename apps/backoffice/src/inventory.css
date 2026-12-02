@@ -348,6 +348,13 @@
 .nm-lines-wrap {
   overflow-x: auto;
 }
+/* «Акт реализации» (stage 3, 02.12.2026, realization.ts). */
+.realization h3 {
+  margin: 20px 0 8px;
+}
+.realization td:first-child {
+  min-width: 150px;
+}
 /* «Меню и блюда» (owner 02.12.2026, menu-dishes.ts): the menu next to the dishes of iiko. */
 .nm-modes {
   margin-bottom: 12px;

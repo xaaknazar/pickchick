@@ -256,8 +256,12 @@ function prevDay(date: string): string {
 export function writeoffText(v: ChartVersion, departments: Map<string, string>): string {
   if (v.writeoff_strategy === 'ASSEMBLE') return 'Списывать ингредиенты (по техкарте)';
   const spec = v.writeoff_departments;
-  if (!spec || spec.departments.length === 0)
-    return spec?.inverse ? 'Списывать ингредиенты на всех точках' : 'Списывать готовое изделие';
+  // iiko's departments filter: an empty list with inverse is every department, without it none.
+  if (!spec) return 'Списывать готовое изделие';
+  if (spec.departments.length === 0)
+    return spec.inverse
+      ? 'Списывать готовое изделие на всех точках'
+      : 'Списывать ингредиенты на всех точках';
   const names = spec.departments.map((d) => departments.get(d) ?? 'другая точка').join(', ');
   return spec.inverse
     ? `Списывать готовое изделие, кроме: ${names}`

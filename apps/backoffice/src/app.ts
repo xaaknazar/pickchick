@@ -25,6 +25,8 @@ import { DISCOUNTS_SECTION } from './discounts-model.js';
 import { SupplyPage } from './supply.js';
 import { NomenclaturePage } from './nomenclature.js';
 import { MenuDishesPage } from './menu-dishes.js';
+import { RealizationPage } from './realization.js';
+import { realizationAct } from './realization-model.js';
 import { menuDishes, menuDishesAvailable, menuDishesEditable } from './menu-dishes-model.js';
 import {
   NOMENCLATURE_SECTION,
@@ -323,6 +325,15 @@ const menuDishesPage = new MenuDishesPage({
   can: (permission) => operations.data !== null && permitted(operations.data, permission),
   rights: (permission) => rightsText(operations.data, permission),
 });
+// «Акт реализации» (stage 3, 02.12.2026): next to «Меню и блюда», read only.
+const realizationPage = new RealizationPage({
+  load: async (date) => {
+    const out = await operations.opsView('nomenclature', { realization: date });
+    return realizationAct(out.value, out.branch, date);
+  },
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+});
 // «Номенклатура и техкарты» (owner 01.12.2026), only with capabilities.nomenclature.
 const nomenclaturePage = new NomenclaturePage({
   list: async (date) => {
@@ -348,6 +359,7 @@ const nomenclaturePage = new NomenclaturePage({
   can: (permission) => operations.data !== null && permitted(operations.data, permission),
   rights: (permission) => rightsText(operations.data, permission),
   menu: () => (menuDishesAvailable(operations.data) ? menuDishesPage : null),
+  realization: () => (menuDishesAvailable(operations.data) ? realizationPage : null),
 });
 // Lane bo-ui2 step 5 «Расстановка», only with capabilities.staff_assignment.
 const assignmentPage = new AssignmentPage({
@@ -387,6 +399,7 @@ function syncOperations() {
     discountPage.clear();
     supplyPage.clear();
     nomenclaturePage.clear();
+    realizationPage.clear();
     assignmentPage.clear();
     finance.clear();
     financeView.clear();

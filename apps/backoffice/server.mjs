@@ -333,7 +333,12 @@ export const allowed = (method, path) => {
       (search?.length ?? 0) <= 200 &&
       // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes.
       (q.get('menu') === null || (q.get('menu') === 'dishes' && [...q.keys()].length === 1)) &&
-      [...q.keys()].every((k) => k === 'id' || k === 'date' || k === 'menu') &&
+      // «Акт реализации» (stage 3, 02.12): realization=<day> alone.
+      (q.get('realization') === null ||
+        (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
+      [...q.keys()].every(
+        (k) => k === 'id' || k === 'date' || k === 'menu' || k === 'realization',
+      ) &&
       q.getAll('id').length <= 1 &&
       q.getAll('date').length <= 1 &&
       (id === null || new RegExp(`^${UUID}$`, 'i').test(id)) &&
@@ -551,6 +556,8 @@ const assets = new Map([
     'nomenclature-editor',
     'menu-dishes',
     'menu-dishes-model',
+    'realization',
+    'realization-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,
