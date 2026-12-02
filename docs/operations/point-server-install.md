@@ -153,11 +153,19 @@ Edge и владельца переключается на устройство 
 fulfillment`: станции «Приготовление» и «Сборка и выдача», маршруты первого меню так же, как их вывела
 бы синхронизация меню, `fulfillment_config` с producer облака, шесть станций KDS с выключенной
 раскладкой); если меню не пришло за `-MenuWaitMinutes`, повтор позже с `-KitchenOnly`; продление
-ключа сервера (`install-identity-rotation.ps1 -AutoRotate -IncludePosSync`). Форматы файлов и XML те
+ключа сервера (`install-identity-rotation.ps1 -AutoRotate -IncludePosSync`). Перед кухней ставится
+шлюз LAN (TLS 3443) в раскладке `install-kitchen-lan.ps1`: слушает все адреса сервера (`anyAddress`,
+роутер может сменить адрес), `posPairing: true`, `clients: []` (нужен шлюз cf41c16c или новее),
+конфиг проверяется `kitchen-lan-gateway.mjs --check` до запуска службы, правило брандмауэра TCP 3443
+без привязки к адресу, только локальная подсеть и профили Private/Domain (сеть Public на этом
+интерфейсе переводится в Private), проверка `kitchen-lan-check.mjs --loopback`, запись
+`installation.json` формата `pickchick-kitchen-lan-v2` с `posPairing: on`, так что экраны кухни потом
+добавляет обычный `update-kitchen-lan-clients.ps1`. Форматы файлов и XML те
 же, что пишут установщики лестницы, проверки самих служб и разборщики лестницы их принимают
 (`tests/operations/point-services.test.mjs`, `tests/integration/point-streams.test.mjs`).
 
-Ещё не сделано в этой фазе: шлюз LAN с `-PosPairing On` и самопривязка кассы на 127.0.0.1 (`linkDesk`),
+Ещё не сделано в этой фазе: самопривязка кассы этого моноблока на 127.0.0.1 (`linkDesk`, делает
+программа кассы после установки), `EDGE_DEVICE_CENTER_ENABLED` (значение как на действующей точке),
 копии (`install-edge-backup.ps1`, нужен выбор диска), состав сотрудников точки (сегодня
 `staff-roster-apply.mjs` оператором), включение раскладки KDS и режима продаж, Kaspi и Webkassa.
 

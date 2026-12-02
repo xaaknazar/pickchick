@@ -14,10 +14,12 @@ the same release. Steps, each with one JSON progress line on standard output:
   5. the WinSW services registered, Edge restarted on the new environment;
   6. the register sales stream bound in the edge database (point-streams-db.mjs pos);
   7. the services started in order, both private tunnels listening;
-  8. the kitchen of the point once the first back-office menu is active (point-streams-db.mjs
+  8. the LAN gateway (TLS 3443, every address, desks link by back-office code, no kitchen
+     screens yet: update-kitchen-lan-clients.ps1 adds them later);
+  9. the kitchen of the point once the first back-office menu is active (point-streams-db.mjs
      fulfillment; waits up to -MenuWaitMinutes, then reports waiting_menu: run again with
      -KitchenOnly later);
-  9. identity renewal (install-identity-rotation.ps1 next to this script, automatic, with the
+ 10. identity renewal (install-identity-rotation.ps1 next to this script, automatic, with the
      POS sync copy).
 Nothing secret is printed. A failed run leaves its files for inspection; the claim cannot be
 repeated (the point then has a server): the manager deactivates it in the back office and the
@@ -51,6 +53,13 @@ $ssh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
 $keygen = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'
 $script:nodeExe = Join-Path $program ('Edge\' + $FoundationRelease + '\node\node.exe')
 $wrapperSource = Join-Path $program ('Edge\' + $FoundationRelease + '\PickChickEdge.exe')
+# LAN gateway (TLS 3443) in the layout of install-kitchen-lan.ps1, so that
+# update-kitchen-lan-clients.ps1 later adds the kitchen screens to it.
+$lanServiceRoot = Join-Path $program 'KitchenLAN'
+$lanDataRoot = Join-Path $data 'KitchenLAN'
+$lanPrivateRoot = Join-Path $lanDataRoot 'private'
+$lanLogs = Join-Path $lanDataRoot 'logs'
+$lanPort = 3443
 
 function Write-Step([string]$Step, [hashtable]$Extra = @{}) {
     $line = [ordered]@{ event = 'point_services'; step = $Step }
@@ -200,6 +209,123 @@ function Invoke-Kitchen {
     return $state
 }
 
+# Private IPv4 of the interface that carries the default route (the restaurant router).
+function Get-LanAddress {
+    $route = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object { $_.RouteMetric + $_.InterfaceMetric })
+    foreach ($candidate in $route) {
+        foreach ($ip in @(Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $candidate.InterfaceIndex -ErrorAction SilentlyContinue | Where-Object { $_.AddressState -eq 'Preferred' })) {
+            $parsed = $null
+            if (-not [Net.IPAddress]::TryParse($ip.IPAddress, [ref]$parsed)) { continue }
+            $b = $parsed.GetAddressBytes()
+            if ($b[0] -eq 10 -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or ($b[0] -eq 192 -and $b[1] -eq 168)) {
+                return [pscustomobject]@{ Address = $parsed.ToString(); InterfaceIndex = $candidate.InterfaceIndex }
+            }
+        }
+    }
+    throw 'This computer has no private network address behind a router. Connect it to the point network and run the installation again.'
+}
+
+function Get-FileSha256([string]$Path) {
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() } finally { $hash.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+# The LAN gateway of a new point server: listens on every address of the server (anyAddress, the
+# router may change the address), no clients yet, and posPairing on, so the desks of the point,
+# this computer's own desk over 127.0.0.1 included, link themselves with a back-office code.
+# Same files, ACLs, service and record as install-kitchen-lan.ps1 + update-kitchen-lan-clients.ps1
+# (format pickchick-kitchen-lan-v2), so the kitchen screens are added later by the updater.
+function Install-LanGateway([string]$BranchLabel) {
+    $lan = Get-LanAddress
+    $connection = @(Get-NetConnectionProfile -InterfaceIndex $lan.InterfaceIndex -ErrorAction SilentlyContinue)
+    if ($connection.Count -and [string]$connection[0].NetworkCategory -ceq 'Public') {
+        # The rule admits Private and Domain networks only; the point network is private.
+        Set-NetConnectionProfile -InterfaceIndex $lan.InterfaceIndex -NetworkCategory Private
+    }
+    $null = [IO.Directory]::CreateDirectory($lanServiceRoot, (New-Acl 'read' $true))
+    $null = [IO.Directory]::CreateDirectory($lanDataRoot, (New-Acl 'private' $true))
+    $null = [IO.Directory]::CreateDirectory($lanPrivateRoot, (New-Acl 'read' $true))
+    $null = [IO.Directory]::CreateDirectory($lanLogs, (New-Acl 'modify' $true))
+    $gateway = Join-Path $lanServiceRoot 'kitchen-lan-gateway.mjs'
+    $profiles = Join-Path $lanServiceRoot 'lan-route-profiles.mjs'
+    $check = Join-Path $lanServiceRoot 'kitchen-lan-check.mjs'
+    foreach ($pair in @(@('kitchen-lan-gateway.mjs', $gateway), @('lan-route-profiles.mjs', $profiles), @('kitchen-lan-check.mjs', $check))) {
+        $source = Join-Path $PSScriptRoot $pair[0]
+        Assert-OrdinaryPath $source
+        [IO.File]::Copy($source, $pair[1], $false)
+    }
+    $image = Join-Path $lanServiceRoot 'PickChickKitchenLAN.exe'
+    [IO.File]::Copy($wrapperSource, $image, $false)
+    $configPath = Join-Path $lanPrivateRoot 'gateway.json'
+    $pfxPath = Join-Path $lanPrivateRoot 'server.pfx'
+    $random = [byte[]]::new(48)
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($random) } finally { $rng.Dispose() }
+    $passphrase = [Convert]::ToBase64String($random); [Array]::Clear($random, 0, $random.Length)
+    $secure = ConvertTo-SecureString $passphrase -AsPlainText -Force
+    # CertSign as in install-kitchen-lan.ps1: Electron accepts the pinned self-signed certificate
+    # as its own issuer only with keyCertSign.
+    $cert = New-SelfSignedCertificate -Type SSLServerAuthentication -KeyUsage DigitalSignature, KeyEncipherment, CertSign -Subject 'CN=PickChick Kitchen LAN' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy Exportable -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddYears(1) -TextExtension @("2.5.29.17={text}IPAddress=$($lan.Address)")
+    $null = Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $secure -CryptoAlgorithmOption AES256_SHA256 -ChainOption EndEntityCertOnly -NoProperties
+    $secure.Dispose()
+    Write-PrivateText $configPath (([ordered]@{
+        bindAddress = $lan.Address; port = $lanPort; anyAddress = $true; posPairing = $true; clients = @()
+        edgePort = 3101; pfxPath = $pfxPath; passphrase = $passphrase
+    }) | ConvertTo-Json -Depth 3)
+    $passphrase = $null
+    foreach ($path in @($configPath, $pfxPath)) { Set-Acl -LiteralPath $path -AclObject (New-Acl 'read' $false) }
+    $checked = Invoke-Node @($gateway, '--check', $configPath) 'lan-check-config' -AllowFailure
+    if ($checked.ExitCode -ne 0 -or $checked.Output -notmatch '"LAN_GATEWAY_CONFIG_OK"') { throw 'The LAN gateway refused its configuration.' }
+    $pem = "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($cert.RawData, [Base64FormattingOptions]::InsertLineBreaks).Replace("`r`n", "`n") + "`n-----END CERTIFICATE-----`n"
+    $publicPath = Join-Path $lanDataRoot 'public-kitchen-config.json'
+    Write-PrivateText $publicPath (([ordered]@{ edgeHost = $lan.Address; edgePort = $lanPort; edgeCertificatePem = $pem; branchLabel = $BranchLabel }) | ConvertTo-Json)
+    Write-PrivateText (Join-Path $lanDataRoot 'public-lan-config.json') (([ordered]@{ edgeHost = $lan.Address; edgePort = $lanPort; edgeCertificatePem = $pem; branchLabel = $BranchLabel }) | ConvertTo-Json -Compress)
+    $esc = { param([string]$v) [Security.SecurityElement]::Escape($v) }
+    Write-PrivateText (Join-Path $lanServiceRoot 'PickChickKitchenLAN.xml') @"
+<service>
+  <id>PickChickKitchenLAN</id><name>PickChick Kitchen LAN</name>
+  <description>Authenticated kitchen and cash desk access through pinned TLS on the restaurant network.</description>
+  <executable>$(& $esc $script:nodeExe)</executable>
+  <arguments>&quot;$(& $esc $gateway)&quot; &quot;$(& $esc $configPath)&quot;</arguments>
+  <workingdirectory>$(& $esc $lanServiceRoot)</workingdirectory>
+  <serviceaccount><domain>NT AUTHORITY</domain><user>LocalService</user></serviceaccount>
+  <startmode>Automatic</startmode><delayedAutoStart>true</delayedAutoStart>
+  <depend>PickChickEdge</depend><stoptimeout>15 sec</stoptimeout>
+  <onfailure action="restart" delay="5 sec"/><onfailure action="restart" delay="15 sec"/><onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure><logpath>$(& $esc $lanLogs)</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>
+"@
+    $null = Invoke-Native $image 'install' 'register-PickChickKitchenLAN'
+    # Any address of this computer, the local subnet only, private and domain networks only.
+    $null = New-NetFirewallRule -Name PickChickKitchenLAN -DisplayName 'PickChick LAN TLS only' -Direction Inbound -Action Allow -Enabled True -Profile Private, Domain -Protocol TCP -LocalAddress Any -LocalPort $lanPort -RemoteAddress LocalSubnet -Program $script:nodeExe
+    Start-Service -Name PickChickKitchenLAN
+    (Get-Service PickChickKitchenLAN).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $listeners = @(Get-NetTCPConnection -LocalPort $lanPort -State Listen -ErrorAction SilentlyContinue)
+        if ($listeners.Count) { break }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    $installed = Get-CimInstance Win32_Service -Filter "Name='PickChickKitchenLAN'"
+    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '0.0.0.0') { throw 'The LAN gateway did not open its port.' }
+    $process = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $listeners[0].OwningProcess)
+    if ($process.ExecutablePath -ine $script:nodeExe -or $process.ParentProcessId -ne $installed.ProcessId -or $installed.StartName -ine 'NT AUTHORITY\LocalService') { throw 'Unexpected LAN gateway listener.' }
+    $null = Invoke-Node @($check, $publicPath, '--loopback') 'lan-check'
+    $certificateSha256 = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($cert.RawData)).Replace('-', '').ToLowerInvariant()
+    Write-PrivateText (Join-Path $lanDataRoot 'installation.json') (([ordered]@{
+        format = 'pickchick-kitchen-lan-v2'; completed = $true; cashierAddress = $lan.Address; configFormat = 'clients'
+        anyAddress = $true; posPairing = 'on'; clients = @()
+        certificateSha256 = $certificateSha256; certificateExpiresAt = $cert.NotAfter.ToUniversalTime().ToString('o')
+        gatewaySha256 = (Get-FileSha256 $gateway); checkSha256 = (Get-FileSha256 $check); profilesSha256 = (Get-FileSha256 $profiles)
+        installedBy = 'install-point-services.ps1'; checkedAt = [DateTime]::UtcNow.ToString('o')
+    }) | ConvertTo-Json -Depth 3)
+    return [pscustomobject]@{ Address = $lan.Address; CertificateSha256 = $certificateSha256 }
+}
+
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::Is64BitProcess -or $PSVersionTable.PSEdition -ne 'Desktop') {
     throw 'Use elevated 64-bit Windows PowerShell 5.1.'
 }
@@ -227,6 +353,14 @@ foreach ($name in @('PickChickFulfillmentTunnel', 'PickChickSyncTunnel', 'PickCh
 foreach ($port in @(43100, 43110)) {
     if (@(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count) { throw 'A tunnel port is occupied.' }
 }
+if ((Get-Service -Name PickChickKitchenLAN -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $lanServiceRoot) -or (Test-Path -LiteralPath $lanDataRoot) -or (Get-NetFirewallRule -Name PickChickKitchenLAN -ErrorAction SilentlyContinue)) {
+    throw 'A LAN gateway is already installed on this computer; nothing was changed.'
+}
+if (@(Get-NetTCPConnection -LocalPort $lanPort -State Listen -ErrorAction SilentlyContinue).Count) { throw 'The LAN port 3443 is occupied.' }
+foreach ($name in @('kitchen-lan-gateway.mjs', 'lan-route-profiles.mjs', 'kitchen-lan-check.mjs')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) { throw 'The LAN gateway files are missing next to this script.' }
+}
+$null = Get-LanAddress
 foreach ($tool in @($ssh, $keygen)) {
     if (-not (Test-Path -LiteralPath $tool -PathType Leaf) -or (Get-AuthenticodeSignature -LiteralPath $tool).Status -ne 'Valid') {
         throw 'The Windows OpenSSH client is missing. Settings, Apps, Optional features: add ''OpenSSH Client'', then run the installation again.'
@@ -301,11 +435,15 @@ foreach ($name in $written.start_order) {
 }
 Write-Step 'started'
 
-# 8. Kitchen after the first menu.
+# 8. LAN gateway: desks link by code, kitchen screens are added later.
+$lan = Install-LanGateway ([string]$claimed.branch_name)
+Write-Step 'lan_gateway' @{ address = $lan.Address }
+
+# 9. Kitchen after the first menu.
 $kitchen = Invoke-Kitchen
 Write-Step 'kitchen' @{ state = [string]$kitchen.state }
 
-# 9. Identity renewal before the 30 days of the claimed identity run out.
+# 10. Identity renewal before the 30 days of the claimed identity run out.
 $rotation = & (Join-Path $PSScriptRoot 'install-identity-rotation.ps1') -Mode Install -BranchId $written.branch_id -DeviceId $written.device_id -AutoRotate -IncludePosSync
 Write-PrivateText (Join-Path $recordRoot 'identity-rotation.log') ([string]($rotation -join "`n")) -Replace
 Write-Step 'identity_rotation'
@@ -314,5 +452,6 @@ Write-PrivateText $servicesRecord (([ordered]@{
     sourceCommit = $SourceCommit; phase = 'services'; completedAt = [DateTime]::UtcNow.ToString('o')
     branchId = [string]$written.branch_id; deviceId = [string]$written.device_id
     services = @($written.start_order); kitchen = [string]$kitchen.state; desk = [bool]$claimed.desk
+    lanAddress = $lan.Address; lanCertificateSha256 = $lan.CertificateSha256
 }) | ConvertTo-Json)
 Write-Step 'done' @{ kitchen = [string]$kitchen.state }
