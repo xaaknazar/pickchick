@@ -740,14 +740,22 @@ function Register-MovedService($Record, [string]$TargetSid, [string]$SourceMachi
         $bytes = [byte[]]::new($sd.BinaryLength); $sd.GetBinaryForm($bytes, 0); [PcMoveNative]::SetSecurity($name, $bytes)
     }
 }
+<# Kind and data of one registry value as text; a missing value is 'null'. #>
+function Get-ServiceValueText($Record, [string]$Name) {
+    $p = $Record.values.PSObject.Properties[$Name]
+    if (-not $p -or $null -eq $p.Value) { return 'null' }
+    return ([string]$p.Value.kind + ':' + (ConvertTo-Json -InputObject $p.Value.data -Compress -Depth 4))
+}
 function Compare-MovedService($Record, [switch]$WithStart) {
     $now = Get-ServiceRecord $Record.name
+    $differs = @()
     foreach ($valueName in $script:ServiceValues) {
         if ($valueName -eq 'Start' -and -not $WithStart) { continue }
-        $a = Get-RecordValue $Record $valueName; $b = Get-RecordValue $now $valueName
-        if ($valueName -eq 'ObjectName' -and ([string]$a) -ieq ([string]$b)) { continue }
-        if ((ConvertTo-Json -InputObject $a -Compress -Depth 4) -cne (ConvertTo-Json -InputObject $b -Compress -Depth 4)) { throw ('SERVICE_DIFFERS: ' + $Record.name + ' ' + $valueName) }
+        $a = Get-ServiceValueText $Record $valueName; $b = Get-ServiceValueText $now $valueName
+        if ($valueName -eq 'ObjectName' -and $a -ieq $b) { continue }
+        if ($a -cne $b) { $differs += ($valueName + ' was ' + $a + ' now ' + $b) }
     }
+    if ($differs.Count) { throw ('SERVICE_DIFFERS: ' + $Record.name + ': ' + ($differs -join '; ')) }
 }
 function New-ItemSecurity([bool]$IsDir, [string]$Sddl) {
     $explicit = Get-ExplicitSddl $Sddl
