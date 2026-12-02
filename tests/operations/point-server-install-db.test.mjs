@@ -21,7 +21,7 @@ import {
 import { cashierReportFunctionGrants } from '../../infra/windows/cashier-report-function-grants.mjs';
 import { stationPlanReadGrant } from '../../infra/windows/station-plan-read-grant.mjs';
 import { assertRemoteStopPrivileges } from '../../infra/windows/remote-stops-upgrade-db.mjs';
-import { assertDevicePrivileges } from '../../infra/windows/terminal-access-upgrade-db.mjs';
+import { deviceAclEntries } from '../../infra/windows/terminal-access-upgrade-db.mjs';
 import { assertSyncRelationRights } from '../../infra/windows/native-pos-sync-db.mjs';
 import { assertBackupPrivileges } from '../../infra/windows/edge-backup-setup.mjs';
 
@@ -189,7 +189,26 @@ test(
 
         // Exact-privilege checks of the ladder tools for each service login.
         await assertRemoteStopPrivileges(owner);
-        await assertDevicePrivileges(owner, {});
+        // The 020 tool's exact device worker profile plus the presence read of the 1021 release
+        // (runtime-schema-1021.mjs); assertDevicePrivileges itself predates 021.
+        const device = SERVICE_ROLES.deviceAccess;
+        const held = catalog.flatMap((row) => {
+          const relation =
+            /^relation\|([a-z0-9_]+)\|[a-zS]\|owner=[a-z_]+\|([a-z_]+)\|([A-Z]+)\|/.exec(row);
+          if (relation && relation[2] === device)
+            return [`${device}|${relation[1]}||${relation[3]}`];
+          const column = /^column\|([a-z0-9_]+)\.([a-z0-9_]+)\|([a-z_]+)\|([A-Z]+)\|/.exec(row);
+          if (column && column[3] === device)
+            return [`${device}|${column[1]}|${column[2]}|${column[4]}`];
+          return [];
+        });
+        assert.deepEqual(
+          held.sort(),
+          [
+            ...deviceAclEntries(device, 'public', true),
+            `${device}|terminal_presence||SELECT`,
+          ].sort(),
+        );
         await assertSyncRelationRights(owner, { requireGranted: true, posSales: true });
         await assertBackupPrivileges(owner);
 
