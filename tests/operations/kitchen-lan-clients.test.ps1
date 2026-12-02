@@ -36,8 +36,8 @@ foreach ($name in @('Test-LanIPv4', 'Test-LanText')) { Assert-True ($update[$nam
 Assert-True ($update['Test-LanIPv4'] -ceq $installer['Test-LanIPv4']) 'Test-LanIPv4 is the installer one'
 Assert-True ($update['Assert-LanAcl'] -ceq $installer['Assert-LanAcl']) 'Assert-LanAcl is the installer one'
 foreach ($text in $kitchen.Values) { . ([scriptblock]::Create($text)) }
-foreach ($name in @('New-PosPrinter', 'New-PosClientConfig')) { . ([scriptblock]::Create($pos[$name])) }
-foreach ($name in @('Read-LanClients', 'ConvertTo-LanJsonString', 'Test-LanKeyClients', 'New-LanGatewayConfig', 'Get-LanProfileCounts')) { . ([scriptblock]::Create($update[$name])) }
+foreach ($name in @('New-PosPrinter', 'New-PosClientConfig', 'Get-PosLanKey')) { . ([scriptblock]::Create($pos[$name])) }
+foreach ($name in @('Read-LanClients', 'ConvertTo-LanJsonString', 'Test-LanKeyClients', 'Get-LanPosPairing', 'Test-LanAnyAddress', 'New-LanGatewayConfig', 'Get-LanProfileCounts')) { . ([scriptblock]::Create($update[$name])) }
 
 $utf8 = [Text.UTF8Encoding]::new($false)
 $out = $env:LAN_TEST_OUT
@@ -184,6 +184,38 @@ Assert-Throws { New-LanGatewayConfig $withExtra $list } 'LAN_CONFIG_INVALID' 'un
 $short = ConvertFrom-Json -InputObject '{"bindAddress":"10.20.0.1","port":3443,"edgePort":3101,"pfxPath":"x","passphrase":"short"}'
 Assert-Throws { New-LanGatewayConfig $short $list } 'LAN_CONFIG_INVALID' 'short passphrase'
 
+# ---- Cash desk pairing by code (-PosPairing On|Off, 02.12.2026) ----
+# State after a run: the switch wins, otherwise installation.json; config and record must agree.
+Assert-True ((Get-LanPosPairing '' $false '') -ceq '') 'never switched on: no pairing'
+Assert-True ((Get-LanPosPairing 'On' $false '') -ceq 'on') 'On switches pairing on'
+Assert-True ((Get-LanPosPairing 'on' $false '') -ceq 'on') 'the switch value is not case sensitive'
+Assert-True ((Get-LanPosPairing '' $true 'on') -ceq 'on') 'a run without the switch keeps pairing on'
+Assert-True ((Get-LanPosPairing 'Off' $true 'on') -ceq 'off') 'Off after On'
+Assert-True ((Get-LanPosPairing '' $false 'off') -ceq 'off') 'a run without the switch keeps it off'
+Assert-True ((Get-LanPosPairing 'On' $false 'off') -ceq 'on') 'On again after Off'
+Assert-True ((Get-LanPosPairing 'Off' $false '') -ceq '') 'Off on a gateway that never paired changes nothing'
+Assert-True ((Get-LanPosPairing '' $false 'off' -Legacy) -ceq '') 'legacy after Off'
+Assert-Throws { Get-LanPosPairing '' $true '' } 'LAN_POS_PAIRING_RECORD' 'config on, record without pairing'
+Assert-Throws { Get-LanPosPairing '' $false 'on' } 'LAN_POS_PAIRING_RECORD' 'record on, config without pairing'
+Assert-Throws { Get-LanPosPairing '' $false 'yes' } 'LAN_POS_PAIRING_RECORD' 'unknown recorded value'
+Assert-Throws { Get-LanPosPairing 'On' $false '' -Legacy } 'LAN_POS_PAIRING_LEGACY' 'no pairing in the legacy format'
+Assert-Throws { Get-LanPosPairing '' $true 'on' -Legacy } 'LAN_POS_PAIRING_LEGACY' 'legacy while pairing is on'
+Assert-True ((Test-LanAnyAddress $list 'on') -and (Test-LanAnyAddress $list 'off') -and -not (Test-LanAnyAddress $list '') -and (Test-LanAnyAddress $keyed '')) 'pairing and paired desks need every address'
+$pairingConfig = New-LanGatewayConfig $current $list -PosPairing 'on'
+$parsed = ConvertFrom-Json -InputObject $pairingConfig
+Assert-True ((@($parsed.PSObject.Properties.Name) -join ',') -ceq 'bindAddress,port,anyAddress,posPairing,clients,maxConnections,edgePort,pfxPath,passphrase' -and $parsed.anyAddress -eq $true -and $parsed.posPairing -eq $true) 'On: every address and the pairing routes'
+[IO.File]::WriteAllText((Join-Path $out 'gateway-pairing.json'), $pairingConfig, $utf8)
+$offConfig = New-LanGatewayConfig $parsed $list -PosPairing 'off'
+$parsed = ConvertFrom-Json -InputObject $offConfig
+Assert-True ((@($parsed.PSObject.Properties.Name) -join ',') -ceq 'bindAddress,port,anyAddress,clients,maxConnections,edgePort,pfxPath,passphrase' -and $parsed.anyAddress -eq $true) 'Off: the pairing routes close, every address stays for paired desks'
+[IO.File]::WriteAllText((Join-Path $out 'gateway-paired-off.json'), $offConfig, $utf8)
+Assert-True ((New-LanGatewayConfig $parsed $list) -cnotmatch 'anyAddress|posPairing') 'no pairing state: bound to one address as before'
+Assert-True ((New-LanGatewayConfig (ConvertFrom-Json -InputObject $pairingConfig) $keyed -PosPairing 'on') -cmatch '"anyAddress":true,"posPairing":true,"clients":\[\{"keySha256"') 'pairing with key clients'
+Assert-Throws { New-LanGatewayConfig $current $single -Legacy -PosPairing 'on' } 'LAN_CONFIG_INVALID' 'legacy format with pairing'
+Assert-Throws { New-LanGatewayConfig $current $list -PosPairing 'yes' } 'LAN_CONFIG_INVALID' 'unknown pairing state'
+$badPairing = ConvertFrom-Json -InputObject '{"bindAddress":"10.20.0.1","port":3443,"anyAddress":true,"posPairing":false,"edgePort":3101,"pfxPath":"x","passphrase":"0123456789abcdef0123456789abcdef"}'
+Assert-Throws { New-LanGatewayConfig $badPairing $list } 'LAN_CONFIG_INVALID' 'installed posPairing other than true'
+
 # ---- Kitchen client config (the Node test validates every file with kitchen-desktop) ----
 $publicRead = Read-LanPublicConfig (Json $public)
 function Save([string]$Name, $Config) { [IO.File]::WriteAllText((Join-Path $out $Name), ($Config | ConvertTo-Json -Depth 5 -Compress), $utf8) }
@@ -238,6 +270,25 @@ Assert-Throws { New-PosClientConfig $posExisting $publicRead ([guid]$otherId) $n
 Assert-True ((New-PosClientConfig $posExisting $publicRead ([guid]$otherId) $null -Replace).terminalId -ceq $otherId) 'terminal change with -Replace'
 Assert-Throws { New-PosClientConfig (ConvertFrom-Json -InputObject ('{"terminalId":"' + $id + '","pinLength":5}')) $publicRead ([guid]::Empty) $null } 'POS_CONFIG_INVALID' 'pinLength'
 Assert-Throws { New-PosClientConfig (ConvertFrom-Json -InputObject ('{"terminalId":"' + $id + '","edgeUrl":"x"}')) $publicRead ([guid]::Empty) $null } 'POS_CONFIG_INVALID' 'unknown key'
+# A desk linked by a back-office code (POS 0.6.6): lanKey stays true, the key file is only read.
+$linked = ConvertFrom-Json -InputObject ('{"edgeHost":"10.20.0.99","edgePort":3443,"edgeCertificatePem":"old","terminalId":"' + $id + '","lanKey":true,"pinLength":4}')
+$linkedConfig = New-PosClientConfig $linked $publicRead ([guid]::Empty) $escpos
+Assert-True ($linkedConfig.lanKey -eq $true -and $linkedConfig.lanKey -is [bool] -and $linkedConfig.terminalId -ceq $id -and $linkedConfig.edgeHost -ceq $hostAddress -and $linkedConfig.printer.mode -ceq 'escpos-tcp') 'a desk linked by code keeps lanKey'
+Assert-True (@($linkedConfig.Keys)[4] -ceq 'lanKey') 'lanKey keeps its place'
+Save 'pos-lankey.json' $linkedConfig
+Assert-True (-not (New-PosClientConfig $posExisting $publicRead ([guid]::Empty) $null).Contains('lanKey')) 'no lanKey is added to a desk listed by IP'
+Assert-Throws { New-PosClientConfig (ConvertFrom-Json -InputObject ('{"terminalId":"' + $id + '","lanKey":false}')) $publicRead ([guid]::Empty) $null } 'POS_CONFIG_INVALID: lanKey' 'lanKey false'
+Assert-Throws { New-PosClientConfig (ConvertFrom-Json -InputObject ('{"terminalId":"' + $id + '","lanKey":"' + ('a' * 43) + '"}')) $publicRead ([guid]::Empty) $null } 'POS_CONFIG_INVALID: lanKey' 'lanKey as a string'
+$deskKeyFile = Join-Path $out 'pos-lan-key.json'
+Assert-Throws { Get-PosLanKey $deskKeyFile } 'POS_LAN_KEY_MISSING' 'no desk key file'
+$deskKey = 'B' * 43
+[IO.File]::WriteAllText($deskKeyFile, '{"format":"pickchick-pos-lan-key-v1","key":"' + $deskKey + '"}' + "`n", $utf8)
+Assert-True ((Get-PosLanKey $deskKeyFile) -ceq $deskKey) 'the desk key written by POS 0.6.6 is read'
+Assert-True ([IO.File]::ReadAllText($deskKeyFile) -ceq ('{"format":"pickchick-pos-lan-key-v1","key":"' + $deskKey + '"}' + "`n")) 'the desk key file is not changed'
+foreach ($bad in @('{"format":"pickchick-pos-lan-key-v1","key":"short"}', '{"format":"other","key":"' + $deskKey + '"}', '{"key":"' + $deskKey + '"}', '{"lanKey":"' + $deskKey + '"}')) {
+  [IO.File]::WriteAllText($deskKeyFile, $bad, $utf8)
+  Assert-Throws { Get-PosLanKey $deskKeyFile } 'POS_LAN_KEY_INVALID' "damaged desk key file $bad"
+}
 Assert-Throws { New-PosPrinter 'Queue' '10.20.0.50' 9100 $false } 'POS_PRINTER_INVALID' 'two printers'
 Assert-Throws { New-PosPrinter 'Queue' '' 9100 $true } 'POS_PRINTER_INVALID' 'drawer kick on the driver'
 Assert-Throws { New-PosPrinter '' '' 9100 $true } 'POS_PRINTER_INVALID' 'drawer kick without a printer'

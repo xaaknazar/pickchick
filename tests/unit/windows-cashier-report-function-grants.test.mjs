@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   KASPI_SCHEMA_ROW,
+  POS_PAIRING_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -26,8 +27,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 30, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema029 required/);
+  for (const length of [15, 31, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema030 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -40,6 +41,11 @@ test('functionGrantPlan: report helpers from schema016, sales helpers from schem
   // The reviewed Kaspi 029 (test cashier) adds no helper: exactly the 028 plan.
   assert.deepEqual(
     functionGrantPlan(29, { workerRoles: [...WORKER_ROLES] }),
+    functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
+  );
+  // The reviewed pairing 030 (ADR-0020) only widens a CHECK: exactly the 028 plan as well.
+  assert.deepEqual(
+    functionGrantPlan(30, { workerRoles: [...WORKER_ROLES] }),
     functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
   );
   assert.deepEqual(WORKER_FUNCTIONS, ['append_cashier_order_report(uuid)']);
@@ -130,6 +136,38 @@ test('029 is accepted only as the reviewed Kaspi file: trigger functions only, n
       if (!/RETURNS trigger\b/.test(head)) helpers.add(fn);
   assert.ok(helpers.has('append_cashier_order_report') && helpers.has('pos_shift_cash'));
   for (const fn of helpers) assert.doesNotMatch(text, new RegExp(`\\b${fn}\\s*\\(`), fn);
+});
+
+test('030 is accepted only as the reviewed pairing file: one CHECK widened, no function, relation or grant', async () => {
+  assert.deepEqual(Object.keys(POS_PAIRING_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(POS_PAIRING_SCHEMA_ROW.scope, 'edge');
+  assert.match(POS_PAIRING_SCHEMA_ROW.version, /^030_[a-z_]+\.sql$/);
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  const files = (await readdir(migrations)).filter((name) => name.startsWith('030_'));
+  if (files.length === 0) {
+    // A branch without 030 keeps the reviewed ledger at 029 at most.
+    assert.ok(ledger.length <= PINNED_MIN + 1);
+    return;
+  }
+  // Once 030 is in this repository it must be the reviewed file, or this tool is reviewed again.
+  assert.deepEqual(files, [POS_PAIRING_SCHEMA_ROW.version]);
+  const text = await migration(POS_PAIRING_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), POS_PAIRING_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 1];
+  assert.deepEqual({ scope, version, checksum }, POS_PAIRING_SCHEMA_ROW);
+  const statements = text
+    .split('\n')
+    .filter((line) => !line.startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((statement) => statement.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  assert.deepEqual(statements, [
+    'ALTER TABLE terminal_access_registry DROP CONSTRAINT terminal_access_registry_mode_check',
+    "ALTER TABLE terminal_access_registry ADD CONSTRAINT terminal_access_registry_mode_check CHECK (mode IN ('prep','assembly','display','pos'))",
+  ]);
 });
 
 test('the tool grants or revokes EXECUTE on functions only and never prints driver text', async () => {

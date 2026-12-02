@@ -11,6 +11,17 @@ With at least one key entry the gateway listens on every address of the server (
 and the firewall rule admits the local subnet: the key, not the address, then names the
 client, and both monoblocks may get other addresses from the router.
 
+-PosPairing On|Off (02.12.2026, ADR-0020, docs/operations/pos-pairing-by-code.md): On writes
+`posPairing: true`, so a monoblock the gateway does not know yet may reach exactly the two
+pairing routes of the edge (POST terminals/pos/proof and terminals/pos/pair) and link itself as a
+cash desk with a one-time back-office code; a desk paired that way is admitted by its own LAN key,
+which the gateway looks up on the edge. Pairing needs anyAddress, so On also makes the gateway
+listen on every address behind the LocalSubnet firewall rule. Off removes `posPairing` (the
+pairing routes close) but keeps anyAddress and LocalSubnet: desks already paired by code keep
+working from any address of the subnet. installation.json records the choice (posPairing on|off)
+and a later run without -PosPairing keeps it. Needs the gateway with pairing (5a252dd0 or later),
+which the default mode installs and checks with --check before anything stops.
+
 Two modes:
 - default: installs the reviewed gateway, route profiles and check (SHA-256 pinned), validates
   the new config with `node kitchen-lan-gateway.mjs --check` before anything stops, and writes
@@ -26,6 +37,7 @@ private\backup-<UTC>. PostgreSQL, the edge service and iiko are not touched. #>
 param(
     [Parameter(Mandatory=$true)][string]$ClientsFile,
     [switch]$Legacy,
+    [ValidateSet('On','Off')][string]$PosPairing='',
     [ValidatePattern('^[a-f0-9]{64}$')][string]$GatewaySha256='',
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ProfilesSha256='',
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CheckSha256='',
@@ -118,10 +130,31 @@ function Test-LanKeyClients($Clients) {
     foreach($client in @($Clients)) {if($client.Contains('keySha256')) {return $true}}
     return $false
 }
-function New-LanGatewayConfig($Current,$Clients,[switch]$Legacy) {
+function Get-LanPosPairing([string]$Requested,[bool]$Configured,[string]$Recorded,[switch]$Legacy) {
+    # The pairing state after this run: 'on', 'off' or '' (never switched on). The installed
+    # config and installation.json must agree; -PosPairing changes the state, otherwise it stays.
+    if($Recorded -cnotin @('','on','off')) {throw 'LAN_POS_PAIRING_RECORD: installation.json holds an unknown posPairing value.'}
+    if($Configured -ne ($Recorded -ceq 'on')) {throw 'LAN_POS_PAIRING_RECORD: posPairing of the installed config differs from installation.json; inspect before changing anything.'}
+    if($Legacy) {
+        if($Requested) {throw 'LAN_POS_PAIRING_LEGACY: the legacy client list has no pairing; run without -Legacy.'}
+        if($Recorded -ceq 'on') {throw 'LAN_POS_PAIRING_LEGACY: pairing is on; turn it off (-PosPairing Off) before a legacy client list.'}
+        return ''
+    }
+    if($Requested -ieq 'On') {return 'on'}
+    # Off after On keeps the subnet for desks already paired; on a gateway that never paired it changes nothing.
+    if($Requested -ieq 'Off') {if($Recorded) {return 'off'}; return ''}
+    return $Recorded
+}
+function Test-LanAnyAddress($Clients,[string]$PosPairing) {
+    # Key clients, pairing and desks paired by code (also after Off) need every address of the subnet.
+    return (Test-LanKeyClients $Clients) -or $PosPairing -cin @('on','off')
+}
+function New-LanGatewayConfig($Current,$Clients,[switch]$Legacy,[string]$PosPairing='') {
     # Keeps bindAddress, port, edgePort, pfxPath and passphrase of the installed config.
     $names=@($Current.PSObject.Properties.Name)
-    foreach($name in $names) {if($name -cnotin @('bindAddress','anyAddress','port','clientAddresses','clients','maxConnections','edgePort','pfxPath','passphrase')) {throw "LAN_CONFIG_INVALID: unexpected key $name in the installed config."}}
+    foreach($name in $names) {if($name -cnotin @('bindAddress','anyAddress','posPairing','port','clientAddresses','clients','maxConnections','edgePort','pfxPath','passphrase')) {throw "LAN_CONFIG_INVALID: unexpected key $name in the installed config."}}
+    if($names -ccontains 'posPairing' -and $Current.posPairing -ne $true) {throw 'LAN_CONFIG_INVALID: posPairing.'}
+    if($PosPairing -cnotin @('','on','off') -or ($Legacy -and $PosPairing)) {throw 'LAN_CONFIG_INVALID: pairing needs the clients format.'}
     foreach($name in @('bindAddress','port','edgePort','pfxPath','passphrase')) {if($names -cnotcontains $name) {throw "LAN_CONFIG_INVALID: $name is missing in the installed config."}}
     if(-not (Test-LanIPv4 $Current.bindAddress)) {throw 'LAN_CONFIG_INVALID: bindAddress.'}
     foreach($port in @($Current.port,$Current.edgePort)) {if(($port -isnot [int] -and $port -isnot [long]) -or $port -lt 1 -or $port -gt 65535) {throw 'LAN_CONFIG_INVALID: port.'}}
@@ -134,7 +167,8 @@ function New-LanGatewayConfig($Current,$Clients,[switch]$Legacy) {
     if($Legacy) {
         $parts+='"clientAddresses":['+((@($Clients) | ForEach-Object {ConvertTo-LanJsonString $_.address}) -join ',')+']'
     } else {
-        if(Test-LanKeyClients $Clients) {$parts+='"anyAddress":true'}
+        if(Test-LanAnyAddress $Clients $PosPairing) {$parts+='"anyAddress":true'}
+        if($PosPairing -ceq 'on') {$parts+='"posPairing":true'}
         $items=@(foreach($client in @($Clients)) {
             if($client.Contains('keySha256')) {$fields=@(('"keySha256":'+(ConvertTo-LanJsonString $client.keySha256)))}
             else {$fields=@(('"address":'+(ConvertTo-LanJsonString $client.address)))}
@@ -265,10 +299,13 @@ $bind=[string]$current.bindAddress
 $port=[int]$current.port
 $clients=@(Read-LanClients ([IO.File]::ReadAllBytes($ClientsFile)) $bind -Legacy:$Legacy)
 $addresses=@($clients | Where-Object {$_.Contains('address')} | ForEach-Object {$_.address})
-$anyAddress=Test-LanKeyClients $clients
+$currentPairing=(@($current.PSObject.Properties.Name) -ccontains 'posPairing') -and $current.posPairing -eq $true
+$recordedPairing=$(if($recordNames -ccontains 'posPairing'){[string]$record.posPairing}else{''})
+$pairing=Get-LanPosPairing $PosPairing $currentPairing $recordedPairing -Legacy:$Legacy
+$anyAddress=Test-LanAnyAddress $clients $pairing
 $currentAny=(@($current.PSObject.Properties.Name) -ccontains 'anyAddress') -and $current.anyAddress -eq $true
 $counts=Get-LanProfileCounts $clients
-$newJson=New-LanGatewayConfig $current $clients -Legacy:$Legacy
+$newJson=New-LanGatewayConfig $current $clients -Legacy:$Legacy -PosPairing $pairing
 $rule=Get-NetFirewallRule -Name PickChickKitchenLAN
 $addressFilter=$rule | Get-NetFirewallAddressFilter
 $portFilter=$rule | Get-NetFirewallPortFilter
@@ -298,7 +335,8 @@ try {
         if($LASTEXITCODE -ne 0) {throw 'The new gateway rejected the new config; nothing was changed.'}
         $summary=[string]$checked | ConvertFrom-Json
         $summaryAny=(@($summary.PSObject.Properties.Name) -ccontains 'anyAddress') -and $summary.anyAddress -eq $true
-        if($summary.check -cne 'LAN_GATEWAY_CONFIG_OK' -or $summary.format -cne 'clients' -or $summary.clients.kitchen -ne $counts.kitchen -or $summary.clients.display -ne $counts.display -or $summary.clients.pos -ne $counts.pos -or $summary.maxConnections -ne 64 -or $summaryAny -ne $anyAddress) {throw 'The new gateway read another client list than requested; nothing was changed.'}
+        $summaryPairing=(@($summary.PSObject.Properties.Name) -ccontains 'posPairing') -and $summary.posPairing -eq $true
+        if($summary.check -cne 'LAN_GATEWAY_CONFIG_OK' -or $summary.format -cne 'clients' -or $summary.clients.kitchen -ne $counts.kitchen -or $summary.clients.display -ne $counts.display -or $summary.clients.pos -ne $counts.pos -or $summary.maxConnections -ne 64 -or $summaryAny -ne $anyAddress -or $summaryPairing -ne ($pairing -ceq 'on')) {throw 'The new gateway read another client list than requested; nothing was changed.'}
     }
     New-ProtectedDirectory $backupRoot
     [IO.File]::Copy($configPath,(Join-Path $backupRoot 'gateway.json'),$false)
@@ -372,7 +410,9 @@ try {
 
 # ---- Records: installation.json v2 (v1/v2 kept in the backup) and the public client file. ----
 $entries=@($clients | ForEach-Object {if($_.Contains('keySha256')) {[ordered]@{keySha256=$_.keySha256;profile=$_.profile}} else {[ordered]@{address=$_.address;profile=$_.profile}}})
-$next=[ordered]@{format='pickchick-kitchen-lan-v2';completed=$true;cashierAddress=$bind;configFormat=$(if($Legacy){'clientAddresses'}else{'clients'});anyAddress=$anyAddress;clients=$entries}
+$next=[ordered]@{format='pickchick-kitchen-lan-v2';completed=$true;cashierAddress=$bind;configFormat=$(if($Legacy){'clientAddresses'}else{'clients'});anyAddress=$anyAddress}
+if($pairing) {$next.posPairing=$pairing}
+$next.clients=$entries
 foreach($name in @('terminalId','certificateSha256','certificateExpiresAt')) {if($recordNames -ccontains $name) {$next[$name]=[string]$record.$name}}
 $next.gatewaySha256=Get-LanFileSha256 $gatewayTarget
 $next.checkSha256=Get-LanFileSha256 $checkTarget
@@ -385,6 +425,6 @@ if($public.edgeHost -cne $bind) {throw 'The public kitchen config names another 
 $lanPublic=[ordered]@{edgeHost=$bind;edgePort=$port;edgeCertificatePem=[string]$public.edgeCertificatePem}
 if(@($public.PSObject.Properties.Name) -ccontains 'branchLabel') {$lanPublic.branchLabel=[string]$public.branchLabel}
 Set-LanFile $lanPublicPath ([Text.UTF8Encoding]::new($false).GetBytes(($lanPublic | ConvertTo-Json -Compress))) $stamp 'new'
-Write-Output ('LAN_CLIENTS_UPDATED format='+$next.configFormat+' kitchen='+$counts.kitchen+' display='+$counts.display+' pos='+$counts.pos+' anyAddress='+$anyAddress.ToString().ToLowerInvariant()+' certificateSha256='+$next.certificateSha256)
+Write-Output ('LAN_CLIENTS_UPDATED format='+$next.configFormat+' kitchen='+$counts.kitchen+' display='+$counts.display+' pos='+$counts.pos+' anyAddress='+$anyAddress.ToString().ToLowerInvariant()+' posPairing='+$(if($pairing -ceq 'on'){'on'}else{'off'})+' certificateSha256='+$next.certificateSha256)
 Write-Output ('Public client config: '+$lanPublicPath)
 Write-Output ('Previous files: '+$backupRoot)
