@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createServer } from 'node:net';
+import { existsSync } from 'node:fs';
+import { mkdtemp, writeFile, rm, chmod, readFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import {
+  BACKUP_ROLE,
+  SERVICE_ROLES,
+  installPointDatabase,
+  privilegeCatalog,
+  serviceGrantSql,
+  validateServicePasswords,
+} from '../../infra/windows/point-server-install-db.mjs';
+import { cashierReportFunctionGrants } from '../../infra/windows/cashier-report-function-grants.mjs';
+import { stationPlanReadGrant } from '../../infra/windows/station-plan-read-grant.mjs';
+import { assertRemoteStopPrivileges } from '../../infra/windows/remote-stops-upgrade-db.mjs';
+import { assertDevicePrivileges } from '../../infra/windows/terminal-access-upgrade-db.mjs';
+import { assertSyncRelationRights } from '../../infra/windows/native-pos-sync-db.mjs';
+import { assertBackupPrivileges } from '../../infra/windows/edge-backup-setup.mjs';
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const execute = promisify(execFile);
+const hex = () => randomBytes(32).toString('hex');
+const foundation = () => ({
+  format: 'pickchick-native-secrets-v1',
+  installId: randomUUID(),
+  branchId: randomUUID(),
+  passwords: Object.fromEntries(
+    ['pickchick_bootstrap', 'pickchick_edge_owner', 'pickchick_edge_runtime'].map((r) => [
+      r,
+      hex(),
+    ]),
+  ),
+});
+const services = () =>
+  Object.fromEntries([...Object.values(SERVICE_ROLES), BACKUP_ROLE].map((r) => [r, hex()]));
+
+test('service password file shape', () => {
+  const value = services();
+  assert.equal(validateServicePasswords(value), value);
+  assert.throws(() => validateServicePasswords({ ...value, extra: hex() }));
+  assert.throws(() => validateServicePasswords({ ...value, [BACKUP_ROLE]: 'short' }));
+  assert.match(
+    serviceGrantSql(),
+    /GRANT CONNECT ON DATABASE pickchick_edge TO "pickchick_pos_sync"/,
+  );
+});
+
+// Opt-in: a disposable PostgreSQL 18 cluster in a new private directory on a reserved port.
+test(
+  'clean point install: edge database at head with the ladder roles and privileges',
+  { skip: !process.env.PICKCHICK_TEST_PG_BIN, timeout: 240_000 },
+  async () => {
+    const { Client } = createRequire(join(repo, 'packages/database/package.json'))('pg');
+    const reservation = createServer();
+    await new Promise((done, reject) => {
+      reservation.once('error', reject);
+      reservation.listen(0, '127.0.0.1', done);
+    });
+    const port = reservation.address().port;
+    const root = await mkdtemp(join(tmpdir(), 'pickchick-point-install-test-'));
+    await chmod(root, 0o700);
+    const data = join(root, 'data');
+    const credentials = foundation();
+    const servicePasswords = services();
+    const secrets = [...Object.values(credentials.passwords), ...Object.values(servicePasswords)];
+    const run = async (name, args) => {
+      try {
+        return await execute(join(process.env.PICKCHICK_TEST_PG_BIN, name), args, {
+          timeout: 60_000,
+          maxBuffer: 1024 * 1024,
+        });
+      } catch (error) {
+        let diagnostic = String(error.stderr ?? '');
+        for (const secret of secrets) diagnostic = diagnostic.replaceAll(secret, '[redacted]');
+        // eslint-disable-next-line preserve-caught-error
+        throw new Error(`Disposable database command failed: ${name}: ${diagnostic}`);
+      }
+    };
+    const pwFile = join(root, 'initdb-password');
+    await writeFile(pwFile, credentials.passwords.pickchick_bootstrap + '\n', { mode: 0o600 });
+    let started = false;
+    const connect = async (user, password, database = 'pickchick_edge') => {
+      const client = new Client({ host: '127.0.0.1', port, user, password, database, ssl: false });
+      client.on('error', () => {});
+      await client.connect();
+      return client;
+    };
+    try {
+      await run('initdb', [
+        '-D',
+        data,
+        '--username=pickchick_bootstrap',
+        '--pwfile=' + pwFile,
+        '--encoding=UTF8',
+        '--locale=C',
+        '--data-checksums',
+        '--auth-host=scram-sha-256',
+        '--auth-local=scram-sha-256',
+      ]);
+      await rm(pwFile);
+      await writeFile(
+        join(data, 'postgresql.conf'),
+        `listen_addresses='127.0.0.1'\nport=${port}\npassword_encryption='scram-sha-256'\nunix_socket_directories=''\nlog_statement='none'\nlog_min_error_statement='panic'\n`,
+        { mode: 0o600 },
+      );
+      await new Promise((done) => reservation.close(done));
+      started = true;
+      await run('pg_ctl', ['-D', data, '-l', join(root, 'postgres.log'), '-w', 'start']);
+
+      const result = await installPointDatabase(Client, {
+        credentials,
+        servicePasswords,
+        pgData: data,
+        port,
+        migrationsDir: join(repo, 'db/edge/migrations'),
+      });
+      assert.equal(result.installed, true);
+      assert.equal(result.migrations, 30);
+      assert.match(result.systemIdentifier, /^\d{10,20}$/);
+      assert.ok(!JSON.stringify(result).includes(credentials.passwords.pickchick_edge_owner));
+
+      // A second run on the same cluster is refused before any change.
+      await assert.rejects(
+        installPointDatabase(Client, {
+          credentials,
+          servicePasswords,
+          pgData: data,
+          port,
+          migrationsDir: join(repo, 'db/edge/migrations'),
+        }),
+        /not a clean install/,
+      );
+
+      const owner = await connect(
+        'pickchick_edge_owner',
+        credentials.passwords.pickchick_edge_owner,
+      );
+      try {
+        const catalog = await privilegeCatalog(owner);
+        if (process.env.PICKCHICK_POINT_CATALOG_OUT) {
+          await mkdir(dirname(process.env.PICKCHICK_POINT_CATALOG_OUT), { recursive: true });
+          await writeFile(
+            process.env.PICKCHICK_POINT_CATALOG_OUT,
+            JSON.stringify(catalog, null, 1),
+          );
+        }
+        // No PUBLIC access to any relation, column or function of the schema.
+        assert.deepEqual(
+          catalog.filter((row) => /^(relation|column|function)\|.*\|PUBLIC\|/.test(row)),
+          [],
+        );
+        // Every pickchick role is restricted and none owns or inherits anything but the backup.
+        for (const row of catalog.filter((r) => r.startsWith('role|')))
+          assert.match(
+            row,
+            /super=false createdb=false createrole=false repl=false bypassrls=false/,
+          );
+        assert.deepEqual(
+          catalog.filter((r) => r.startsWith('member|')),
+          [`member|pg_read_all_data|${BACKUP_ROLE}|admin=false inherit=true set=false`],
+        );
+
+        // The cloud binds the branch later; the ladder's own tools need one branch row.
+        await owner.query(
+          "INSERT INTO branch_config(id,code,name,timezone) VALUES($1,'point','Точка','Asia/Almaty')",
+          [credentials.branchId],
+        );
+        const pinned = JSON.parse(
+          await readFile(join(repo, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
+        );
+        // Additive ladder tools find nothing to add: the fresh install already holds their grants.
+        await cashierReportFunctionGrants(owner, {
+          mode: 'apply',
+          pinned: pinned.migrations ?? pinned,
+          branchId: credentials.branchId,
+        });
+        await stationPlanReadGrant(owner, { mode: 'apply', branchId: credentials.branchId });
+        assert.deepEqual(await privilegeCatalog(owner), catalog);
+
+        // Exact-privilege checks of the ladder tools for each service login.
+        await assertRemoteStopPrivileges(owner);
+        await assertDevicePrivileges(owner, {});
+        await assertSyncRelationRights(owner, { requireGranted: true, posSales: true });
+        await assertBackupPrivileges(owner);
+
+        // Reference from a live point after the ladder (030), when present: exact equality.
+        const reference = join(repo, 'tests/fixtures/point-acl-030.json');
+        if (existsSync(reference))
+          assert.deepEqual(catalog, JSON.parse(await readFile(reference, 'utf8')));
+      } finally {
+        await owner.end();
+      }
+
+      // Every login connects with its own password and reads what its service starts with.
+      const probes = {
+        pickchick_edge_runtime: [
+          credentials.passwords.pickchick_edge_runtime,
+          'SELECT id FROM local_orders LIMIT 0',
+        ],
+        [SERVICE_ROLES.fulfillment]: [
+          servicePasswords[SERVICE_ROLES.fulfillment],
+          'SELECT 1 FROM fulfillment_outbox LIMIT 0',
+        ],
+        [SERVICE_ROLES.deviceAccess]: [
+          servicePasswords[SERVICE_ROLES.deviceAccess],
+          'SELECT 1 FROM terminal_access_registry LIMIT 0',
+        ],
+        [SERVICE_ROLES.posSync]: [
+          servicePasswords[SERVICE_ROLES.posSync],
+          'SELECT 1 FROM pos_order_sync_state LIMIT 0',
+        ],
+        [SERVICE_ROLES.menuSync]: [
+          servicePasswords[SERVICE_ROLES.menuSync],
+          'SELECT 1 FROM menu_snapshots LIMIT 0',
+        ],
+        [BACKUP_ROLE]: [servicePasswords[BACKUP_ROLE], 'SELECT 1 FROM local_orders LIMIT 0'],
+      };
+      for (const [role, [password, sql]] of Object.entries(probes)) {
+        const client = await connect(role, password);
+        try {
+          await client.query(sql);
+        } finally {
+          await client.end();
+        }
+      }
+      // The runtime still cannot read the staff password verifiers' neighbours it never had.
+      const runtime = await connect(
+        'pickchick_edge_runtime',
+        credentials.passwords.pickchick_edge_runtime,
+      );
+      try {
+        await assert.rejects(runtime.query('SELECT 1 FROM pos_payment_methods FOR UPDATE'));
+        await assert.rejects(runtime.query('CREATE TABLE x(a int)'));
+      } finally {
+        await runtime.end();
+      }
+    } finally {
+      if (started) await run('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']).catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

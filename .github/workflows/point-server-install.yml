@@ -1,0 +1,68 @@
+name: Point server clean install
+
+on:
+  push:
+    branches: ['claude/**', 'codex/**']
+    paths:
+      - 'infra/windows/point-server-install-db.mjs'
+      - 'infra/windows/*grant*.mjs'
+      - 'infra/windows/native-foundation-db.mjs'
+      - 'infra/windows/edge-backup-setup.mjs'
+      - 'db/edge/migrations/**'
+      - 'tests/operations/point-server-install-db.test.mjs'
+      - 'tests/fixtures/point-acl-030.json'
+      - '.github/workflows/point-server-install.yml'
+  pull_request:
+    paths:
+      - 'infra/windows/point-server-install-db.mjs'
+      - 'infra/windows/*grant*.mjs'
+      - 'db/edge/migrations/**'
+      - 'tests/operations/point-server-install-db.test.mjs'
+      - '.github/workflows/point-server-install.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: point-install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database:
+    name: Edge database at head on PostgreSQL 18
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install PostgreSQL 18 binaries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-18
+          /usr/lib/postgresql/18/bin/postgres --version
+      - name: Install pinned package manager
+        run: npm install --global pnpm@11.19.0
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build the database package
+        run: pnpm --filter @pickchick/database build
+      - name: Clean install, ladder checks and privilege catalog
+        env:
+          PICKCHICK_TEST_PG_BIN: /usr/lib/postgresql/18/bin
+          PICKCHICK_POINT_CATALOG_OUT: ${{ runner.temp }}/point-catalog/point-acl-head.json
+        run: node --test tests/operations/point-server-install-db.test.mjs
+      - name: Keep the privilege catalog
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: point-acl-head
+          path: ${{ runner.temp }}/point-catalog/
+          if-no-files-found: ignore
