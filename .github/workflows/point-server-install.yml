@@ -234,6 +234,8 @@ jobs:
           try { $ready = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose(); $response.Dispose() }
           Write-Host ($ready | ConvertTo-Json -Compress -Depth 4)
           if ($ready.dependencies.database -ne 'up') { throw 'edge database is not up' }
+          # The bootstrap's expected exit 1 is still in $LASTEXITCODE, which the runner would report.
+          exit 0
       - name: Phase logs of the register's bootstrap
         if: failure()
         shell: powershell
