@@ -5,12 +5,16 @@ on:
     branches: [main, 'codex/**', 'claude/**']
     paths:
       - 'infra/windows/move-point-server.ps1'
+      - 'infra/windows/move-wizard.ps1'
+      - 'infra/windows/PickChick-Perenos.cmd'
       - 'tests/operations/windows-point-move.test.ps1'
       - '.github/workflows/windows-point-move.yml'
   pull_request:
     branches: [main, 'codex/**']
     paths:
       - 'infra/windows/move-point-server.ps1'
+      - 'infra/windows/move-wizard.ps1'
+      - 'infra/windows/PickChick-Perenos.cmd'
       - 'tests/operations/windows-point-move.test.ps1'
       - '.github/workflows/windows-point-move.yml'
   workflow_dispatch:
@@ -51,4 +55,27 @@ jobs:
           Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe' -OutFile $winsw
           if ((Get-FileHash $winsw -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b5066b7bbdfba1293e5d15cda3caaea88fbeab35bd5b38c41c913d492aadfc4f') { throw 'WinSW hash differs.' }
           & ./tests/operations/windows-point-move.test.ps1 -EndToEnd -WinSw $winsw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  wizard:
+    name: The owner's USB wizard moves a point server on Windows PowerShell 5.1
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Whole move through move-wizard.ps1 only
+        shell: powershell
+        run: |
+          $first = [IO.File]::ReadAllBytes('infra/windows/move-wizard.ps1')[0..2]
+          if (($first -join ',') -ne '239,187,191') { throw 'move-wizard.ps1 must be UTF-8 with BOM for Windows PowerShell 5.1.' }
+          $winsw = Join-Path $env:RUNNER_TEMP 'WinSW.NET461.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe' -OutFile $winsw
+          if ((Get-FileHash $winsw -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b5066b7bbdfba1293e5d15cda3caaea88fbeab35bd5b38c41c913d492aadfc4f') { throw 'WinSW hash differs.' }
+          & ./tests/operations/windows-point-move.test.ps1 -EndToEnd -ViaWizard -WinSw $winsw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

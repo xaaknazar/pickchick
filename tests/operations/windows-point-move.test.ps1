@@ -4,8 +4,9 @@
 #               point server (WinSW services, task, firewall rule, protected ACLs owned by a local
 #               account that is then deleted), runs Prepare, Export, Rollback, Export, removes it all
 #               as if this were a new computer, then Import, Discard, Import and Start.
+#   -ViaWizard  the same move driven only through move-wizard.ps1 (the owner's USB kit), answers given.
 [CmdletBinding()]
-param([switch]$Unit, [switch]$EndToEnd, [string]$WinSw)
+param([switch]$Unit, [switch]$EndToEnd, [switch]$ViaWizard, [string]$WinSw)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $tool = Join-Path $PSScriptRoot '..\..\infra\windows\move-point-server.ps1'
@@ -99,8 +100,17 @@ if ($EndToEnd) {
 
     # The new computer first: Prepare refuses a computer that already holds a point server.
     $run = { param([string[]]$ToolArgs) $ErrorActionPreference = 'Continue'; $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool @ToolArgs 2>&1; $code = $LASTEXITCODE; $text = ($out | Out-String); Write-Output $text; if ($code -ne 0) { Write-Host "---- tool $($ToolArgs -join ' ') exited $($code):"; Write-Host $text; throw "tool exit $code" }; return }
-    $out = & $run @('-Mode', 'Prepare', '-Bundle', $bundle) | Out-String
-    Check ($out -match 'PREPARED keyId=([a-f0-9]{16})') 'prepare'
+    $wizard = Join-Path $PSScriptRoot '..\..\infra\windows\move-wizard.ps1'
+    $runWizard = { param([string]$Answers) $ErrorActionPreference = 'Continue'; $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wizard -KitData $bundle -NoPause -KeepAddress -Answers $Answers 2>&1; $code = $LASTEXITCODE; Write-Host ('---- wizard [' + $Answers + '] exited ' + $code); if ($code -ne 0) { Write-Host (($out | Out-String)); Get-ChildItem -LiteralPath (Join-Path $bundle 'logs') -Filter '*.log' | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content | Write-Host; throw "wizard exit $code" } }
+    if ($ViaWizard) {
+        & $runWizard 'yes'
+        Check ((Test-Path -LiteralPath (Join-Path $bundle 'pickchick-move-receiver.json')) -and @(Get-ChildItem -LiteralPath (Join-Path $mv 'receiver') -Filter '*.xml').Count -eq 1) 'wizard: prepare'
+        & $runWizard 'unused'
+        Check (@(Get-ChildItem -LiteralPath (Join-Path $mv 'receiver') -Filter '*.xml').Count -eq 1) 'wizard: a prepared computer is only told what is next'
+    } else {
+        $out = & $run @('-Mode', 'Prepare', '-Bundle', $bundle) | Out-String
+        Check ($out -match 'PREPARED keyId=([a-f0-9]{16})') 'prepare'
+    }
 
     # The old operator: a local account that owns the protected folders and is deleted later, as on a new computer.
     $password = ConvertTo-SecureString ([Convert]::ToBase64String((New-RandomBytes 24)) + 'aA1!') -AsPlainText -Force
@@ -155,16 +165,30 @@ if ($EndToEnd) {
 
     $inspect = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool -Mode Inspect | Out-String) | ConvertFrom-Json
     Check ($inspect.role -eq 'source' -and @($inspect.listeners | Where-Object { $_.service -eq 'PickChickEdge' -and $_.port -eq 3101 }).Count -eq 1) 'inspect sees the source server and its listener'
-    $out = & $run @('-Mode', 'Export', '-Bundle', $bundle) | Out-String
-    Check ($out -match 'VERIFIED' -and (Get-Service PickChickEdge).Status -eq 'Running') 'export without -Apply changes nothing'
-    $out = & $run @('-Mode', 'Export', '-Bundle', $bundle, '-Apply') | Out-String
-    Check ($out -match 'EXPORTED file=\S+ sha256=([a-f0-9]{64})') 'export'
+    if ($ViaWizard) {
+        & $runWizard 'no'
+        Check ((Get-Service PickChickEdge).Status -eq 'Running' -and -not (Get-ChildItem -LiteralPath $bundle -Filter '*.pcmove')) 'wizard: answering no stops nothing'
+        & $runWizard 'yes'
+        $network = Get-Content -LiteralPath (Join-Path $bundle 'server-network.json') -Raw | ConvertFrom-Json
+        Check (@($network.addresses | Where-Object { $_.address -eq $address -and $_.prefix -gt 0 }).Count -eq 1) 'wizard: export saves the server address for the new computer'
+    } else {
+        $out = & $run @('-Mode', 'Export', '-Bundle', $bundle) | Out-String
+        Check ($out -match 'VERIFIED' -and (Get-Service PickChickEdge).Status -eq 'Running') 'export without -Apply changes nothing'
+        $out = & $run @('-Mode', 'Export', '-Bundle', $bundle, '-Apply') | Out-String
+        Check ($out -match 'EXPORTED file=\S+ sha256=([a-f0-9]{64})') 'export'
+    }
     Check ((Get-Service PickChickEdge).Status -eq 'Stopped' -and (Get-CimInstance Win32_Service -Filter "Name='PickChickEdge'").StartMode -eq 'Disabled' -and (Get-ScheduledTask -TaskName PickChickTestTask -TaskPath '\PickChick\').State -eq 'Disabled') 'old server stopped and disabled'
-    $out = & $run @('-Mode', 'Rollback', '-TargetNeverStarted', '-Apply') | Out-String
+    if ($ViaWizard) { & $runWizard 'yes,yes'; $out = 'ROLLED_BACK' } else { $out = & $run @('-Mode', 'Rollback', '-TargetNeverStarted', '-Apply') | Out-String }
     Check ($out -match 'ROLLED_BACK' -and (Get-Service PickChickEdge).Status -eq 'Running' -and (Get-Service PickChickTestVirtual).Status -eq 'Stopped' -and (Get-ScheduledTask -TaskName PickChickTestTask -TaskPath '\PickChick\').State -ne 'Disabled') 'rollback restores the old server'
-    Remove-Item -Path (Join-Path $bundle '*.pcmove*') -Force
-    $out = & $run @('-Mode', 'Export', '-Bundle', $bundle, '-Apply') | Out-String
-    $null = $out -match 'EXPORTED file=\S+ sha256=([a-f0-9]{64})'; $sha = $Matches[1]
+    if ($ViaWizard) {
+        Check (-not (Get-ChildItem -LiteralPath $bundle -Filter '*.pcmove*')) 'wizard: rollback removes the stale bundle'
+        & $runWizard 'yes'
+        $sha = (Get-Content -LiteralPath (@(Get-ChildItem -LiteralPath $bundle -Filter '*.pcmove.json')[0].FullName) -Raw | ConvertFrom-Json).sha256
+    } else {
+        Remove-Item -Path (Join-Path $bundle '*.pcmove*') -Force
+        $out = & $run @('-Mode', 'Export', '-Bundle', $bundle, '-Apply') | Out-String
+        $null = $out -match 'EXPORTED file=\S+ sha256=([a-f0-9]{64})'; $sha = $Matches[1]
+    }
     # Services are stopped now, so logs are still; these are the bytes the bundle must carry.
     $hashes = @{}; foreach ($f in Get-ChildItem -LiteralPath $pf, $pd -Recurse -File -Force) { $hashes[$f.FullName] = Get-FileSha256 $f.FullName }
 
@@ -175,15 +199,23 @@ if ($EndToEnd) {
     Get-ChildItem -LiteralPath $mv -Directory -Filter 'export-*' | Remove-Item -Recurse -Force
     Start-Sleep -Seconds 2
 
-    Throws { & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', ('0' * 64)) } 'tool exit' 'import refuses a wrong bundle hash'
-    $out = & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', $sha) | Out-String
-    Check ($out -match 'VERIFIED' -and -not (Test-Path -LiteralPath $pf)) 'import without -Apply lays nothing down'
-    $out = & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', $sha, '-Apply') | Out-String
-    Check ($out -match 'IMPORTED') 'import'
-    $out = & $run @('-Mode', 'Discard', '-Apply') | Out-String
-    Check ($out -match 'DISCARDED' -and -not (Test-Path -LiteralPath $pf) -and -not (Get-Service PickChickEdge -ErrorAction SilentlyContinue)) 'discard removes an import that never started'
-    $out = & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', $sha, '-Apply') | Out-String
-    Check ($out -match 'IMPORTED') 'import again after discard'
+    if ($ViaWizard) {
+        # Load, then "old server off?" no, "undo the load?" yes: Discard. Load again and stop before Start.
+        & $runWizard 'yes,no,yes'
+        Check (-not (Test-Path -LiteralPath $pf) -and -not (Get-Service PickChickEdge -ErrorAction SilentlyContinue)) 'wizard: import, then undo it'
+        & $runWizard 'yes,no,no'
+        Check ((Test-Path -LiteralPath $pf) -and (Get-Service PickChickEdge).Status -eq 'Stopped') 'wizard: import again, not started yet'
+    } else {
+        Throws { & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', ('0' * 64)) } 'tool exit' 'import refuses a wrong bundle hash'
+        $out = & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', $sha) | Out-String
+        Check ($out -match 'VERIFIED' -and -not (Test-Path -LiteralPath $pf)) 'import without -Apply lays nothing down'
+        $out = & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', $sha, '-Apply') | Out-String
+        Check ($out -match 'IMPORTED') 'import'
+        $out = & $run @('-Mode', 'Discard', '-Apply') | Out-String
+        Check ($out -match 'DISCARDED' -and -not (Test-Path -LiteralPath $pf) -and -not (Get-Service PickChickEdge -ErrorAction SilentlyContinue)) 'discard removes an import that never started'
+        $out = & $run @('-Mode', 'Import', '-Bundle', $bundle, '-BundleSha256', $sha, '-Apply') | Out-String
+        Check ($out -match 'IMPORTED') 'import again after discard'
+    }
     $bad = 0; foreach ($p in $hashes.Keys) { if ($p -like '*foundation-state.json') { continue }; if (-not (Test-Path -LiteralPath $p) -or (Get-FileSha256 $p) -cne $hashes[$p]) { $bad++ } }
     Check ($bad -eq 0) 'every file has its bytes'
     Check ((Get-Item -LiteralPath (Join-Path $data 'empty.txt')).IsReadOnly) 'attributes kept'
@@ -204,13 +236,14 @@ if ($EndToEnd) {
         foreach ($v in $script:ServiceValues) { if ($v -eq 'Start') { continue }; Check ((ConvertTo-Json -InputObject (Get-RecordValue $before[$n] $v) -Compress) -ceq (ConvertTo-Json -InputObject (Get-RecordValue $now $v) -Compress)) "$n $v identical" }
     }
     Check ((Get-ScheduledTask -TaskName PickChickTestTask -TaskPath '\PickChick\').State -eq 'Disabled' -and (Get-NetFirewallRule -Name PickChickKitchenLAN).Enabled -eq 'True') 'task disabled until Start, firewall rule back'
-    $out = & $run @('-Mode', 'Start', '-Apply') | Out-String
+    if ($ViaWizard) { & $runWizard 'yes,yes'; $out = 'READY' } else { $out = & $run @('-Mode', 'Start', '-Apply') | Out-String }
     Check ($out -match 'READY') 'start'
     Check ((Get-Service PickChickEdge).Status -eq 'Running' -and (Get-Service PickChickTestWorker).Status -eq 'Running' -and (Get-Service PickChickTestVirtual).Status -eq 'Stopped') 'services that ran before run again'
     Check ((Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:3101/health/ready').StatusCode -eq 200) 'edge answers on the same port'
     foreach ($n in $before.Keys) { Check ((ConvertTo-Json -InputObject (Get-RecordValue $before[$n] 'Start') -Compress) -ceq (ConvertTo-Json -InputObject (Get-RecordValue (Get-ServiceRecord $n) 'Start') -Compress)) "$n start type restored" }
     Check ((Get-ScheduledTask -TaskName PickChickTestTask -TaskPath '\PickChick\').State -ne 'Disabled' -and -not (Get-ChildItem -LiteralPath (Join-Path $mv 'receiver') -Filter '*.xml')) 'task enabled, receiver key removed'
     Throws { & $run @('-Mode', 'Discard', '-Apply') } 'tool exit' 'discard refused after Start'
+    if ($ViaWizard) { & $runWizard 'unused'; Check ((Get-Service PickChickEdge).Status -eq 'Running') 'wizard: a moved server is only reported' }
 }
 
 if ($script:failures) { Write-Output "$($script:failures) check(s) failed"; exit 1 }
