@@ -157,15 +157,17 @@ test(
           catalog.filter((row) => /^(relation|column|function)\|.*\|PUBLIC\|/.test(row)),
           [],
         );
-        // Every pickchick role is restricted and none owns or inherits anything but the backup.
-        for (const row of catalog.filter((r) => r.startsWith('role|')))
-          assert.match(
-            row,
-            /super=false createdb=false createrole=false repl=false bypassrls=false/,
-          );
+        // Every pickchick login but the initdb superuser is restricted and inherits nothing but
+        // the backup's read role.
+        const roles = catalog.filter(
+          (r) => r.startsWith('role|') && !r.startsWith('role|pickchick_bootstrap|'),
+        );
+        assert.equal(roles.length, 7);
+        for (const row of roles)
+          assert.match(row, /login=t inherit=f super=f createdb=f createrole=f repl=f bypassrls=f/);
         assert.deepEqual(
           catalog.filter((r) => r.startsWith('member|')),
-          [`member|pg_read_all_data|${BACKUP_ROLE}|admin=false inherit=true set=false`],
+          [`member|pg_read_all_data|${BACKUP_ROLE}|admin=f inherit=t set=f`],
         );
 
         // The cloud binds the branch later; the ladder's own tools need one branch row.
