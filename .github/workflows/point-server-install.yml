@@ -12,6 +12,8 @@ on:
       - 'tests/operations/point-server-install-db.test.mjs'
       - 'tests/operations/windows-point-install.test.ps1'
       - 'infra/windows/install-point-server.ps1'
+      - 'infra/windows/point-install-claim.mjs'
+      - 'tests/operations/point-install-claim.test.mjs'
       - 'scripts/build-windows-edge-runtime.py'
       - 'tests/fixtures/point-acl-030.json'
       - '.github/workflows/point-server-install.yml'
@@ -21,6 +23,8 @@ on:
       - 'infra/windows/*grant*.mjs'
       - 'db/edge/migrations/**'
       - 'tests/operations/point-server-install-db.test.mjs'
+      - 'infra/windows/point-install-claim.mjs'
+      - 'tests/operations/point-install-claim.test.mjs'
       - '.github/workflows/point-server-install.yml'
   workflow_dispatch:
 
@@ -63,6 +67,8 @@ jobs:
           PICKCHICK_TEST_PG_BIN: /usr/lib/postgresql/18/bin
           PICKCHICK_POINT_CATALOG_OUT: ${{ runner.temp }}/point-catalog/point-acl-head.json
         run: node --test tests/operations/point-server-install-db.test.mjs
+      - name: Claim step of the installer
+        run: node --test tests/operations/point-install-claim.test.mjs
       - name: Keep the privilege catalog
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -115,6 +121,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download ${{ github.run_id }} --repo ${{ github.repository }} -n point-runtime -D "$env:RUNNER_TEMP\runtime"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Claim step of the installer on Windows
+        run: node --test tests/operations/point-install-claim.test.mjs
       - name: Install the point core and check it
         shell: powershell
         run: |

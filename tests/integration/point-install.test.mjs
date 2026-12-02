@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,7 @@ import {
   pointInstallOptions,
 } from '../../services/api/dist/point-install-controller.js';
 import { pointInstallGrants } from '../../infra/staging/point-install-grants.mjs';
+import { claimPoint, writeClaim } from '../../infra/windows/point-install-claim.mjs';
 
 const key = () => {
   const blob = (b) => Buffer.concat([Buffer.from([0, 0, 0, b.length]), b]);
@@ -443,11 +444,38 @@ test('HTTP: issue, inspect and claim through the API; the code never reaches an 
       const wrong = await post('/v1/point-install/inspect', { code: 'AAAAA-AAAAA' });
       assert.equal(wrong.status, 404);
       assert.ok(!(await wrong.text()).includes('AAAAA'));
+      // The installer's claim step against the real API: the files it writes are what the
+      // workers and ssh read, and the token is a working edge credential.
       const body = c.claim(code);
-      const claimed = await post('/v1/point-install/claim', body);
+      let claimed;
+      const claim = await claimPoint({
+        fetch: async (url, init) => (claimed = await fetch(url, init)),
+        origin: base,
+        code: code.toLowerCase().replace('-', ' '),
+        publicKey: body.tunnel_public_key,
+        name: 'PICKCHICK-01',
+      });
       assert.equal(claimed.status, 200);
       assert.equal(claimed.headers.get('cache-control'), 'no-store');
-      assert.match((await claimed.json()).device_identity.token, /^[a-f0-9]{64}$/);
+      const out = mkdtempSync(join(tmpdir(), 'point-claim-'));
+      try {
+        await writeClaim(out, claim);
+        const identity = JSON.parse(readFileSync(join(out, 'device-identity.json'), 'utf8'));
+        assert.equal(identity.branch_id, c.branch);
+        assert.equal(
+          await authenticateDevice(c.cloud.pool, {
+            deviceId: identity.device_id,
+            token: identity.token,
+          }),
+          c.branch,
+        );
+        assert.equal(
+          readFileSync(join(out, 'known_hosts'), 'utf8'),
+          `${tunnel.host} ${tunnel.hostKey}\n`,
+        );
+      } finally {
+        rmSync(out, { recursive: true, force: true });
+      }
       const twice = await post('/v1/point-install/claim', c.claim(code));
       assert.equal(twice.status, 404);
       const list = await fetch(base + admin, {
