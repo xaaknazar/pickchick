@@ -228,3 +228,11 @@ jobs:
           if (-not $acl.AreAccessRulesProtected) { throw 'status folder inherits access' }
           $ready = Invoke-RestMethod -UseBasicParsing -Uri 'http://127.0.0.1:3101/health/ready'
           if ($ready.dependencies.database -ne 'up') { throw 'edge database is not up' }
+      - name: Phase logs of the register's bootstrap
+        if: failure()
+        shell: powershell
+        run: |
+          Get-ChildItem 'C:\ProgramData\PickChickPointKit' -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "===== $($_.FullName)"
+            Get-Content -LiteralPath $_.FullName -Tail 120
+          }
