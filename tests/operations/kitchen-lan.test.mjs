@@ -1954,6 +1954,11 @@ test('«Подключение кассы»: an unknown monoblock reaches only t
     );
     assert.throws(() => clientProfiles({ ...base, posPairing: 'yes' }), /INVALID/);
     assert.equal(clientProfiles({ ...base, posPairing: true }).posPairing, true);
+    // A new point server without a kitchen yet: no clients, only with posPairing.
+    assert.throws(() => clientProfiles({ ...base, clients: [] }), /INVALID_LAN_GATEWAY_CONFIG/);
+    const serverOnly = clientProfiles({ ...base, clients: [], posPairing: true });
+    assert.equal(serverOnly.profiles.size, 0);
+    assert.equal(serverOnly.posPairing, true);
     let clock = 0;
     const net = { server: '10.40.0.5', client: '10.40.3.99' };
     const gateway = createKitchenLanGateway({
