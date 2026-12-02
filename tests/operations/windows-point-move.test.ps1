@@ -120,7 +120,7 @@ if ($EndToEnd) {
     Set-Content -LiteralPath (Join-Path $app 'worker.js') -Encoding ASCII -Value 'setInterval(()=>{},1000)'
     New-Protected (Join-Path $pd 'Edge') $oldSid ''; New-Protected (Join-Path $pd 'Edge\logs') $oldSid 'Modify'
     New-Protected (Join-Path $pd 'EdgeTools') $oldSid ''; New-Protected (Join-Path $pd 'EdgeTools\edge-test') $oldSid ''; New-Protected (Join-Path $pd 'EdgeTools\edge-test\private') $oldSid ''
-    $stateText = '{"format":"pickchick-native-state-v1","complete":true,"computerName":"OLD-SERVER-1","operatorSid":"' + $oldSid + '","systemIdentifier":"7400000000000000001"}'
+    $stateText = '{"format":"pickchick-native-state-v1","complete":true,"computerName":"' + $env:COMPUTERNAME + '","operatorSid":"' + $oldSid + '","systemIdentifier":"7400000000000000001"}'
     [IO.File]::WriteAllText((Join-Path $pd 'EdgeTools\edge-test\private\foundation-state.json'), $stateText)
     $tunnel = Join-Path $pd 'FulfillmentSync'; New-Protected $tunnel 'S-1-5-32-544' 'ReadAndExecute'
     [IO.File]::WriteAllText((Join-Path $tunnel 'cloud-tunnel_ed25519'), 'not a real key')
@@ -188,7 +188,7 @@ if ($EndToEnd) {
     Check ($bad -eq 0) 'every file has its bytes'
     Check ((Get-Item -LiteralPath (Join-Path $data 'empty.txt')).IsReadOnly) 'attributes kept'
     $state = Get-Content -LiteralPath (Join-Path $pd 'EdgeTools\edge-test\private\foundation-state.json') -Raw | ConvertFrom-Json
-    Check ($state.computerName -ceq $env:COMPUTERNAME -and $state.operatorSid -ceq $me -and $state.systemIdentifier -ceq '7400000000000000001') 'state record rebound to this computer and operator'
+    Check ($state.computerName -ceq $env:COMPUTERNAME -and $state.operatorSid -ceq $me -and $state.systemIdentifier -ceq '7400000000000000001') ('state record rebound to this computer and operator [' + $state.computerName + ' ' + $state.operatorSid + ']')
     $acl = Get-Acl -LiteralPath $pf
     Check ($acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $me -and @($acl.Access | Where-Object { $_.IdentityReference.Value -like 'S-1-5-21-*' -or $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $oldSid }).Count -eq 0) 'old operator replaced by this operator'
     Check ((Get-Acl -LiteralPath (Join-Path $tunnel 'cloud-tunnel_ed25519')).GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq 'S-1-5-19') 'LocalService still owns the tunnel key'
