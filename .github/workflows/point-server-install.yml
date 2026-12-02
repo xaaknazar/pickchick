@@ -89,6 +89,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build the Windows runtime package
         run: |
+          mkdir -p "$RUNNER_TEMP/runtime"
           python3 scripts/build-windows-edge-runtime.py --output "$RUNNER_TEMP/runtime/edge-runtime" | tee "$RUNNER_TEMP/runtime/build.json"
           echo "${{ github.sha }}" > "$RUNNER_TEMP/runtime/commit.txt"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
