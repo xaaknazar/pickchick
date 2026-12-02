@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
 import { catalogHash } from '@pickchick/catalog-admin';
+import { deviceAccessEnabled, issueInstallDesk } from './device-registry.js';
 import { BackofficeError, parse } from './model.js';
 
 /**
@@ -9,8 +10,13 @@ import { BackofficeError, parse } from './model.js';
  * one-time code in the back office. The register being set up sends it to the cloud and sees
  * its point and the point's registers (inspect); when it becomes the main register, the point
  * server, it claims the code and receives the edge device identity that `pnpm device:setup`
- * gives today, and the cloud records the server's tunnel public key. A second register goes on
- * with the existing desk pairing by code (085), not here.
+ * gives today, and the cloud records the server's tunnel public key. The same transaction binds
+ * the point's order transport to the new server (as `provisionFulfillmentTransport` does) and,
+ * with device access on, issues the ordinary «Добавить кассу» code (085) of «Касса 1» for the
+ * register on that computer, on behalf of the manager who issued the install code. A second
+ * register goes on with the existing desk pairing by code (085), not here. A point whose
+ * transport is already bound (a server set up before, even if now off) is moved with the move
+ * kit, never claimed.
  *
  * Codes: 10 symbols of an unambiguous upper-case alphabet shown as XXXXX-XXXXX (about 49 bits),
  * 30 minutes, stored as SHA-256 only, shown once. Wrong codes are counted per source and in total
@@ -85,6 +91,7 @@ export async function pointInstallAvailable(db: DatabaseClient) {
 type Actor = { id: string; organization_id: string };
 type Code = {
   id: string;
+  actor_id: string;
   organization_id: string;
   branch_id: string;
   expires_at: Date;
@@ -240,7 +247,7 @@ export class PointInstall {
     if (!code) return null;
     const row = (
       await db.query<Code>(
-        `SELECT id,organization_id,branch_id,expires_at,claimed_at FROM point_install_codes
+        `SELECT id,actor_id,organization_id,branch_id,expires_at,claimed_at FROM point_install_codes
          WHERE code_hash=$1 ${lock ? 'FOR UPDATE' : ''}`,
         [sha(code)],
       )
@@ -263,7 +270,16 @@ export class PointInstall {
         [code.branch_id],
       )
     ).rows;
-    const server = devices.find((d) => d.kind === 'edge' && d.status === 'active');
+    // A bound transport means the point already had a server, even if it is off now.
+    const bound = (
+      await db.query<{ device_id: string }>(
+        'SELECT device_id FROM fulfillment_transport_bindings WHERE branch_id=$1',
+        [code.branch_id],
+      )
+    ).rows[0];
+    const server =
+      devices.find((d) => d.kind === 'edge' && d.status === 'active') ??
+      (bound ? { id: bound.device_id, name: 'Сервер точки' } : undefined);
     return {
       branch: { id: branch.id, code: branch.code, name: branch.name },
       server: server ? { id: server.id, name: server.name } : null,
@@ -305,8 +321,12 @@ export class PointInstall {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         'point-install:' + code.branch_id,
       ]);
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'transport-setup:' + code.branch_id,
+      ]);
       const server = await db.query(
-        `SELECT 1 FROM devices WHERE branch_id=$1 AND kind='edge' AND status='active'`,
+        `SELECT 1 FROM devices WHERE branch_id=$1 AND kind='edge' AND status='active'
+         UNION ALL SELECT 1 FROM fulfillment_transport_bindings WHERE branch_id=$1`,
         [code.branch_id],
       );
       // One server per point: a working one is replaced with the move kit, not from a code.
@@ -336,9 +356,34 @@ export class PointInstall {
            computer_name=$3,tunnel_public_key=$4 WHERE id=$1`,
         [code.id, deviceId, body.data.computer_name, body.data.tunnel_public_key],
       );
+      // Orders of the point go to this server from now on (provisionFulfillmentTransport).
+      const producerId = randomUUID();
+      await db.query(
+        `INSERT INTO fulfillment_transport_bindings(organization_id,branch_id,device_id,producer_id)
+         VALUES($1,$2,$3,$4)`,
+        [code.organization_id, code.branch_id, deviceId, producerId],
+      );
+      // The register on this computer pairs with its own server like any other desk.
+      const desk = deviceAccessEnabled()
+        ? await issueInstallDesk(db, {
+            branch: code.branch_id,
+            organizationId: code.organization_id,
+            edgeDeviceId: deviceId,
+            managerId: code.actor_id,
+            requestId: code.id,
+          })
+        : null;
       const point = await this.point(db, code);
       return {
         ...point,
+        fulfillment: { organization_id: code.organization_id, producer_id: producerId },
+        desk: desk
+          ? {
+              terminal_id: desk.device_id,
+              code: desk.code,
+              expires_at: new Date(desk.expires_at).toISOString(),
+            }
+          : null,
         device_identity: {
           device_id: deviceId,
           branch_id: code.branch_id,
@@ -358,12 +403,15 @@ export class PointInstall {
     return result ?? this.fail(source);
   }
 }
-/** A second active server of the point, or a tunnel key used before (unique indexes). */
+/** A second active server or transport of the point, or a tunnel key used before. */
 function unique(error: unknown) {
   if ((error as { code?: string })?.code !== '23505') return error;
   const constraint = (error as { constraint?: string }).constraint;
   return new PointInstallError(
-    constraint === 'devices_one_active_edge_idx' ? 'POINT_HAS_SERVER' : 'INVALID_REQUEST',
+    constraint === 'devices_one_active_edge_idx' ||
+      constraint === 'fulfillment_transport_bindings_pkey'
+      ? 'POINT_HAS_SERVER'
+      : 'INVALID_REQUEST',
   );
 }
 

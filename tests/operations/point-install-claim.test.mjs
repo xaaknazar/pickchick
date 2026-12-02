@@ -47,6 +47,12 @@ const answer = (extra = {}) => ({
     expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
   },
   tunnel: { host: 'link.pickchick.kz', port: 22, user: 'pickchick-edge-link', host_key: key() },
+  fulfillment: { organization_id: randomUUID(), producer_id: randomUUID() },
+  desk: {
+    terminal_id: randomUUID(),
+    code: '0123-4567-89ab-cdef-0123-4567-89ab-cdef',
+    expires_at: new Date(Date.now() + 600_000).toISOString(),
+  },
   ...extra,
 });
 const reply =
@@ -139,6 +145,10 @@ test('the answer is checked field by field', () => {
     answer({ tunnel: { ...answer().tunnel, host: 'bad host' } }),
     answer({ tunnel: { ...answer().tunnel, port: 0 } }),
     answer({ device_identity: { ...answer().device_identity, token: 'short' } }),
+    answer({ fulfillment: null }),
+    answer({ fulfillment: { organization_id: randomUUID() } }),
+    answer({ desk: { ...answer().desk, code: 'K7M2Q-9XRTP' } }),
+    answer({ desk: undefined }),
     answer({
       device_identity: { ...answer().device_identity, expires_at: '2000-01-01T00:00:00Z' },
     }),
@@ -168,6 +178,21 @@ test('the files are new, private and in the formats the workers and ssh read', a
       user: 'pickchick-edge-link',
     });
     assert.equal(await readFile(join(dir, 'known_hosts'), 'utf8'), knownHosts(claim.tunnel));
+    assert.deepEqual(
+      Object.keys(JSON.parse(await readFile(join(dir, 'fulfillment.json'), 'utf8'))),
+      ['organization_id', 'producer_id'],
+    );
+    assert.equal(
+      JSON.parse(await readFile(join(dir, 'desk.json'), 'utf8')).code,
+      '0123-4567-89ab-cdef-0123-4567-89ab-cdef',
+    );
+    const without = await mkdtemp(join(tmpdir(), 'point-claim-nodesk-'));
+    try {
+      await writeClaim(without, parseClaim(answer({ desk: null })));
+      await assert.rejects(readFile(join(without, 'desk.json')), { code: 'ENOENT' });
+    } finally {
+      await rm(without, { recursive: true, force: true });
+    }
     if (process.platform !== 'win32')
       assert.equal((await stat(join(dir, 'device-identity.json'))).mode & 0o777, 0o600);
     await assert.rejects(writeClaim(dir, claim), { code: 'EEXIST' }, 'never overwrites');
@@ -214,8 +239,11 @@ test('command line: code on stdin, only branch and device on stdout, a code word
       'branch_name',
       'device_id',
       'expires_at',
+      'desk',
     ]);
-    assert.ok(!ok.stdout.includes(token) && !ok.stdout.includes('K7M2Q'));
+    assert.ok(
+      !ok.stdout.includes(token) && !ok.stdout.includes('K7M2Q') && !ok.stdout.includes('0123-'),
+    );
     assert.equal(bodies[0].path, '/v1/point-install/claim');
     assert.equal(bodies[0].body.tunnel_public_key, publicKey);
     assert.equal(bodies[0].body.code, 'K7M2Q-9XRTP');

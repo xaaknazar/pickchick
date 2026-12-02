@@ -133,6 +133,24 @@ test('code → point and registers → one server identity that menu-sync accept
       ).rows,
       [{ action: 'provisioned', actor: 'point_install' }],
     );
+    // Orders of the point go to the new server; no desk code while device access is off.
+    assert.deepEqual(claimed.fulfillment.organization_id, c.org);
+    assert.deepEqual(
+      (
+        await c.cloud.pool.query(
+          'SELECT device_id,producer_id,active FROM fulfillment_transport_bindings WHERE branch_id=$1',
+          [c.branch],
+        )
+      ).rows,
+      [
+        {
+          device_id: claimed.device_identity.device_id,
+          producer_id: claimed.fulfillment.producer_id,
+          active: true,
+        },
+      ],
+    );
+    assert.equal(claimed.desk, null);
     // The leftover pending edge is not touched.
     assert.equal(
       (await c.cloud.pool.query('SELECT status FROM devices WHERE id=$1', [c.device])).rows[0]
@@ -165,6 +183,75 @@ test('code → point and registers → one server identity that menu-sync accept
     assert.ok(!JSON.stringify(list).includes(issued.code.slice(0, 5)));
   }));
 
+test('with device access on, the register on the server gets its «Добавить кассу» code', () =>
+  fixture(async (c) => {
+    const saved = process.env.BACKOFFICE_DEVICE_ACCESS_ENABLED;
+    process.env.BACKOFFICE_DEVICE_ACCESS_ENABLED = 'true';
+    try {
+      const issued = await c.install.issue(c.manager.token, c.branch, c.body());
+      const claimed = await c.install.claim(c.claim(issued.code), '10.0.0.4');
+      assert.match(claimed.desk.code, /^([0-9a-f]{4}-){7}[0-9a-f]{4}$/);
+      const ttl = Date.parse(claimed.desk.expires_at) - Date.now();
+      assert.ok(ttl > 9 * 60_000 && ttl <= 10 * 60_000, String(ttl));
+      assert.deepEqual(claimed.registers, [
+        { id: claimed.desk.terminal_id, name: 'Касса 1', status: 'pending' },
+      ]);
+      const registry = (
+        await c.cloud.pool.query(
+          'SELECT edge_device_id,mode FROM device_terminal_registry WHERE device_id=$1',
+          [claimed.desk.terminal_id],
+        )
+      ).rows;
+      assert.deepEqual(registry, [
+        { edge_device_id: claimed.device_identity.device_id, mode: 'pos' },
+      ]);
+      const command = (
+        await c.cloud.pool.query(
+          'SELECT action,state,actor_id,code_hash FROM cloud_device_commands WHERE device_id=$1',
+          [claimed.desk.terminal_id],
+        )
+      ).rows[0];
+      // On behalf of the manager who issued the install code; the code itself is not stored.
+      assert.equal(command.action, 'pair');
+      assert.equal(command.actor_id, c.manager.actor_id);
+      assert.ok(!JSON.stringify(command).includes(claimed.desk.code.replaceAll('-', '')));
+    } finally {
+      if (saved === undefined) delete process.env.BACKOFFICE_DEVICE_ACCESS_ENABLED;
+      else process.env.BACKOFFICE_DEVICE_ACCESS_ENABLED = saved;
+    }
+  }));
+
+test('a point whose orders are bound to an earlier server is moved, never claimed', () =>
+  fixture(async (c) => {
+    // An earlier server, now off, still owns the point's order transport.
+    const old = randomUUID();
+    await c.cloud.pool.query(
+      "INSERT INTO devices(id,branch_id,organization_id,kind,name,status) VALUES($1,$2,$3,'edge','Старый сервер','revoked')",
+      [old, c.branch, c.org],
+    );
+    await c.cloud.pool.query(
+      'INSERT INTO fulfillment_transport_bindings(organization_id,branch_id,device_id,producer_id,active) VALUES($1,$2,$3,$4,false)',
+      [c.org, c.branch, old, randomUUID()],
+    );
+    const issued = await c.install.issue(c.manager.token, c.branch, c.body());
+    assert.deepEqual((await c.install.inspect({ code: issued.code }, '10.0.0.5')).server, {
+      id: old,
+      name: 'Сервер точки',
+    });
+    await assert.rejects(c.install.claim(c.claim(issued.code), '10.0.0.5'), {
+      code: 'POINT_HAS_SERVER',
+    });
+    assert.equal(
+      (
+        await c.cloud.pool.query(
+          "SELECT count(*)::int n FROM devices WHERE branch_id=$1 AND kind='edge' AND status='active'",
+          [c.branch],
+        )
+      ).rows[0].n,
+      0,
+    );
+  }));
+
 test('a code is claimed once, never edited or deleted; a tunnel key is used once', () =>
   fixture(async (c) => {
     const issued = await c.install.issue(c.manager.token, c.branch, c.body());
@@ -193,8 +280,18 @@ test('a code is claimed once, never edited or deleted; a tunnel key is used once
       /only one claim/,
     );
     // Another point cannot reuse the tunnel key of an installed server.
-    await c.cloud.pool.query("UPDATE devices SET status='revoked' WHERE kind='edge'");
-    const next = await c.install.issue(c.manager.token, c.branch, c.body());
+    const other = randomUUID();
+    await c.cloud.pool.query(
+      "INSERT INTO branches(id,organization_id,legal_entity_id,code,name) SELECT $1,organization_id,legal_entity_id,'OTHER','Other' FROM branches WHERE id=$2",
+      [other, c.branch],
+    );
+    const manager = await provisionCatalogManager(c.cloud.pool, {
+      organization_id: c.org,
+      name: 'Synthetic other manager',
+      branch_ids: [other],
+    });
+    await grantBackoffice(c.cloud.pool, manager.actor_id, other, 'manager');
+    const next = await c.install.issue(manager.token, other, c.body());
     const used = (
       await c.cloud.pool.query(
         'SELECT tunnel_public_key FROM point_install_codes WHERE claimed_at IS NOT NULL',
@@ -341,6 +438,13 @@ test('off, without the tunnel or without 087 rights: refused cleanly', () =>
         ),
         { code: '42501' },
       );
+      await assert.rejects(
+        pool.query(
+          'INSERT INTO fulfillment_transport_bindings(organization_id,branch_id,device_id,producer_id) VALUES($1,$2,$3,$4)',
+          [c.org, c.branch, c.device, randomUUID()],
+        ),
+        { code: '42501' },
+      );
       assert.ok((await pool.query('SELECT count(*)::int n FROM devices')).rows[0].n >= 2);
     } finally {
       await pool?.end();
@@ -359,6 +463,10 @@ test('the grants SQL is exact and refuses unsafe names; API options are strict',
   assert.match(
     sql,
     /GRANT INSERT\(device_id,token_hash,expires_at\) ON "public"\."device_credentials"/,
+  );
+  assert.match(
+    sql,
+    /GRANT INSERT\(organization_id,branch_id,device_id,producer_id\) ON "public"\."fulfillment_transport_bindings"/,
   );
   assert.ok(
     !/GRANT/.test(pointInstallGrants('pickchick_app', { backoffice: true, install: false })),

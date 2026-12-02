@@ -6,6 +6,11 @@
 //   device-identity.json  the edge identity (DeviceIdentitySchema, as the workers read it)
 //   tunnel.json           {host, port, user} of the cloud tunnel
 //   known_hosts           the pinned host key of that tunnel
+//   fulfillment.json      {organization_id, producer_id} of the point's order transport, for the
+//                         edge fulfillment_config
+//   desk.json             {terminal_id, code, expires_at}: the «Добавить кассу» code of «Касса 1»
+//                         for the register on this computer, 10 minutes (absent when the cloud
+//                         has device access off)
 // Usage: node point-install-claim.mjs <https origin> <output directory> <tunnel key .pub>
 // The code comes on stdin. Standard output is one JSON line without secrets (branch, device);
 // a failure is one code word on standard error and exit code 2. The code and the token are never
@@ -67,6 +72,8 @@ export function parseClaim(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) bad();
   const identity = raw.device_identity;
   const tunnel = raw.tunnel;
+  const fulfillment = raw.fulfillment;
+  const desk = raw.desk;
   if (
     !identity ||
     !UUID.test(identity.device_id ?? '') ||
@@ -88,6 +95,21 @@ export function parseClaim(raw) {
     !KEY.test(tunnel.host_key ?? '')
   )
     bad();
+  if (
+    !fulfillment ||
+    !UUID.test(fulfillment.organization_id ?? '') ||
+    !UUID.test(fulfillment.producer_id ?? '')
+  )
+    bad();
+  if (
+    desk !== null &&
+    (!desk ||
+      !UUID.test(desk.terminal_id ?? '') ||
+      !/^([0-9a-f]{4}-){7}[0-9a-f]{4}$/.test(desk.code ?? '') ||
+      typeof desk.expires_at !== 'string' ||
+      !Number.isFinite(Date.parse(desk.expires_at)))
+  )
+    bad();
   return {
     identity: {
       device_id: identity.device_id,
@@ -96,6 +118,17 @@ export function parseClaim(raw) {
       expires_at: new Date(identity.expires_at).toISOString(),
     },
     tunnel: { host: tunnel.host, port: tunnel.port, user: tunnel.user, hostKey: tunnel.host_key },
+    fulfillment: {
+      organization_id: fulfillment.organization_id,
+      producer_id: fulfillment.producer_id,
+    },
+    desk: desk
+      ? {
+          terminal_id: desk.terminal_id,
+          code: desk.code,
+          expires_at: new Date(desk.expires_at).toISOString(),
+        }
+      : null,
     branch: {
       id: identity.branch_id,
       name: typeof raw.branch.name === 'string' ? raw.branch.name.slice(0, 120) : '',
@@ -166,6 +199,8 @@ export async function writeClaim(directory, claim) {
       }) + '\n',
     ],
     ['known_hosts', knownHosts(claim.tunnel)],
+    ['fulfillment.json', JSON.stringify(claim.fulfillment) + '\n'],
+    ...(claim.desk ? [['desk.json', JSON.stringify(claim.desk) + '\n']] : []),
   ];
   for (const [name, text] of files) {
     const handle = await open(join(directory, name), 'wx', 0o600);
@@ -199,6 +234,7 @@ async function main(argv) {
       branch_name: claim.branch.name,
       device_id: claim.identity.device_id,
       expires_at: claim.identity.expires_at,
+      desk: claim.desk ? { terminal_id: claim.desk.terminal_id } : null,
     }) + '\n',
   );
 }
