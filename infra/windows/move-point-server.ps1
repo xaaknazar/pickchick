@@ -565,7 +565,7 @@ function Assert-TargetPrerequisites($Machine, [long]$NeedBytes, [bool]$NeedsPost
     $system = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($DataRoot))
     if ($system.DriveFormat -ne 'NTFS' -or ($NeedBytes -gt 0 -and $system.AvailableFreeSpace -lt $NeedBytes)) { throw ('TARGET_SPACE: ' + [Math]::Ceiling($NeedBytes / 1GB) + ' GiB free NTFS space required on ' + $system.Name) }
     foreach ($root in $script:Roots.Values) { if (Test-Path -LiteralPath $root) { throw "TARGET_NOT_EMPTY: $root already exists; this computer already has a point server." } }
-    if ((Get-PickChickServiceNames).Count) { throw 'TARGET_NOT_EMPTY: PickChick services already exist.' }
+    if (@(Get-PickChickServiceNames).Count) { throw 'TARGET_NOT_EMPTY: PickChick services already exist.' }
     if (@(Get-ScheduledTask -TaskPath '\PickChick\' -ErrorAction SilentlyContinue).Count) { throw 'TARGET_NOT_EMPTY: PickChick tasks already exist.' }
     if (@(Get-FirewallRecords).Count) { throw 'TARGET_NOT_EMPTY: PickChick firewall rules already exist.' }
 }
@@ -995,13 +995,20 @@ function Invoke-Discard {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    switch ($Mode) {
-        'Inspect' { Invoke-Inspect }
-        'Prepare' { Invoke-Prepare }
-        'Export' { Invoke-Export }
-        'Rollback' { Invoke-Rollback }
-        'Import' { Invoke-Import }
-        'Start' { Invoke-Start }
-        'Discard' { Invoke-Discard }
+    try {
+        switch ($Mode) {
+            'Inspect' { Invoke-Inspect }
+            'Prepare' { Invoke-Prepare }
+            'Export' { Invoke-Export }
+            'Rollback' { Invoke-Rollback }
+            'Import' { Invoke-Import }
+            'Start' { Invoke-Start }
+            'Discard' { Invoke-Discard }
+        }
+    } catch {
+        # The message carries the code (TARGET_NOT_EMPTY, BUNDLE_INVALID, ...); the trace names the line for support.
+        [Console]::Error.WriteLine('FAILED: ' + $_.Exception.Message)
+        [Console]::Error.WriteLine($_.ScriptStackTrace)
+        exit 1
     }
 }
