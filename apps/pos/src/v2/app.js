@@ -67,6 +67,8 @@ if (config.pairing === true) {
   await new Promise(() => {});
 }
 const renderer = new TemplateView(template, root);
+/** This desk's clock minus the cloud's (ms), when the desktop could measure it; else null. */
+let deskClockAhead = null;
 const reference = new ReferenceView(() => schedule());
 const time = (value) =>
   new Date(value ?? Date.now()).toLocaleTimeString('ru-RU', {
@@ -602,10 +604,12 @@ function draw() {
   // Red: no connection to the cashier server; yellow: no internet, the cashier keeps working.
   // Yellow as well: the stop-list on screen is not being refreshed.
   // Red as well: an operation of this desk's Kaspi terminal that nobody finishes (P0-4).
+  // Yellow as well (iiko item 4): the server's disk or clock, or a large database.
   const connection = connectionLabel({
     ...m,
     stopsStale: model.stopsStale,
     terminalRecovery: model.terminalRecovery,
+    deskClockAheadOfCloudMs: deskClockAhead,
   });
   Object.assign(v, {
     branchLabel: config.branchLabel ?? 'Локальная точка',
@@ -1622,6 +1626,26 @@ function cashDialog(direction) {
 }
 model.subscribe(schedule);
 schedule();
+// iiko item 4: this desk's clock against the cloud's (desktop only; main asks the cloud at most
+// every 10 minutes). With the server's offset from this desk the header warns past a minute.
+const clockApi = globalThis.pickchickPosClock;
+if (typeof clockApi?.cloudOffset === 'function') {
+  const readClock = async () => {
+    let next = null;
+    try {
+      const answer = await clockApi.cloudOffset();
+      if (Number.isSafeInteger(answer?.desk_ahead_ms)) next = answer.desk_ahead_ms;
+    } catch {
+      next = null;
+    }
+    if (next !== deskClockAhead) {
+      deskClockAhead = next;
+      schedule();
+    }
+  };
+  void readClock();
+  setInterval(readClock, 60000);
+}
 await model.boot();
 if (model.state.actor) {
   await model.refreshStops();

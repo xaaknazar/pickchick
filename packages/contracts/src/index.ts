@@ -549,6 +549,17 @@ export const EdgeCloudLinkSchema = z.strictObject({
   state: z.enum(['online', 'offline', 'unknown']),
   last_contact_at: z.iso.datetime().nullable(),
   checked_at: z.iso.datetime(),
+  /**
+   * The point server's own health for the cashier's warnings (iiko item 4, 03.12.2026): free
+   * space on the server's disk and the size of its database; null when it could not be read.
+   * Absent from older edges; older registers ignore it.
+   */
+  server: z
+    .strictObject({
+      disk_free_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
+      database_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
+    })
+    .optional(),
 });
 export type EdgeCloudLink = z.infer<typeof EdgeCloudLinkSchema>;
 export type StaffSession = z.infer<typeof StaffSessionSchema>;

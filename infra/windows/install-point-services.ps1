@@ -523,6 +523,27 @@ $rotation = & (Join-Path $scriptRoot 'install-identity-rotation.ps1') -Mode Inst
 Write-PrivateText (Join-Path $recordRoot 'identity-rotation.log') ([string]($rotation -join "`n")) -Replace
 Write-Step 'identity_rotation'
 
+# 11. The server's clock (iiko item 4, 03.12.2026): shifts, sign-in and the cloud's signed
+# answers need the right time, and Windows Time was found stopped (Manual) on a monoblock.
+# It now starts with Windows and syncs every hour. Not fatal: a failure here leaves the clock
+# as it was and the register's header warns when it drifts past a minute.
+$timeSync = $false
+try {
+    $system32 = Join-Path $env:SystemRoot 'System32'
+    $null = Invoke-Native (Join-Path $system32 'sc.exe') 'config w32time start= delayed-auto' 'time-service'
+    $ntpClient = 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpClient'
+    if (Test-Path -LiteralPath $ntpClient) { Set-ItemProperty -LiteralPath $ntpClient -Name 'SpecialPollInterval' -Type DWord -Value 3600 }
+    $w32time = Get-Service -Name 'W32Time'
+    if ($w32time.Status -ne 'Running') {
+        Start-Service -Name 'W32Time'
+        $w32time.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+    }
+    $null = Invoke-Native (Join-Path $system32 'w32tm.exe') '/config /manualpeerlist:"time.windows.com,0x9 pool.ntp.org,0x9" /syncfromflags:manual /update' 'time-config'
+    $null = Invoke-Native (Join-Path $system32 'w32tm.exe') '/resync /nowait' 'time-resync' -AllowFailure
+    $timeSync = $true
+} catch { $timeSync = $false }
+Write-Step 'time_sync' @{ ok = $timeSync }
+
 Write-PrivateText $servicesRecord (([ordered]@{
     sourceCommit = $SourceCommit; phase = 'services'; completedAt = [DateTime]::UtcNow.ToString('o')
     branchId = [string]$written.branch_id; deviceId = [string]$written.device_id

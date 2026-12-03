@@ -26,6 +26,7 @@ import { createJournalStore, journalsSettled } from './journal.mjs';
 import { linkDesk, PAIRING_MESSAGES, PairingError, readLanKey } from './lan-pairing.mjs';
 import {
   checkInternet,
+  cloudClockOffset,
   claimPairingCode,
   cloudOrigin,
   codeKind,
@@ -564,6 +565,47 @@ else {
               },
             })
           : null;
+      // iiko item 4 (03.12.2026): this desk's clock against the cloud's, measured at most every
+      // 10 minutes; the header adds the server's offset from the desk and warns past a minute.
+      let clockAt = -Infinity,
+        clockOffset = null,
+        clockReading = null;
+      ipcMain.handle('pickchick-pos:clock-v1', async (event) => {
+        if (
+          !window ||
+          window.isDestroyed() ||
+          event.sender !== window.webContents ||
+          event.senderFrame !== window.webContents.mainFrame ||
+          event.senderFrame.url !== APP_URL
+        )
+          throw new Error('CLOCK_UNAVAILABLE');
+        if (Date.now() - clockAt < 600000) return { desk_ahead_ms: clockOffset };
+        clockReading ??= (async () => {
+          let origin;
+          try {
+            origin = cloudOrigin(
+              JSON.parse(
+                await readFile(
+                  fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+                  'utf8',
+                ),
+              ).feed,
+            );
+          } catch {
+            origin = null;
+          }
+          const offset = origin
+            ? await cloudClockOffset({ fetch: (url, init) => net.fetch(url, init), origin })
+            : null;
+          // No answer (no internet) is asked again in a minute, not in ten.
+          clockAt = offset === null ? Date.now() - 540000 : Date.now();
+          clockOffset = offset;
+        })().finally(() => {
+          clockReading = null;
+        });
+        await clockReading;
+        return { desk_ahead_ms: clockOffset };
+      });
       ipcMain.handle('pickchick-pos:point-install-v1', async (event, message) => {
         if (
           !window ||

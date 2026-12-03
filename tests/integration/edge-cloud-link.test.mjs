@@ -5,7 +5,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createPool } from '@pickchick/database';
 import { EdgeCloudLinkSchema } from '@pickchick/contracts';
-import { readCloudLink, CLOUD_LINK_FRESH_SECONDS } from '@pickchick/local-orders';
+import {
+  readCloudLink,
+  readServerHealth,
+  resetServerHealthCache,
+  CLOUD_LINK_FRESH_SECONDS,
+} from '@pickchick/local-orders';
 import { fixture } from '../../packages/edge-fulfillment/tests/fixture.mjs';
 import {
   applyEdgeRuntimeGrants,
@@ -70,6 +75,9 @@ test('cloud link: staff only, unknown before the first sync, online after a clou
       let link = await read();
       assert.equal(link.state, 'unknown');
       assert.equal(link.last_contact_at, null);
+      // iiko item 4: the server's free disk space and its database size come with every answer.
+      assert.ok(link.server.disk_free_bytes > 0);
+      assert.ok(link.server.database_bytes > 0);
       await ctx.pool.query(
         'INSERT INTO fulfillment_transport_state(branch_id,last_success_at) VALUES($1,clock_timestamp())',
         [ctx.scope.branchId],
@@ -115,10 +123,11 @@ test('least-privileged edge runtime: unknown without the opt-in grant, the real 
             throw error;
           }),
       };
-      assert.equal(
-        (await readCloudLink(watched, ctx.scope.branchId, ctx.cashier.auth)).state,
-        'unknown',
-      );
+      resetServerHealthCache();
+      const link = await readCloudLink(watched, ctx.scope.branchId, ctx.cashier.auth);
+      assert.equal(link.state, 'unknown');
+      // The database size needs no grant either (iiko item 4): read as the runtime role.
+      assert.ok(link.server.database_bytes > 0);
       assert.deepEqual(refused, []);
     });
     await runtime(ctx, { cloudLink: true }, async (pool) => {
@@ -173,4 +182,30 @@ test('runtime grant command line: --cloud-link is refused in favour of the addit
     [role, '--fulfillment', 'extra'],
   ])
     assert.throws(() => runtimeGrantCliOptions(args), /Usage/);
+});
+
+test('server health: an unreadable disk or database reads as null and is cached for a minute', async () => {
+  resetServerHealthCache();
+  const broken = {
+    query: async () => Promise.reject(Object.assign(new Error('x'), { code: '42501' })),
+  };
+  assert.deepEqual(await readServerHealth(broken, '/no/such/dir/pickchick', 1000), {
+    disk_free_bytes: null,
+    database_bytes: null,
+  });
+  let asked = 0;
+  const pool = {
+    query: async () => {
+      asked++;
+      return { rows: [{ bytes: '14680064' }] };
+    },
+  };
+  const first = await readServerHealth(pool, process.cwd(), 1000);
+  assert.equal(first.database_bytes, 14680064);
+  assert.ok(first.disk_free_bytes > 0);
+  await readServerHealth(pool, process.cwd(), 30000);
+  assert.equal(asked, 1, 'cached');
+  await readServerHealth(pool, process.cwd(), 62000);
+  assert.equal(asked, 2, 'read again after a minute');
+  resetServerHealthCache();
 });

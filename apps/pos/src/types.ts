@@ -788,10 +788,25 @@ export function cloudLink(value: unknown): EdgeCloudLink {
   const v = record(value);
   if (v.state !== 'online' && v.state !== 'offline' && v.state !== 'unknown')
     throw new Error('INVALID_RESPONSE');
+  const bytes = (value: unknown) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  // Server health (iiko item 4): optional; a broken part reads as unknown, never as an error.
+  const server =
+    v.server && typeof v.server === 'object' && !Array.isArray(v.server)
+      ? (v.server as Record<string, unknown>)
+      : null;
   return {
     state: v.state,
     last_contact_at: v.last_contact_at === null ? null : date(v.last_contact_at),
     checked_at: date(v.checked_at),
+    ...(server
+      ? {
+          server: {
+            disk_free_bytes: bytes(server.disk_free_bytes),
+            database_bytes: bytes(server.database_bytes),
+          },
+        }
+      : {}),
   };
 }
 export function currentShift(value: unknown): CashShift | null {

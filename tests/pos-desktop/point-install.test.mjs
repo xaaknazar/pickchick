@@ -8,6 +8,7 @@ const {
   SHORT_CODE_MESSAGES,
   checkInternet,
   claimPairingCode,
+  cloudClockOffset,
   cloudOrigin,
   codeKind,
   inspectPoint,
@@ -147,6 +148,58 @@ test('internet check: any answer below 500 from the cloud', async () => {
     }),
     false,
   );
+});
+
+test('the desk clock against the cloud: the Date header against the middle of the request', async () => {
+  const at = (date) => async () =>
+    new Response('{}', { status: 200, headers: date ? { date } : {} });
+  const clock =
+    (...times) =>
+    () =>
+      times.shift();
+  const cloud = Date.parse('2026-12-03T20:00:00Z');
+  // Sent at cloud+180.0 s, back at cloud+180.4 s: the desk runs 3 minutes ahead.
+  assert.equal(
+    await cloudClockOffset({
+      fetch: at(new Date(cloud).toUTCString()),
+      origin,
+      now: clock(cloud + 180000, cloud + 180400),
+    }),
+    180000,
+  );
+  assert.equal(
+    await cloudClockOffset({
+      fetch: at(new Date(cloud).toUTCString()),
+      origin,
+      now: clock(cloud - 1000, cloud - 600),
+    }),
+    -1000,
+  );
+  // No Date header, a slow answer or no internet: unknown.
+  assert.equal(await cloudClockOffset({ fetch: at(null), origin, now: clock(0, 10) }), null);
+  assert.equal(
+    await cloudClockOffset({
+      fetch: at(new Date(cloud).toUTCString()),
+      origin,
+      now: clock(cloud, cloud + 6000),
+    }),
+    null,
+  );
+  assert.equal(
+    await cloudClockOffset({
+      fetch: async () => {
+        throw new TypeError('offline');
+      },
+      origin,
+    }),
+    null,
+  );
+  const { readFile } = await import('node:fs/promises');
+  const preload = await readFile(desktopFile('preload.cjs'), 'utf8');
+  assert.match(preload, /pickchickPosClock/);
+  assert.match(preload, /pickchick-pos:clock-v1/);
+  const main = await readFile(desktopFile('main.mjs'), 'utf8');
+  assert.match(main, /ipcMain\.handle\('pickchick-pos:clock-v1'/);
 });
 
 test('the main-register screen keeps only 4 digits', async () => {

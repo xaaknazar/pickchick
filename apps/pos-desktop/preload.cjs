@@ -96,6 +96,11 @@ contextBridge.exposeInMainWorld('pickchickPosPairing', {
 // «Установить основную кассу» (owner 02.12.2026, point-install.mjs): its own channel, only the
 // typed 4-digit code crosses, as text. Main answers {ok:true, point}, {ok:true, started} or
 // {ok:false, code, message}.
+// iiko item 4: {desk_ahead_ms: number|null}, this desk's clock minus the cloud's.
+contextBridge.exposeInMainWorld('pickchickPosClock', {
+  cloudOffset: () => ipcRenderer.invoke('pickchick-pos:clock-v1'),
+});
+
 contextBridge.exposeInMainWorld('pickchickPosInstall', {
   inspect: (code) =>
     ipcRenderer.invoke('pickchick-pos:point-install-v1', {

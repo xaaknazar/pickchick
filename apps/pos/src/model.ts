@@ -508,6 +508,12 @@ export type State = {
   menuChange: MenuChange | null;
   /** The cashier edge's internet (cloud) link; null when unknown or not reported by the edge. */
   cloudLink: EdgeCloudLink | null;
+  /**
+   * How far the point server's clock runs ahead of this desk's (ms, negative = behind), from the
+   * last cloud-link answer, rounded to 10 s; null before one. With the desk's own offset from the
+   * cloud it tells the cashier when the server's clock is off (iiko item 4).
+   */
+  serverClockAheadMs: number | null;
   /** Last GET pos/config that succeeded; null before it or when the edge has no route. */
   posConfig: PosConfig | null;
   /** The edge answered 404 to pos/config: an older edge, today's unpaid cashier only. */
@@ -631,6 +637,22 @@ const blankOperations = () => ({
 export const RECEIPT_READS = 10;
 /** How often the header asks the edge about its cloud link (with the operations refresh). */
 export const CLOUD_LINK_POLL_MS = 10000;
+/** Clock offsets are kept in steps of 10 s, so the header does not redraw on every poll. */
+export const CLOCK_STEP_MS = 10000;
+/** iiko item 4 (owner 03.12.2026): what the cashier is warned about on the point server. */
+export const SERVER_WARNINGS = Object.freeze({
+  /** Free space below this: the header warns (yellow). */
+  diskLowBytes: 1024 ** 3,
+  /** ... below this: red, the server is about to stop writing orders. */
+  diskCriticalBytes: 200 * 1024 ** 2,
+  /** The database above this: the owner should look at it. */
+  databaseLargeBytes: 2 * 1024 ** 3,
+  /** Server and cloud clocks further apart than this: shifts and sign-in may be refused. */
+  clockSkewMs: 60000,
+});
+const megabytes = (bytes: number) => `${Math.max(0, Math.floor(bytes / 1024 ** 2))} МБ`;
+const gigabytes = (bytes: number) =>
+  `${(Math.floor((bytes / 1024 ** 3) * 10) / 10).toFixed(1).replace('.', ',')} ГБ`;
 /** An edge that predates GET edge/v1/cloud-link (404) is asked again only after this pause. */
 const CLOUD_LINK_MISSING_MS = 10 * 60000;
 /** Sale methods are read again with the operations refresh at most this often. */
@@ -653,17 +675,41 @@ export function connectionLabel(
     stopsStale?: boolean;
     /** PosController.terminalRecovery: an operation of this desk's terminal nobody finishes. */
     terminalRecovery?: string | null;
+    /** State.serverClockAheadMs: the server's clock minus this desk's. */
+    serverClockAheadMs?: number | null;
+    /** This desk's clock minus the cloud's (the desktop measures it); null when unknown. */
+    deskClockAheadOfCloudMs?: number | null;
   },
 ): { label: string; tone: 'ok' | 'warn' | 'down' } {
   const local = s.operationsAvailable && !s.operationsError;
   if (!s.actor) return { label: 'Вход по личному PIN', tone: local ? 'ok' : 'down' };
   if (!local) return { label: 'Нет связи с кассой', tone: 'down' };
   if (s.terminalRecovery) return { label: s.terminalRecovery, tone: 'down' };
+  const server = s.cloudLink?.server;
+  const disk = server?.disk_free_bytes ?? null;
+  if (disk !== null && disk < SERVER_WARNINGS.diskCriticalBytes)
+    return { label: `На сервере кончается место: ${megabytes(disk)}`, tone: 'down' };
   if (s.stopsStale) return { label: 'Стоп-лист не обновляется', tone: 'warn' };
   if (s.webkassaEnvironment === 'test')
     return { label: 'Webkassa: тестовая касса, чеки не уходят в ОФД', tone: 'warn' };
   if (s.cloudLink?.state === 'offline')
     return { label: 'Нет интернета · касса работает', tone: 'warn' };
+  if (typeof s.serverClockAheadMs === 'number' && typeof s.deskClockAheadOfCloudMs === 'number') {
+    const skew = Math.abs(s.serverClockAheadMs + s.deskClockAheadOfCloudMs);
+    if (skew >= SERVER_WARNINGS.clockSkewMs)
+      return {
+        label: `Часы сервера расходятся с облаком на ${Math.max(1, Math.round(skew / 60000))} мин`,
+        tone: 'warn',
+      };
+  }
+  if (disk !== null && disk < SERVER_WARNINGS.diskLowBytes)
+    return { label: `На сервере мало места: ${megabytes(disk)}`, tone: 'warn' };
+  const database = server?.database_bytes ?? null;
+  if (database !== null && database > SERVER_WARNINGS.databaseLargeBytes)
+    return {
+      label: `База сервера ${gigabytes(database)} · сообщите администратору`,
+      tone: 'warn',
+    };
   return { label: 'Локальная сеть', tone: 'ok' };
 }
 export type MenuChange = {
@@ -711,6 +757,7 @@ export class PosController {
     operationsError: null,
     menuChange: null,
     cloudLink: null,
+    serverClockAheadMs: null,
     posConfig: null,
     posConfigMissing: false,
     sale: null,
@@ -1116,6 +1163,7 @@ export class PosController {
       operationsError: null,
       menuChange: null,
       cloudLink: null,
+      serverClockAheadMs: null,
       posConfig: null,
       posConfigMissing: false,
       sale: null,
@@ -1257,6 +1305,7 @@ export class PosController {
       operationsError: null,
       menuChange: null,
       cloudLink: null,
+      serverClockAheadMs: null,
       posConfig: null,
       posConfigMissing: false,
       sale: null,
@@ -1493,16 +1542,27 @@ export class PosController {
     if (!credential || now - this.cloudLinkAt < CLOUD_LINK_POLL_MS) return;
     if (now < this.cloudLinkMissingUntil) return;
     this.cloudLinkAt = now;
-    let link: EdgeCloudLink | null = null;
+    let link: EdgeCloudLink | null = null,
+      ahead: number | null = null;
+    // Wall clock, not this.now(): the server's checked_at is compared with the desk's own time.
+    const sent = Date.now();
     try {
       link = parse.cloudLink(await this.api('cloud-link', credential));
+      const received = Date.now();
+      // Only a quick answer measures the clock; the half-way point stands for the server's read.
+      if (received - sent < 5000)
+        ahead =
+          Math.round((Date.parse(link.checked_at) - (sent + received) / 2) / CLOCK_STEP_MS) *
+          CLOCK_STEP_MS;
     } catch (error) {
       if (error instanceof ApiError && error.status === 404)
         this.cloudLinkMissingUntil = now + CLOUD_LINK_MISSING_MS;
     }
     if (epoch !== this.generation) return;
-    if (!unchanged(this.state.cloudLink, link)) {
+    if (ahead === null && link) ahead = this.state.serverClockAheadMs;
+    if (!unchanged(this.state.cloudLink, link) || ahead !== this.state.serverClockAheadMs) {
       this.state.cloudLink = link;
+      this.state.serverClockAheadMs = ahead;
       this.emit();
     }
   }
