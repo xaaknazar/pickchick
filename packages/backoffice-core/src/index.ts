@@ -37,6 +37,13 @@ import {
 import { readCosting } from './costing.js';
 import { nomenclatureReady, readNomenclature } from './nomenclature.js';
 import { isRealizationQuery, readRealization } from './realization.js';
+import {
+  isStoreQuery,
+  readStore,
+  storeDocumentCommand,
+  storeDocumentsReady,
+  storeDocumentsWritable,
+} from './store-documents.js';
 import { nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
 import {
   isMenuQuery,
@@ -137,6 +144,7 @@ export * from './costing.js';
 export * from './nomenclature.js';
 export * from './menu-dishes.js';
 export * from './realization.js';
+export * from './store-documents.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -658,6 +666,9 @@ export class Backoffice {
         this.options.calculatorEnabled === true &&
         (await nomenclatureReady(db)) &&
         (await nomenclatureWritable(db));
+      // «Склад как в iiko» (03.12, cloud 090): read with 084 and 090, edit with the write rights.
+      const storeDocs = this.options.calculatorEnabled === true && (await storeDocumentsReady(db));
+      const storeDocsEdit = storeDocs && (await storeDocumentsWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
@@ -686,6 +697,9 @@ export class Backoffice {
                   // «Номенклатура и техкарты» (02.12): the three iiko rights of the editor.
                   ...(nomenclatureEdit
                     ? (['nomenclature.write', 'charts.write', 'charts.write_past'] as const)
+                    : []),
+                  ...(storeDocsEdit
+                    ? (['store_docs.write', 'store_docs.write_past'] as const)
                     : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
@@ -855,6 +869,10 @@ export class Backoffice {
                   : {}),
               }
             : {}),
+          // «Склад как в iiko» (03.12, cloud 090): read with 084 and 090, edit with write rights.
+          ...(storeDocs
+            ? { store_documents: true, ...(storeDocsEdit ? { store_documents_edit: true } : {}) }
+            : {}),
         },
       };
     });
@@ -907,6 +925,8 @@ export class Backoffice {
         }
         // «Акт реализации» (02.12, stage 3): `{realization: date}`, read only (realization.ts).
         if (isRealizationQuery(input)) return readRealization(db, branch, input, new Date());
+        // «Склад как в iiko» (03.12, stage 3, cloud 090): `{store: …}` (store-documents.ts).
+        if (isStoreQuery(input)) return readStore(db, branch, input, new Date());
         return readNomenclature(db, branch, input, new Date());
       }
       // «Скорость кухни» (owner 27.11): read only, every role reads.
@@ -1400,6 +1420,23 @@ export class Backoffice {
           )
             throw new ErrorCode('NOT_READY');
           const done = await menuDishCommand(db, branch, actor.id, c, new Date());
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'store_document_save' || c.type === 'store_document_state') {
+          // «Склад как в iiko» (store-documents.ts, owner 03.12.2026): 084 and 090 with the write
+          // rights of the owner tool; a document dated before today needs its own right.
+          if (!(await storeDocumentsReady(db)) || !(await storeDocumentsWritable(db)))
+            throw new ErrorCode('NOT_READY');
+          const done = await storeDocumentCommand(
+            db,
+            branch,
+            actor.id,
+            c,
+            new Date(),
+            (permission) =>
+              can(actor.effective, permission, this.options.calculatorEnabled === true),
+          );
           result = done.result;
           before = done.before;
           entity = done.entity;

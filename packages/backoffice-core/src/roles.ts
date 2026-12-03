@@ -106,6 +106,14 @@ export const BACKOFFICE_P1_PERMISSIONS = [
   'nomenclature.write',
   'charts.write',
   'charts.write_past',
+  /**
+   * «Склад как в iiko» (store-documents.ts, cloud 090, owner 03.12.2026), while
+   * BACKOFFICE_CALCULATOR_ENABLED is on and the API role may write the 090 relations: create,
+   * edit, post, unpost and delete stock documents from today on; a document dated before today
+   * (iiko: работа с документами в закрытом/прошлом периоде).
+   */
+  'store_docs.write',
+  'store_docs.write_past',
 ] as const;
 export type BackofficeP1Permission = (typeof BACKOFFICE_P1_PERMISSIONS)[number];
 /**
@@ -183,7 +191,12 @@ export const P1_ROLE_PERMISSIONS: Readonly<
   Record<BackofficeEffectiveRole, readonly BackofficeP1Permission[]>
 > = Object.freeze({
   manager: BACKOFFICE_P1_PERMISSIONS,
-  shift_manager: Object.freeze(['consumption.write', 'manager_shifts.write'] as const),
+  shift_manager: Object.freeze([
+    'consumption.write',
+    'manager_shifts.write',
+    // Decision 07.11: evening deliveries are received by shift leads.
+    'store_docs.write',
+  ] as const),
   accountant: Object.freeze(['stock.reverse'] as const),
   analyst: Object.freeze([] as const),
 });
@@ -228,6 +241,8 @@ export const CALCULATOR_ACCOUNTANT_PERMISSIONS: readonly BackofficeAnyPermission
   // 02.12.2026: the nomenclature and the cards from today on; the past stays the manager's.
   'nomenclature.write',
   'charts.write',
+  // 03.12.2026: the stock documents from today on; the past stays the manager's.
+  'store_docs.write',
 ] as const);
 export function can(
   role: BackofficeEffectiveRole,

@@ -83,6 +83,12 @@ export const BackofficeErrorReasonSchema = z.enum([
   'CHART_CYCLE',
   'CHART_EMPTY',
   'CHART_PAST_DATE',
+  // «Склад как в iiko» (store-documents.ts, 03.12.2026).
+  'STORE_PAST_DATE',
+  'STORE_UNKNOWN',
+  'ITEM_UNKNOWN',
+  'AUTO_DOCUMENT',
+  'DOCUMENT_DELETED',
   // «Добавить кассу» (DeviceAccessError in device-registry.ts, owner 02.12.2026).
   'EDGE_UPDATE_REQUIRED',
 ]);

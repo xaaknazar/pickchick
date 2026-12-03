@@ -408,3 +408,64 @@
 .md-option td:first-child small {
   padding-left: 16px;
 }
+/* «Склад» как в iiko (stage 3, 03.12.2026, store-documents.ts): journal, balances, document. */
+.store-docs,
+.store-docs-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.store-docs h3 {
+  margin: 8px 0 0;
+}
+.store-docs .inventory-tabs {
+  margin-bottom: 12px;
+}
+.nomenclature .store-docs-filters {
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+}
+.store-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.store-docs .dc-group {
+  min-width: 0;
+}
+.sd-lines td:first-child {
+  width: 1%;
+}
+.sd-lines td:nth-child(2) input {
+  width: 100%;
+  min-width: 260px;
+}
+.sd-lines input[data-testid='sd-line-amount'],
+.sd-lines input[data-testid='sd-line-sum'] {
+  width: 120px;
+}
+[data-testid='sd-documents'] td:nth-child(2),
+[data-testid='sd-documents'] td:nth-child(6),
+[data-testid='sd-balances'] td:nth-child(5),
+[data-testid='sd-balances'] td:nth-child(6) {
+  white-space: nowrap;
+}
+.sd-lines select {
+  min-height: 36px;
+  font: inherit;
+}
+.store-doc-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .nomenclature .store-docs-filters {
+    grid-template-columns: 1fr;
+  }
+  .store-doc-actions {
+    justify-content: stretch;
+  }
+  .store-doc-actions .button {
+    flex: 1 1 auto;
+  }
+}

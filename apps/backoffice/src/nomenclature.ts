@@ -27,6 +27,7 @@ import {
 } from './nomenclature-model.js';
 import type { MenuDishesPage } from './menu-dishes.js';
 import type { RealizationPage } from './realization.js';
+import type { StoreDocumentsPage } from './store-documents.js';
 import { menuAddable } from './menu-dishes-model.js';
 import { menuAddDialog, type MenuAddContext } from './menu-add.js';
 import {
@@ -54,6 +55,8 @@ export type NomenclatureCallbacks = {
   menu?: () => MenuDishesPage | null;
   /** «Акт реализации» (stage 3, 02.12.2026), shown with «Меню и блюда». */
   realization?: () => RealizationPage | null;
+  /** «Склад» (stage 3, 03.12.2026), while the server reports store_documents. */
+  store?: () => StoreDocumentsPage | null;
   /**
    * «Добавить в меню» (as in iiko, where a dish is the menu position): the draft of «Меню и
    * цены» of this branch, or null while it is not loaded.
@@ -116,7 +119,7 @@ export class NomenclaturePage {
   private version = '';
   private loading = false;
   /** «Номенклатура» or «Меню и блюда». */
-  private mode: 'items' | 'menu' | 'realization' = 'items';
+  private mode: 'items' | 'menu' | 'realization' | 'store' = 'items';
 
   constructor(private readonly callbacks: NomenclatureCallbacks) {}
 
@@ -209,16 +212,19 @@ export class NomenclaturePage {
       return;
     }
     const menu = this.callbacks.menu?.() ?? null;
-    if (menu) {
-      const modes = el('nav', 'inventory-tabs nm-modes');
-      modes.setAttribute('aria-label', 'Номенклатура или меню');
-      const realization = this.callbacks.realization?.() ?? null;
-      if (!realization && this.mode === 'realization') this.mode = 'items';
-      for (const [key, label] of [
-        ['items', 'Номенклатура и техкарты'],
-        ['menu', 'Меню и блюда'],
-        ...(realization ? ([['realization', 'Акт реализации']] as const) : []),
-      ] as const) {
+    const realization = this.callbacks.realization?.() ?? null;
+    const store = this.callbacks.store?.() ?? null;
+    const modes = [
+      ['items', 'Номенклатура и техкарты'],
+      ...(menu ? ([['menu', 'Меню и блюда']] as const) : []),
+      ...(realization ? ([['realization', 'Акт реализации']] as const) : []),
+      ...(store ? ([['store', 'Склад']] as const) : []),
+    ] as const;
+    if (!modes.some(([key]) => key === this.mode)) this.mode = 'items';
+    if (modes.length > 1) {
+      const nav = el('nav', 'inventory-tabs nm-modes');
+      nav.setAttribute('aria-label', 'Номенклатура, меню и склад');
+      for (const [key, label] of modes) {
         const b = button(
           label,
           () => {
@@ -229,10 +235,10 @@ export class NomenclaturePage {
           `nomenclature-mode-${key}`,
         );
         b.setAttribute('aria-pressed', String(this.mode === key));
-        modes.append(b);
+        nav.append(b);
       }
-      host.append(modes);
-      if (this.mode === 'menu') {
+      host.append(nav);
+      if (this.mode === 'menu' && menu) {
         menu.render(host);
         return;
       }
@@ -240,7 +246,12 @@ export class NomenclaturePage {
         realization.render(host);
         return;
       }
-    } else this.mode = 'items';
+      if (this.mode === 'store' && store) {
+        // The item pickers of the documents take the list this section already loads.
+        store.render(host, this.list);
+        return;
+      }
+    }
     const head = el('div', 'inventory-toolbar');
     head.append(el('div', '', 'Номенклатура и техкарты'));
     const date = field(
