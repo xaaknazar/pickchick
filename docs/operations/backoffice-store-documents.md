@@ -82,8 +82,8 @@
 ## Команды (POST .../commands, общий конверт P1)
 
 - `store_document_save`: `{id, expected_revision (0 = новый), document_type, date_at
-  'YYYY-MM-DDTHH:mm' (Алматы), store_id, store_to_id|null, counteragent, account, comment,
-  lines:[{item_id, amount, sum_minor|null, actual_amount|null, direction|null}], post}`.
+'YYYY-MM-DDTHH:mm' (Алматы), store_id, store_to_id|null, counteragent, account, comment,
+lines:[{item_id, amount, sum_minor|null, actual_amount|null, direction|null}], post}`.
   `post: true` сохраняет и проводит. Вид `sales` этой командой не создаётся и не правится.
 - `store_document_state`: `{id, expected_revision, state: 'new'|'processed'|'deleted'}`:
   провести, распровести, удалить (удалённый можно вернуть в черновик).

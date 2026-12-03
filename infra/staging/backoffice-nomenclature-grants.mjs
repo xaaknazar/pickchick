@@ -14,7 +14,12 @@
  * switch, SELECT with `on`, also INSERT, UPDATE and DELETE with `write` (the links of the menu to
  * the dishes are edited by the same role as the nomenclature).
  *
- * The SQL is a reset of the 084 and 086 relations only (revoke all, then the rights when
+ * «Склад как в iiko» (owner 03.12.2026, cloud 089, store-documents.ts) rides the same switch too:
+ * SELECT of the stores, documents, lines and numbers with `on`; with `write` INSERT and UPDATE of
+ * the documents and the numbers, INSERT and DELETE of the lines (a saved document replaces its
+ * lines). The stores are written by the owner tool only (store-documents-owner.mjs `stores`).
+ *
+ * The SQL is a reset of the 084, 086 and 089 relations only (revoke all, then the rights when
  * enabled); a relation that is not installed is skipped (to_regclass guards).
  */
 export const MIGRATION = '084_cloud_backoffice_nomenclature.sql';
@@ -28,6 +33,11 @@ export const BACKOFFICE_NOMENCLATURE_RELATIONS = Object.freeze([
   'bo_nomenclature_imports',
   // cloud 086
   'bo_menu_dish_links',
+  // cloud 089
+  'bo_stores',
+  'bo_store_documents',
+  'bo_store_document_lines',
+  'bo_store_document_numbers',
 ]);
 /** The write rights of `write` (084: NOMENCLATURE_WRITE_PRIVILEGES of the core; 086: menu-dishes.ts). */
 export const BACKOFFICE_NOMENCLATURE_WRITE = Object.freeze({
@@ -35,6 +45,9 @@ export const BACKOFFICE_NOMENCLATURE_WRITE = Object.freeze({
   bo_assembly_charts: Object.freeze(['INSERT', 'UPDATE', 'DELETE']),
   bo_assembly_chart_lines: Object.freeze(['INSERT', 'DELETE']),
   bo_menu_dish_links: Object.freeze(['INSERT', 'UPDATE', 'DELETE']),
+  bo_store_documents: Object.freeze(['INSERT', 'UPDATE']),
+  bo_store_document_lines: Object.freeze(['INSERT', 'DELETE']),
+  bo_store_document_numbers: Object.freeze(['INSERT', 'UPDATE']),
 });
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 

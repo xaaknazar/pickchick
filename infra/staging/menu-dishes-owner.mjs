@@ -165,7 +165,7 @@ export async function migrateMenuDishes(client, directory) {
     '084 is not applied',
   );
   guard(!rows.some((r) => r.version === MIGRATION_086), 'Already deployed');
-  const pending = files.filter((f) => !rows.some((r) => r.version === f));
+  const pending = files.filter((f) => f <= MIGRATION_086 && !rows.some((r) => r.version === f));
   guard(
     pending.at(-1) === MIGRATION_086 &&
       pending.slice(0, -1).every((f) => TOLERATED_PENDING.includes(f)),
