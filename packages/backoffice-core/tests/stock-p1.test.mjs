@@ -116,6 +116,8 @@ test('P1 permission: storno by the manager and the accountant, listed only when 
       'nomenclature.write',
       'charts.write',
       'charts.write_past',
+      'store_docs.write',
+      'store_docs.write_past',
     ],
   );
   assert.equal(BACKOFFICE_PERMISSIONS.includes('stock.reverse'), false);
