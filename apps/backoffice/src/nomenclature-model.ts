@@ -140,7 +140,29 @@ export type NomenclatureCard = {
   };
   versions: ChartVersion[];
   used_in: { id: string; name: string; type: ItemType; deleted: boolean }[];
+  /**
+   * «Единое меню» (cloud 086): the hall products of the branch a dish is linked to; null for
+   * another type or before 086, absent on older servers.
+   */
+  menu?: ItemMenu | null;
 };
+/** One hall product of a dish: published, still only in the draft, or neither (left the menu). */
+export type ItemMenu = {
+  hall: { catalog_key: string; name_ru: string | null; published: boolean; in_draft: boolean }[];
+};
+function checkItemMenu(v: unknown) {
+  if (v === undefined || v === null) return;
+  if (!isObject(v) || !Array.isArray(v['hall'])) invalid();
+  for (const h of v['hall'] as unknown[])
+    if (
+      !isObject(h) ||
+      typeof h['catalog_key'] !== 'string' ||
+      !(h['name_ru'] === null || typeof h['name_ru'] === 'string') ||
+      typeof h['published'] !== 'boolean' ||
+      typeof h['in_draft'] !== 'boolean'
+    )
+      invalid();
+}
 
 /** The nomenclature answers on this server (BACKOFFICE_CALCULATOR_ENABLED with cloud 084). */
 export const nomenclatureAvailable = (data: { capabilities?: unknown } | null | undefined) =>
@@ -231,6 +253,7 @@ export function nomenclatureCard(value: unknown, branch: string, id: string): No
       )
         invalid();
   }
+  checkItemMenu(value['menu']);
   return value as unknown as NomenclatureCard;
 }
 
@@ -256,8 +279,12 @@ function prevDay(date: string): string {
 export function writeoffText(v: ChartVersion, departments: Map<string, string>): string {
   if (v.writeoff_strategy === 'ASSEMBLE') return 'Списывать ингредиенты (по техкарте)';
   const spec = v.writeoff_departments;
-  if (!spec || spec.departments.length === 0)
-    return spec?.inverse ? 'Списывать ингредиенты на всех точках' : 'Списывать готовое изделие';
+  // iiko's departments filter: an empty list with inverse is every department, without it none.
+  if (!spec) return 'Списывать готовое изделие';
+  if (spec.departments.length === 0)
+    return spec.inverse
+      ? 'Списывать готовое изделие на всех точках'
+      : 'Списывать ингредиенты на всех точках';
   const names = spec.departments.map((d) => departments.get(d) ?? 'другая точка').join(', ');
   return spec.inverse
     ? `Списывать готовое изделие, кроме: ${names}`

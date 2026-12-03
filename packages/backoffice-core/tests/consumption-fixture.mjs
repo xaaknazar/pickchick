@@ -278,7 +278,11 @@ const POS_TERMINAL = randomUUID();
  * One POS sale exactly as the posSales receiver projects it (cloud073), lines in POS ids of the
  * catalog slugs: [[product, quantity, [[group, option, quantity?], ...]], ...].
  */
-export async function posSale(c, release, { at, lines, number = 1, voided = null }) {
+export async function posSale(
+  c,
+  release,
+  { at, lines, number = 1, voided = null, channel = 'hall', revenue = 'revenue' },
+) {
   const id = randomUUID();
   const quoteLines = lines.map(([p, quantity, modifiers = []]) => ({
     product_id: localCatalogId(c.branch, 'product', p),
@@ -304,9 +308,10 @@ export async function posSale(c, release, { at, lines, number = 1, voided = null
   await c.cloud.pool.query(
     `INSERT INTO cloud_pos_sales(order_id,branch_id,device_id,shift_id,terminal_id,cashier_staff_id,
       display_number,sold_at,business_date,sales_channel,service_mode,revenue_kind,
-      subtotal_minor,discount_minor,total_minor,release_id,menu_version,lines,state,voided_at,last_sequence)
-     VALUES($1,$2,$3,$4,$5,$6,$7::int,$8,($8::timestamptz AT TIME ZONE 'Asia/Almaty')::date,'hall','dine_in','revenue',
-      $9,0,$9,$10,1,$11,$12,$13,$7::bigint)`,
+      subtotal_minor,discount_minor,total_minor,release_id,menu_version,lines,state,voided_at,last_sequence,
+      external_order_ref)
+     VALUES($1,$2,$3,$4,$5,$6,$7::int,$8,($8::timestamptz AT TIME ZONE 'Asia/Almaty')::date,$14,$15,$16,
+      $9,0,$9,$10,1,$11,$12,$13,$7::bigint,$17)`,
     [
       id,
       c.branch,
@@ -321,6 +326,10 @@ export async function posSale(c, release, { at, lines, number = 1, voided = null
       JSON.stringify(quoteLines),
       voided ? 'voided' : 'paid',
       voided,
+      channel,
+      channel === 'hall' ? 'dine_in' : 'takeaway',
+      revenue,
+      channel === 'hall' ? null : `SYN-${number}`,
     ],
   );
   return id;

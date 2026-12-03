@@ -527,3 +527,29 @@ export function aggregatorPriceLine(p: Product): string {
     })
     .join(' · ');
 }
+/** The blank product of «Добавить позицию» in «Меню и цены»; hidden until switched on. */
+export function emptyProduct(payload: CatalogPayload): Product {
+  return {
+    id: '',
+    sku: '',
+    name: { ru: '', kk: '' },
+    description: { ru: '', kk: '' },
+    category_id: payload.categories[0]!.id,
+    price_minor: '0',
+    image_asset_key: 'generic-drink',
+    available: false,
+    prep_required: true,
+    prep_minutes: 10,
+    serving_label: { ru: '1 порция', kk: '' },
+    weight_g: null,
+    volume_ml: null,
+    ingredients: { ru: '', kk: '' },
+    allergens: [],
+    allergens_status: 'unknown',
+    nutrition: { basis: 'per_serving', energy_kcal: 0, protein_g: 0, fat_g: 0, carbs_g: 0 },
+    nutrition_status: 'unverified',
+    kind: 'item',
+    combo_components: [],
+    modifier_groups: [],
+  };
+}
