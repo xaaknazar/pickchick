@@ -76,7 +76,7 @@
   переработки и разницы инвентаризации); `book_amount` — расчётный остаток для
   инвентаризации на её дату.
 
-Возможности в GET branches/:id `features`: `store_documents: true` (чтение, есть 089 и
+Возможности в GET branches/:id `capabilities`: `store_documents: true` (чтение, есть 089 и
 права чтения), `store_documents_edit: true` (есть права записи у роли API).
 
 ## Команды (POST .../commands, общий конверт P1)

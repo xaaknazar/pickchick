@@ -8,7 +8,7 @@ iiko). Документы: приходная и расходная наклад
 проведённых документов по порядку, правка задним числом перепроводит последующие, минус
 допускается. Миграция 089, путь `ops/nomenclature?store=…`, команды `store_document_save` и
 `store_document_state`, права через `nomenclature-owner.mjs grants write`, склады -
-`store-documents-owner.mjs stores`. Тесты: PostgreSQL. Кабинет «Склад» - в работе.
+`store-documents-owner.mjs stores`. Кабинет: «Номенклатура» → «Склад» (документы, редактор, остатки). Тесты: PostgreSQL, кабинет, браузер 390.
 [backoffice-store-documents.md](operations/backoffice-store-documents.md).
 
 ## 2 декабря: склад как в iiko, срез 1 - акт реализации (только просмотр, код готов)
