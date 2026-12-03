@@ -10,7 +10,8 @@ directories keep the name edge-0186902 that later upgrade tools look for, the ru
 release lives in Edge\edge-<sha7>\app. All secrets are generated here and never printed.
 Phase «core» only: the worker services, tunnels, LAN gateway, backups and identity rotation are
 separate phases of this installer (not yet written). An interrupted run is not resumed
-automatically; protected partial files are kept for inspection, then -Uninstall cleans them.
+automatically; protected partial files are kept for inspection, and the next run clears them when
+no install ever finished on this computer.
 #>
 [CmdletBinding()]
 param(
@@ -162,9 +163,40 @@ $runtimeEnv = Join-Path $edgeDataRoot 'config\edge.env'
 $ownerEnv = Join-Path $privateRoot 'edge-owner.env'
 $script:secrets = @()
 
-foreach ($path in @($edgeRoot, $postgresRoot, $edgeDataRoot, $toolsParent, $postgresDataRoot)) {
-    $null = Assert-LocalNtfsPath $path
-    if (Test-Path -LiteralPath $path) { throw 'PickChick is already on this computer. To replace a working main register use the move kit.' }
+$footprint = @($edgeRoot, $postgresRoot, $edgeDataRoot, $toolsParent, $postgresDataRoot)
+foreach ($path in $footprint) { $null = Assert-LocalNtfsPath $path }
+# A run of this installer that stopped half way (03.12.2026: PostgreSQL without the Visual C++
+# runtime) leaves protected partial files and maybe the two services it registers. That computer
+# never served a point: no install finished (no foundation-state.json, no completed.json) and no
+# other PickChick service exists. Only then are the leftovers cleared so the owner can press
+# the button again; anything else is a real point server and stays untouched.
+$leftover = @($footprint | Where-Object { Test-Path -LiteralPath $_ })
+if ($leftover.Count) {
+    $finished = @()
+    if (Test-Path -LiteralPath $toolsParent) {
+        $finished = @(Get-ChildItem -LiteralPath $toolsParent -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @('foundation-state.json', 'completed.json', 'services.json') })
+    }
+    $otherServices = @(Get-Service | Where-Object { $_.Name -like 'PickChick*' -and $_.Name -notin @('PickChickPostgres', 'PickChickEdge') })
+    if ($finished.Count -or $otherServices.Count) { throw 'PickChick is already on this computer. To replace a working main register use the move kit.' }
+    foreach ($name in @('PickChickEdge', 'PickChickPostgres')) {
+        $service = Get-Service -Name $name -ErrorAction SilentlyContinue
+        if (-not $service) { continue }
+        if ($service.Status -ne 'Stopped') { Stop-Service -Name $name -Force; $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60)) }
+        & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $name | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not remove the service of the stopped install: $name" }
+    }
+    Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($programRoot + '\', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($path in $leftover) {
+        & (Join-Path $env:SystemRoot 'System32\takeown.exe') /F $path /R /A /D Y | Out-Null
+        & (Join-Path $env:SystemRoot 'System32\icacls.exe') $path /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /Q | Out-Null
+        Remove-Item -LiteralPath $path -Recurse -Force
+        if (Test-Path -LiteralPath $path) { throw 'Could not clear the files of the stopped install.' }
+    }
+    # Empty roots are made again below with their protected access.
+    foreach ($path in @($programRoot, $dataRoot)) {
+        if ((Test-Path -LiteralPath $path) -and -not @(Get-ChildItem -LiteralPath $path -Force).Count) { Remove-Item -LiteralPath $path -Force }
+    }
+    Write-Output (([ordered]@{ step = 'cleared_stopped_install'; paths = $leftover.Count }) | ConvertTo-Json -Compress)
 }
 if (@(Get-Service | Where-Object { $_.Name -like 'PickChick*' }).Count) { throw 'A PickChick service already exists on this computer.' }
 if (@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -in @(55433, 3101) }).Count) {

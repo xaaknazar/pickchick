@@ -210,6 +210,11 @@ jobs:
             Invoke-WebRequest -UseBasicParsing -Uri $pin[0] -OutFile (Join-Path $staging $pin[1])
           }
           [IO.File]::WriteAllText((Join-Path $staging 'code.txt'), 'K7M2Q9XRTP')
+          # What a stopped earlier attempt leaves (03.12.2026 monoblock): partial files and the database service.
+          $null = New-Item -ItemType Directory -Force -Path 'C:\Program Files\PickChick\Postgres\18.6-3\bin', 'C:\ProgramData\PickChick\EdgeTools\edge-0186902\private'
+          [IO.File]::WriteAllText('C:\Program Files\PickChick\Postgres\18.6-3\bin\partial.txt', 'x')
+          & sc.exe create PickChickPostgres binPath= 'C:\Windows\System32\cmd.exe' start= demand | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'could not make the leftover service' }
           $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           $encodedFile = Join-Path $t 'bootstrap.txt'
           node tests/operations/point-bootstrap-command.mjs $staging ([guid]::NewGuid().ToString()) 'https://point-install.invalid' $sid $encodedFile
@@ -221,6 +226,7 @@ jobs:
           $status | ForEach-Object { Write-Host ($_ | ConvertTo-Json -Compress) }
           $states = @($status | ForEach-Object { $_.state })
           foreach ($want in @('elevated', 'checked', 'core_ready')) { if ($states -notcontains $want) { throw "missing state $want" } }
+          if (-not @($status | Where-Object { $_.state -eq 'step' -and $_.step -eq 'cleared_stopped_install' }).Count) { throw 'the leftovers of the stopped attempt were not cleared' }
           $last = $status[-1]
           if ($exit -ne 1 -or $last.state -ne 'failed' -or $last.code -notmatch '^CLAIM_[A-Z_]+$') { throw 'the bootstrap did not stop at the claim' }
           if (Test-Path (Join-Path $staging 'code.txt')) { throw 'the code stayed in the desk folder' }
