@@ -50,7 +50,7 @@ with sync_playwright() as p:
                 page.screenshot(path=str(output / (story + "-" + str(width) + ".png")), full_page=True)
             if "point-code" in story:
                 expect(page.get_by_role("heading", name="Код для основной кассы", exact=True)).to_be_visible()
-                expect(page.get_by_text("K7M2Q-9XRTP", exact=True)).to_be_visible()
+                expect(page.get_by_text("4827", exact=True)).to_be_visible()
                 expect(page.get_by_text("станет её сервером", exact=False).first).to_be_visible()
                 assert page.get_by_role("button", name="Установить основную кассу", exact=True).count() == 1
                 assert page.get_by_role("button", name="Добавить кассу", exact=True).count() == 1

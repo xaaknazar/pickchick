@@ -2084,21 +2084,18 @@ button:focus-visible {
   display: block;
   margin: 12px auto 0;
 }
-/* «Установка основной кассы»: 31 symbols of the back-office alphabet + ⌫ + Стереть = 10 x 4. */
+/* «Установка основной кассы»: 4 digits (03.12.2026), a phone keypad 1-9, then 0, ⌫, Стереть. */
 .install-keypad {
-  grid-template-columns: repeat(10, 64px);
-  gap: 10px;
+  grid-template-columns: repeat(3, 120px);
+  gap: 12px;
 }
 .install-keypad .pairing-key {
-  height: 62px;
-  font-size: 24px;
+  height: 72px;
+  font-size: 30px;
 }
 .install-keypad .pairing-key-wide {
-  grid-column: span 4;
+  grid-column: span 1;
   font-size: 20px;
-}
-.install-keypad .pairing-key-wide:last-child {
-  grid-column: span 5;
 }
 .pairing-link {
   margin-top: 18px;
@@ -2182,12 +2179,12 @@ button:focus-visible {
     margin-top: 16px;
   }
   .install-keypad {
-    grid-template-columns: repeat(10, 56px);
+    grid-template-columns: repeat(3, 104px);
     gap: 8px;
   }
   .install-keypad .pairing-key {
-    height: 50px;
-    font-size: 20px;
+    height: 56px;
+    font-size: 26px;
   }
   .pairing-link {
     margin-top: 10px;
@@ -2201,7 +2198,7 @@ button:focus-visible {
     width: 100%;
   }
   .install-keypad {
-    grid-template-columns: repeat(10, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .pairing-code {
     font-size: 16px;

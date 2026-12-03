@@ -1,20 +1,19 @@
 // «Установить основную кассу» (owner 02.12.2026): the first register of a point becomes its
 // server. Opened from «Подключение кассы» by «Это основная касса точки». The page only collects
-// the 10-symbol code from the back office and shows what the cloud says about the point; main
+// the 4-digit code from the back office and shows what the cloud says about the point; main
 // (apps/pos-desktop/point-install.mjs) talks to the cloud and, later, runs the server installer.
 
-/** The back-office alphabet: no 0, 1, I, L, O. */
-export const INSTALL_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-/** The 10 symbols typed so far (spaces, dashes and case ignored, other symbols dropped). */
+/** The code is 4 digits (owner 03.12.2026: «4 цифры»). */
+export const INSTALL_ALPHABET = '1234567890';
+/** The 4 digits typed so far (other symbols dropped). */
 export function installCodeSymbols(text) {
-  return [...String(text ?? '').toUpperCase()]
+  return [...String(text ?? '')]
     .filter((c) => INSTALL_ALPHABET.includes(c))
     .join('')
-    .slice(0, 10);
+    .slice(0, 4);
 }
-/** As the back office shows it: XXXXX-XXXXX. */
-export const formatInstallCode = (symbols) =>
-  symbols.length > 5 ? symbols.slice(0, 5) + '-' + symbols.slice(5) : symbols;
+/** As the back office shows it: 4 digits. */
+export const formatInstallCode = (symbols) => symbols;
 
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -53,8 +52,9 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
   input.type = 'text';
   input.autocomplete = 'off';
   input.spellcheck = false;
-  input.maxLength = 11;
-  input.placeholder = 'XXXXX-XXXXX';
+  input.maxLength = 4;
+  input.inputMode = 'numeric';
+  input.placeholder = '0000';
   input.setAttribute('aria-label', 'Код основной кассы');
   const keypad = element('div', 'pairing-keypad install-keypad');
   const status = element('div', 'pairing-status');
@@ -200,7 +200,7 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
     for (const k of keypad.children) k.disabled = busy;
     // The point is found: the keypad steps aside so the answer fits a 768-pixel screen.
     keypad.hidden = Boolean(point);
-    submit.disabled = busy || symbols.length !== 10;
+    submit.disabled = busy || symbols.length !== 4;
     submit.textContent = busy && !point ? 'Проверяем…' : 'Проверить код';
     submit.hidden = Boolean(point);
     other.disabled = busy;
@@ -213,8 +213,8 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (busy || symbols.length !== 10) {
-      if (symbols.length !== 10) say('Код - 10 знаков из бэк-офиса', 'error');
+    if (busy || symbols.length !== 4) {
+      if (symbols.length !== 4) say('Код - 4 цифры из бэк-офиса', 'error');
       return;
     }
     if (typeof api?.inspect !== 'function') {

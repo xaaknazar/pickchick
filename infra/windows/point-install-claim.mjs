@@ -23,7 +23,6 @@ import { open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const KEY = /^ssh-ed25519 [A-Za-z0-9+/]{68}$/;
 
@@ -37,13 +36,10 @@ const fail = (code) => {
   throw new ClaimError(code);
 };
 
-/** The 10 symbols as the back office shows them, or null. */
+/** The 4 digits as the back office shows them (03.12.2026), or null. */
 export function claimCode(text) {
-  const symbols = String(text ?? '')
-    .toUpperCase()
-    .replace(/[\s-]/g, '');
-  if (symbols.length !== 10 || [...symbols].some((c) => !ALPHABET.includes(c))) return null;
-  return symbols.slice(0, 5) + '-' + symbols.slice(5);
+  const digits = String(text ?? '').replace(/[\s-]/g, '');
+  return /^[0-9]{4}$/.test(digits) ? digits : null;
 }
 
 /** https only; plain http only to this computer (tests and a local stand). */

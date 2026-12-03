@@ -27,13 +27,15 @@ const reply = (status, body) => async () =>
 test('one field, two codes: the format decides, never only the length', () => {
   assert.equal(codeKind('abcd-abcd-abcd-abcd-abcd-abcd-abcd-abcd'), 'desk');
   assert.equal(codeKind('ABCD ABCD ABCD ABCD ABCD ABCD ABCD ABCD'), 'desk');
-  assert.equal(codeKind('k7m2q-9xrtp'), 'main');
-  assert.equal(codeKind(' K7M2Q 9XRTP '), 'main');
-  assert.equal(codeKind('K7M2Q-9XRT0'), null, 'no 0, 1, I, L, O');
+  assert.equal(codeKind('4827'), 'short');
+  assert.equal(codeKind(' 48 27 '), 'short');
+  assert.equal(codeKind('482'), null);
+  assert.equal(codeKind('48271'), null);
   assert.equal(codeKind('abcd'), null);
   assert.equal(codeKind('g'.repeat(32)), null);
   assert.equal(codeKind('x'.repeat(65)), null);
-  assert.equal(normalizeInstallCode('k7m2q-9xrtp'), 'K7M2Q9XRTP');
+  assert.equal(normalizeInstallCode('48-27'), '4827');
+  assert.equal(normalizeInstallCode('K7M2Q-9XRTP'), null, 'the old 10-symbol code is gone');
   assert.equal(cloudOrigin('https://api.pickchick.kz/desktop-updates/'), origin);
   assert.equal(cloudOrigin('http://api.pickchick.kz/'), null);
   assert.equal(cloudOrigin('https://u:p@api.pickchick.kz/'), null);
@@ -45,9 +47,9 @@ test('inspect sends only the normalized code and returns the checked point', asy
     sent = { url, init };
     return reply(200, point)();
   };
-  assert.deepEqual(await inspectPoint({ fetch, origin, code: 'k7m2q 9xrtp' }), point);
+  assert.deepEqual(await inspectPoint({ fetch, origin, code: ' 48 27 ' }), point);
   assert.equal(sent.url, origin + '/v1/point-install/inspect');
-  assert.equal(sent.init.body, JSON.stringify({ code: 'K7M2Q9XRTP' }));
+  assert.equal(sent.init.body, JSON.stringify({ code: '4827' }));
   assert.equal(sent.init.redirect, 'error');
 });
 
@@ -60,7 +62,7 @@ test('refusals become the register messages; a strange answer is not shown', asy
     [200, 'UNAVAILABLE', { branch: { id: 'x' } }],
   ];
   for (const [status, code, body = {}] of cases)
-    await assert.rejects(inspectPoint({ fetch: reply(status, body), origin, code: 'K7M2Q9XRTP' }), {
+    await assert.rejects(inspectPoint({ fetch: reply(status, body), origin, code: '4827' }), {
       code,
     });
   await assert.rejects(
@@ -69,7 +71,7 @@ test('refusals become the register messages; a strange answer is not shown', asy
         throw new TypeError('fetch failed');
       },
       origin,
-      code: 'K7M2Q9XRTP',
+      code: '4827',
     }),
     { code: 'OFFLINE' },
   );
@@ -103,18 +105,16 @@ test('internet check: any answer below 500 from the cloud', async () => {
   );
 });
 
-test('the main-register screen keeps only the back-office alphabet and shows the code as XXXXX-XXXXX', async () => {
+test('the main-register screen keeps only 4 digits', async () => {
   const { INSTALL_ALPHABET, formatInstallCode, installCodeSymbols } = await import(
     pathToFileURL(desktopFile('../pos/src/v2/install-view.js')).href
   );
-  assert.equal(INSTALL_ALPHABET.length, 31);
-  assert.doesNotMatch(INSTALL_ALPHABET, /[01IOL]/);
-  assert.equal(installCodeSymbols(' k7m2q-9xrtp '), 'K7M2Q9XRTP');
-  assert.equal(installCodeSymbols('O0I1L-K7M2Q9XRTPZZ'), 'K7M2Q9XRTP');
-  assert.equal(formatInstallCode('K7M2Q9XRTP'), 'K7M2Q-9XRTP');
-  assert.equal(formatInstallCode('K7M2'), 'K7M2');
-  assert.equal(normalizeInstallCode(formatInstallCode('K7M2Q9XRTP')), 'K7M2Q9XRTP');
-  assert.equal(codeKind(formatInstallCode('K7M2Q9XRTP')), 'main');
+  assert.equal(INSTALL_ALPHABET.length, 10);
+  assert.equal(installCodeSymbols(' 48-27 '), '4827');
+  assert.equal(installCodeSymbols('a4b8c2d7e9'), '4827');
+  assert.equal(formatInstallCode('4827'), '4827');
+  assert.equal(normalizeInstallCode(formatInstallCode('4827')), '4827');
+  assert.equal(codeKind(formatInstallCode('4827')), 'short');
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(desktopFile('../pos/src/v2/install-view.js'), 'utf8');
   assert.doesNotMatch(source, /тест|TEST/i);

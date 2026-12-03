@@ -9,7 +9,7 @@ test('«Установить основную кассу»: offered only when th
   const branch = randomUUID(),
     actor = randomUUID();
   const calls = [];
-  let answer = { code: 'K7M2Q-9XRTP', expires_at: '2099-01-01T00:00:00Z' };
+  let answer = { code: '4827', expires_at: '2099-01-01T00:00:00Z' };
   const model = new PointInstallModel(
     async (path, request) => {
       calls.push([path, request?.method ?? 'GET', request?.body]);

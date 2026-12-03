@@ -65,8 +65,9 @@ const reply =
   };
 
 test('code, origin and computer name are strict', () => {
-  assert.equal(claimCode(' k7m2q 9xrtp '), 'K7M2Q-9XRTP');
-  assert.equal(claimCode('K7M2Q-9XRT0'), null, '0 is not in the alphabet');
+  assert.equal(claimCode(' 48 27 '), '4827');
+  assert.equal(claimCode('K7M2Q-9XRTP'), null, 'the old 10-symbol code is gone');
+  assert.equal(claimCode('482'), null);
   assert.equal(claimCode('0123456789abcdef0123456789abcdef'), null, 'a desk code is not a claim');
   assert.equal(claimOrigin('https://api.pickchick.kz'), 'https://api.pickchick.kz');
   assert.equal(claimOrigin('http://127.0.0.1:4000/'), 'http://127.0.0.1:4000');
@@ -88,7 +89,7 @@ test('one POST with the code in the body; every refusal is a code word', async (
   const claim = await claimPoint({
     fetch: reply(200, answer(), seen),
     origin: 'https://api.pickchick.kz',
-    code: 'k7m2q9xrtp',
+    code: '4827',
     publicKey,
     name: 'MONOBLOCK-2',
   });
@@ -96,7 +97,7 @@ test('one POST with the code in the body; every refusal is a code word', async (
   assert.equal(seen[0].url, 'https://api.pickchick.kz/v1/point-install/claim');
   assert.equal(seen[0].init.redirect, 'error');
   assert.deepEqual(JSON.parse(seen[0].init.body), {
-    code: 'K7M2Q-9XRTP',
+    code: '4827',
     computer_name: 'MONOBLOCK-2',
     tunnel_public_key: publicKey,
   });
@@ -105,7 +106,7 @@ test('one POST with the code in the body; every refusal is a code word', async (
     { device_id: device, branch_id: branch, token, expires_at: undefined },
   );
   assert.ok(Date.parse(claim.identity.expires_at) > Date.now());
-  const refused = async (fetchImpl, code = 'K7M2Q-9XRTP', publicKey2 = publicKey) => {
+  const refused = async (fetchImpl, code = '4827', publicKey2 = publicKey) => {
     try {
       await claimPoint({
         fetch: fetchImpl,
@@ -115,7 +116,7 @@ test('one POST with the code in the body; every refusal is a code word', async (
       });
     } catch (error) {
       assert.ok(error instanceof ClaimError);
-      assert.ok(!String(error.message).includes('K7M2Q'));
+      assert.ok(!String(error.message).includes('4827'));
       return error.code;
     }
     assert.fail('accepted');
@@ -131,11 +132,8 @@ test('one POST with the code in the body; every refusal is a code word', async (
     }),
     'OFFLINE',
   );
-  assert.equal(await refused(reply(200, answer()), 'K7M2Q'), 'INVALID_REQUEST');
-  assert.equal(
-    await refused(reply(200, answer()), 'K7M2Q-9XRTP', 'ssh-rsa AAAA'),
-    'INVALID_REQUEST',
-  );
+  assert.equal(await refused(reply(200, answer()), '482'), 'INVALID_REQUEST');
+  assert.equal(await refused(reply(200, answer()), '4827', 'ssh-rsa AAAA'), 'INVALID_REQUEST');
 });
 
 test('the answer is checked field by field', () => {
@@ -152,7 +150,7 @@ test('the answer is checked field by field', () => {
     answer({ pos_sync: undefined }),
     answer({ pos_sync: { organization_id: randomUUID(), producer_id: randomUUID() } }),
     ((a) => ({ ...a, pos_sync: { ...a.fulfillment } }))(answer()),
-    answer({ desk: { ...answer().desk, code: 'K7M2Q-9XRTP' } }),
+    answer({ desk: { ...answer().desk, code: '4827' } }),
     answer({ desk: undefined }),
     answer({
       device_identity: { ...answer().device_identity, expires_at: '2000-01-01T00:00:00Z' },
@@ -239,7 +237,7 @@ test('command line: code on stdin, only branch and device on stdout, a code word
     await writeFile(pub, publicKey + ' pickchick-point\r\n');
     const out = join(dir, 'out');
     await mkdir(out);
-    const ok = await run([origin, out, pub], 'k7m2q-9xrtp\r\n');
+    const ok = await run([origin, out, pub], '48 27\r\n');
     assert.equal(ok.code, 0, ok.stderr);
     assert.deepEqual(Object.keys(JSON.parse(ok.stdout)), [
       'branch_id',
@@ -249,19 +247,19 @@ test('command line: code on stdin, only branch and device on stdout, a code word
       'desk',
     ]);
     assert.ok(
-      !ok.stdout.includes(token) && !ok.stdout.includes('K7M2Q') && !ok.stdout.includes('0123-'),
+      !ok.stdout.includes(token) && !ok.stdout.includes('4827') && !ok.stdout.includes('0123-'),
     );
     assert.equal(bodies[0].path, '/v1/point-install/claim');
     assert.equal(bodies[0].body.tunnel_public_key, publicKey);
-    assert.equal(bodies[0].body.code, 'K7M2Q-9XRTP');
+    assert.equal(bodies[0].body.code, '4827');
     status = 404;
     const out2 = join(dir, 'out2');
     await mkdir(out2);
-    const wrong = await run([origin, out2, pub], 'K7M2Q-9XRTP');
+    const wrong = await run([origin, out2, pub], '4827');
     assert.equal(wrong.code, 2);
     assert.equal(wrong.stderr, 'INVALID_CODE\n');
     assert.equal(wrong.stdout, '');
-    const insecure = await run(['http://api.pickchick.kz', out2, pub], 'K7M2Q-9XRTP');
+    const insecure = await run(['http://api.pickchick.kz', out2, pub], '4827');
     assert.equal(insecure.stderr, 'INVALID_REQUEST\n');
     assert.equal(bodies.length, 2, 'nothing sent to a plain-http cloud');
   } finally {

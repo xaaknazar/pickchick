@@ -1,16 +1,15 @@
 /**
  * «Установить основную кассу» (owner 02.12.2026, decision «Сначала код»): the first register of a
- * point becomes its server. The owner types the 10-symbol code from the back office into the same
- * field as a desk code; this module, in main only, checks the internet, asks the cloud which point
+ * point becomes its server. The owner types the 4-digit code from the back office (03.12.2026,
+ * «4 цифры»); this module, in main only, checks the internet, asks the cloud which point
  * the code opens (POST /v1/point-install/inspect, the code stays open) and later hands the code to
- * the elevated server installer (point-kit.mjs), which claims it. A 32-hex desk code never comes here: it goes to
- * lan-pairing.mjs unchanged.
+ * the elevated server installer (point-kit.mjs), which claims it. A 32-hex desk code never comes
+ * here: it goes to lan-pairing.mjs unchanged.
  *
  * Nothing here trusts the network answer beyond its shape: names are cut to display length and
  * every id must be a UUID. The code is never logged.
  */
-const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const CODE = new RegExp(`^[${ALPHABET}]{10}$`);
+const CODE = /^[0-9]{4}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TIMEOUT_MS = 8000;
 
@@ -27,22 +26,22 @@ export function cloudOrigin(feed) {
     : null;
 }
 
-/** 10 symbols of the unambiguous alphabet after removing spaces and dashes; else null. */
+/** 4 digits after removing spaces and dashes; else null. */
 export function normalizeInstallCode(value) {
   if (typeof value !== 'string' || value.length > 40) return null;
-  const code = value.replace(/[\s-]/g, '').toUpperCase();
+  const code = value.replace(/[\s-]/g, '');
   return CODE.test(code) ? code : null;
 }
 /**
- * Which screen the typed code belongs to: 'desk' for the 32 hex characters of «Добавить кассу»,
- * 'main' for the 10 symbols of «Установить основную кассу», null otherwise. Both formats are
- * checked exactly after removing spaces and dashes, and their lengths differ: no text is both.
+ * What the typed code is: 'desk' for the 32 hex characters of the long «Добавить кассу» code (works
+ * without internet), 'short' for 4 digits (the cloud says whether it installs the main register or
+ * adds a desk), null otherwise. Checked after removing spaces and dashes; no text is both.
  */
 export function codeKind(value) {
   if (typeof value !== 'string' || value.length > 64) return null;
   const plain = value.replace(/[\s-]/g, '');
   if (/^[0-9a-f]{32}$/i.test(plain)) return 'desk';
-  return normalizeInstallCode(value) ? 'main' : null;
+  return normalizeInstallCode(value) ? 'short' : null;
 }
 
 export class PointInstallError extends Error {
@@ -58,7 +57,7 @@ export const POINT_INSTALL_MESSAGES = Object.freeze({
     'Код не подходит или истёк. Получите новый код в бэк-офисе: «Устройства», «Установить основную кассу».',
   RATE_LIMITED: 'Слишком много попыток. Подождите 10 минут и повторите.',
   UNAVAILABLE: 'Облако PickChick сейчас не отвечает. Повторите через несколько минут.',
-  INVALID_REQUEST: 'Код введён не полностью. Проверьте 10 знаков из бэк-офиса.',
+  INVALID_REQUEST: 'Код введён не полностью. Проверьте 4 цифры из бэк-офиса.',
   NOT_READY:
     'Установка сервера работает только в установленной программе PickChick POS на Windows; код не расходуется.',
   HAS_SERVER:

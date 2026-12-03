@@ -131,7 +131,7 @@ function render(role = 'manager', showCode = false, kiosk = false, desk = false,
           computer_name: null,
         },
       ];
-      install.issued = { code: 'K7M2Q-9XRTP', expires_at: '2099-01-01T00:00:00Z' };
+      install.issued = { code: '4827', expires_at: '2099-01-01T00:00:00Z' };
     }
     const view = new DeviceAccessView(model, install);
     view.render(root);

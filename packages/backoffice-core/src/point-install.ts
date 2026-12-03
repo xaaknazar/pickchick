@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
 import { catalogHash } from '@pickchick/catalog-admin';
@@ -18,17 +18,19 @@ import { BackofficeError, parse } from './model.js';
  * transport is already bound (a server set up before, even if now off) is moved with the move
  * kit, never claimed.
  *
- * Codes: 10 symbols of an unambiguous upper-case alphabet shown as XXXXX-XXXXX (about 49 bits),
- * 30 minutes, stored as SHA-256 only, shown once. Wrong codes are counted per source and in total
- * and slow guessing down to a few hundred tries per 10 minutes in the whole cloud.
+ * Codes (owner 03.12.2026: «4 цифры»): 4 digits, 15 minutes, shown once, never two open codes
+ * with the same digits in the whole cloud. Stored as SHA-256 of the row id and the digits, so an
+ * old code can repeat later and the hash of 10 000 values is not a lookup table across rows.
+ * 4 digits are guessable, so wrong codes are tightly limited: 5 per source and 20 in the whole
+ * cloud per 10 minutes. A guesser wins with about 0.3% per open code over its 15 minutes, and
+ * only on a point that has no server yet; the manager sees the computer name of every use.
  */
-export const POINT_INSTALL_TTL_SECONDS = 1800;
+export const POINT_INSTALL_TTL_SECONDS = 900;
 const PER_ACTOR_10_MIN = 5;
 const OPEN_PER_BRANCH = 3;
-const FAILURES_PER_SOURCE_10_MIN = 10;
-const FAILURES_TOTAL_10_MIN = 300;
-const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{10}$/;
+const FAILURES_PER_SOURCE_10_MIN = 5;
+const FAILURES_TOTAL_10_MIN = 20;
+const CODE = /^[0-9]{4}$/;
 
 export class PointInstallError extends Error {
   constructor(
@@ -57,25 +59,25 @@ const ClaimRequest = z.strictObject({
 export type PointInstallTunnel = { host: string; port: number; user: string; hostKey: string };
 export type PointInstallOptions = { tunnel: PointInstallTunnel | null };
 
-/** Unambiguous upper-case letters and digits, without bias. */
-export function pointInstallCode() {
-  let out = '';
-  while (out.length < 10) {
-    for (const byte of randomBytes(20)) {
-      if (byte < 256 - (256 % ALPHABET.length)) out += ALPHABET[byte % ALPHABET.length];
-      if (out.length === 10) break;
-    }
+/** 4 digits without bias; `taken` are the digits of codes still open anywhere. */
+export function pointInstallCode(taken: ReadonlySet<string> = new Set()) {
+  if (taken.size >= 10000) throw new BackofficeError('CONFLICT', 'POINT_INSTALL_LIMIT');
+  for (;;) {
+    const code = String(randomInt(10000)).padStart(4, '0');
+    if (!taken.has(code)) return code;
   }
-  return out;
 }
-/** What the owner types: case, spaces and dashes do not matter. */
+/** What the owner types: spaces and dashes do not matter. */
 export function normalizePointInstallCode(value: string) {
-  const code = value.toUpperCase().replace(/[\s-]/g, '');
+  const code = value.replace(/[\s-]/g, '');
   return CODE.test(code) ? code : null;
 }
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const digest = (value: unknown) => sha(JSON.stringify(value));
-export const formatPointInstallCode = (code: string) => code.slice(0, 5) + '-' + code.slice(5);
+/** The stored hash of a code: bound to its row, so equal digits of different rows differ. */
+export const pointInstallCodeHash = (id: string, code: string) =>
+  sha('point-install-code-v2|' + id + '|' + code);
+export const formatPointInstallCode = (code: string) => code;
 
 export async function pointInstallAvailable(db: DatabaseClient) {
   return (
@@ -161,7 +163,24 @@ export class PointInstall {
       ).rows[0]!;
       if (Number(limits.recent) >= PER_ACTOR_10_MIN || Number(limits.open) >= OPEN_PER_BRANCH)
         throw new BackofficeError('CONFLICT', 'POINT_INSTALL_LIMIT');
-      const code = pointInstallCode();
+      // One cloud-wide lock: no two open codes may have the same 4 digits.
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'point-install:codes',
+      ]);
+      const id = randomUUID();
+      const open = (
+        await db.query<{ id: string; code_hash: string }>(
+          `SELECT id,code_hash FROM point_install_codes
+           WHERE claimed_at IS NULL AND expires_at>clock_timestamp()`,
+        )
+      ).rows;
+      // The open codes are few (3 per point, 15 minutes): draw again while one has these digits.
+      const taken = new Set<string>();
+      let chosen = pointInstallCode(taken);
+      while (open.some((r) => r.code_hash === pointInstallCodeHash(r.id, chosen))) {
+        taken.add(chosen);
+        chosen = pointInstallCode(taken);
+      }
       const row = (
         await db.query<{ expires_at: Date }>(
           `INSERT INTO point_install_codes(id,organization_id,branch_id,code_hash,reason,actor_id,
@@ -169,10 +188,10 @@ export class PointInstall {
            VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+$9*interval '1 second')
            RETURNING expires_at`,
           [
-            randomUUID(),
+            id,
             actor.organization_id,
             branch,
-            sha(code),
+            pointInstallCodeHash(id, chosen),
             body.reason,
             actor.id,
             body.request_id,
@@ -182,7 +201,7 @@ export class PointInstall {
         )
       ).rows[0]!;
       return {
-        code: formatPointInstallCode(code),
+        code: formatPointInstallCode(chosen),
         expires_at: new Date(row.expires_at).toISOString(),
       };
     });
@@ -245,11 +264,20 @@ export class PointInstall {
   private async open(db: DatabaseClient, raw: string, lock: boolean) {
     const code = normalizePointInstallCode(raw);
     if (!code) return null;
+    // Open codes are few; the hash binds each to its row, so it is compared row by row.
+    const rows = (
+      await db.query<Code & { code_hash: string }>(
+        `SELECT id,actor_id,organization_id,branch_id,expires_at,claimed_at,code_hash
+         FROM point_install_codes WHERE claimed_at IS NULL AND expires_at>clock_timestamp()`,
+      )
+    ).rows;
+    const match = rows.find((r) => r.code_hash === pointInstallCodeHash(r.id, code));
+    if (!match) return null;
     const row = (
       await db.query<Code>(
         `SELECT id,actor_id,organization_id,branch_id,expires_at,claimed_at FROM point_install_codes
-         WHERE code_hash=$1 ${lock ? 'FOR UPDATE' : ''}`,
-        [sha(code)],
+         WHERE id=$1 ${lock ? 'FOR UPDATE' : ''}`,
+        [match.id],
       )
     ).rows[0];
     if (!row || row.claimed_at || new Date(row.expires_at).getTime() <= Date.now()) return null;

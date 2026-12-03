@@ -94,7 +94,7 @@ contextBridge.exposeInMainWorld('pickchickPosPairing', {
 });
 
 // «Установить основную кассу» (owner 02.12.2026, point-install.mjs): its own channel, only the
-// typed 10-symbol code crosses, as text. Main answers {ok:true, point}, {ok:true, started} or
+// typed 4-digit code crosses, as text. Main answers {ok:true, point}, {ok:true, started} or
 // {ok:false, code, message}.
 contextBridge.exposeInMainWorld('pickchickPosInstall', {
   inspect: (code) =>

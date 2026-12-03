@@ -17,7 +17,8 @@ export type PointInstallCodeRow = {
   computer_name: string | null;
 };
 export type IssuedPointCode = { code: string; expires_at: string };
-const CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{5}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{5}$/;
+/** 4 digits (owner 03.12.2026), checked by the cloud with tight limits on wrong tries. */
+const CODE = /^[0-9]{4}$/;
 
 export function parsePointInstallList(value: unknown): PointInstallCodeRow[] {
   const raw = object(value)['codes'];

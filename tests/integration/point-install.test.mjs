@@ -3,7 +3,7 @@
 // register, receives the point server identity once. Real PostgreSQL and the real API controller.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -20,6 +20,7 @@ import { grantBackoffice } from '../../packages/backoffice-core/dist/index.js';
 import {
   PointInstall,
   normalizePointInstallCode,
+  pointInstallCodeHash,
 } from '../../packages/backoffice-core/dist/point-install.js';
 import {
   PointInstallAdminController,
@@ -80,16 +81,18 @@ test('code → point and registers → one server identity that menu-sync accept
       [pos, c.branch, c.org],
     );
     const issued = await c.install.issue(c.manager.token, c.branch, c.body());
-    assert.match(issued.code, /^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$/);
+    assert.match(issued.code, /^[0-9]{4}$/);
     const ttl = Date.parse(issued.expires_at) - Date.now();
-    assert.ok(ttl > 29 * 60_000 && ttl <= 30 * 60_000, String(ttl));
-    const stored = JSON.stringify(
-      (await c.cloud.pool.query('SELECT * FROM point_install_codes')).rows,
-    );
-    assert.ok(!stored.includes(issued.code.replace('-', '')), 'only the hash is stored');
+    assert.ok(ttl > 14 * 60_000 && ttl <= 15 * 60_000, String(ttl));
+    // Only a hash bound to the row is stored: neither the digits nor their plain SHA-256.
+    const stored = (await c.cloud.pool.query('SELECT * FROM point_install_codes')).rows;
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].code_hash, pointInstallCodeHash(stored[0].id, issued.code));
+    assert.notEqual(stored[0].code_hash, createHash('sha256').update(issued.code).digest('hex'));
+    assert.ok(!Object.values(stored[0]).includes(issued.code));
 
     // What the owner types: lower case and spaces are fine; the code stays open.
-    const typed = ' ' + issued.code.toLowerCase().replace('-', ' ') + ' ';
+    const typed = ' ' + issued.code.slice(0, 2) + ' ' + issued.code.slice(2) + ' ';
     const seen = await c.install.inspect({ code: typed }, '10.0.0.1');
     assert.deepEqual(seen.branch, { id: c.branch, code: 'SYNC', name: 'Synthetic' });
     assert.equal(seen.server, null);
@@ -199,7 +202,7 @@ test('code → point and registers → one server identity that menu-sync accept
         ['used', 'PICKCHICK-01'],
       ],
     );
-    assert.ok(!JSON.stringify(list).includes(issued.code.slice(0, 5)));
+    assert.ok(list.codes.every((x) => !('code' in x) && !('code_hash' in x)));
   }));
 
 test('with device access on, the register on the server gets its «Добавить кассу» code', () =>
@@ -395,8 +398,8 @@ test('only a manager issues; replay, limits, expiry and wrong-code throttling', 
     });
     assert.equal((await c.install.list(c.manager.token, c.branch)).codes[0].state, 'expired');
     const fresh = await c.install.issue(c.manager.token, c.branch, c.body());
-    // Ten wrong tries from one address; the eleventh is refused even with the right code.
-    for (let i = 0; i < 10; i++)
+    // Five wrong tries from one address; the sixth is refused even with the right code.
+    for (let i = 0; i < 5; i++)
       await assert.rejects(c.install.inspect({ code: 'AAAAA-AAAAA' }, '10.9.9.9'), {
         code: 'INVALID_CODE',
       });
@@ -413,8 +416,20 @@ test('only a manager issues; replay, limits, expiry and wrong-code throttling', 
         code: 'INVALID_REQUEST',
       },
     );
-    assert.equal(normalizePointInstallCode('abcde-fghjk'), 'ABCDEFGHJK');
-    assert.equal(normalizePointInstallCode('ABCDE-FGHJ0'), null, 'no 0, 1, I, L, O');
+    // 4 digits are guessable: 20 wrong tries in the whole cloud per 10 minutes, then nobody.
+    const { rows } = await c.cloud.pool.query(
+      "SELECT count(*)::int n FROM point_install_failures WHERE failed_at>clock_timestamp()-interval '10 minutes'",
+    );
+    for (let i = rows[0].n; i < 20; i++)
+      await assert.rejects(c.install.inspect({ code: 'AAAAA-AAAAA' }, '10.7.0.' + i), {
+        code: 'INVALID_CODE',
+      });
+    await assert.rejects(c.install.inspect({ code: fresh.code }, '10.6.6.6'), {
+      code: 'RATE_LIMITED',
+    });
+    assert.equal(normalizePointInstallCode(' 48-27 '), '4827');
+    assert.equal(normalizePointInstallCode('ABCDE-FGHJK'), null, 'the old 10-symbol code is gone');
+    assert.equal(normalizePointInstallCode('482'), null);
   }));
 
 test('off, without the tunnel or without 087 rights: refused cleanly', () =>

@@ -8,7 +8,7 @@ Run in elevated 64-bit Windows PowerShell 5.1 after install-point-server.ps1 (ph
 the same release. Steps, each with one JSON progress line on standard output:
   1. directories of the services with their protected ACLs;
   2. the tunnel key (Windows ssh-keygen), private half owned by LocalService;
-  3. the claim: the 10-symbol code from -CodeFile (deleted after reading) and the public key go to
+  3. the claim: the 4-digit code from -CodeFile (deleted after reading) and the public key go to
      the cloud once (point-install-claim.mjs); the answer lands in the private claim directory;
   4. every service file (point-services.mjs), the edge environment switched to the server identity;
   5. the WinSW services registered, Edge restarted on the new environment;
