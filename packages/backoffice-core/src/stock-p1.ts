@@ -25,7 +25,11 @@ import {
   NomenclatureItemSaveCommand,
   NomenclatureItemStateCommand,
 } from './nomenclature-edit.js';
-import { MenuDishLinkSaveCommand, MenuDishLinksConfirmCommand } from './menu-dishes.js';
+import {
+  MenuDishDraftLinkCommand,
+  MenuDishLinkSaveCommand,
+  MenuDishLinksConfirmCommand,
+} from './menu-dishes.js';
 
 /**
  * Stock P1 of the back office (lane bo-ui, owner decision 05.11; design-bo-ui.md sections 2, 3,
@@ -186,6 +190,8 @@ export const P1Command = z.discriminatedUnion('type', [
   // «Единое меню» (menu-dishes.ts, cloud 086): BACKOFFICE_CALCULATOR_ENABLED.
   MenuDishLinkSaveCommand,
   MenuDishLinksConfirmCommand,
+  // «Добавить в меню»: the catalog draft itself is saved by the catalog editor's own route.
+  MenuDishDraftLinkCommand,
 ]);
 /** P1 commands of the automatic consumption (BACKOFFICE_STOCK_AUTOCONSUME_ENABLED). */
 export const AUTOCONSUME_COMMANDS: readonly string[] = Object.freeze([
@@ -218,6 +224,7 @@ export const P1_COMMAND_PERMISSIONS: Readonly<
   // In iiko the menu is the nomenclature: the same right as its editor.
   menu_dish_link_save: 'nomenclature.write',
   menu_dish_links_confirm: 'nomenclature.write',
+  menu_dish_draft_link: 'nomenclature.write',
 });
 /** The back-office option each P1 command needs besides its own feature checks. */
 export const P1_COMMAND_FLAGS: Readonly<
@@ -252,6 +259,7 @@ export const P1_COMMAND_FLAGS: Readonly<
   assembly_chart_delete: ['calculatorEnabled'],
   menu_dish_link_save: ['calculatorEnabled'],
   menu_dish_links_confirm: ['calculatorEnabled'],
+  menu_dish_draft_link: ['calculatorEnabled'],
 });
 export type P1CommandInput = z.infer<typeof P1Command>;
 /** POST .../commands body of a P1 command (the same envelope as Request in model.ts). */

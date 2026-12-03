@@ -17,6 +17,8 @@ import {
 } from './domain.js';
 import { element as el, button, field, select, check, grid, image, productPhoto } from './dom.js';
 import { ApiError, message, UPLOAD_MAX_BYTES, UPLOAD_TYPES } from './api.js';
+/** The blank product of «Добавить позицию» (domain.ts, shared with «Добавить в меню»). */
+export { emptyProduct } from './domain.js';
 export type EditorContext = {
   publicationSupport?: PublicationSupport | undefined;
   /** Same-origin URL of an uploaded card rendition. */
@@ -91,31 +93,6 @@ const kinds = [
   { value: 'combo', label: 'Комбо' },
   { value: 'set', label: 'Сет' },
 ];
-export function emptyProduct(payload: CatalogPayload): Product {
-  return {
-    id: '',
-    sku: '',
-    name: { ru: '', kk: '' },
-    description: { ru: '', kk: '' },
-    category_id: payload.categories[0]!.id,
-    price_minor: '0',
-    image_asset_key: 'generic-drink',
-    available: false,
-    prep_required: true,
-    prep_minutes: 10,
-    serving_label: { ru: '1 порция', kk: '' },
-    weight_g: null,
-    volume_ml: null,
-    ingredients: { ru: '', kk: '' },
-    allergens: [],
-    allergens_status: 'unknown',
-    nutrition: { basis: 'per_serving', energy_kcal: 0, protein_g: 0, fat_g: 0, carbs_g: 0 },
-    nutrition_status: 'unverified',
-    kind: 'item',
-    combo_components: [],
-    modifier_groups: [],
-  };
-}
 export function openEditor(
   original: Product,
   payload: CatalogPayload,

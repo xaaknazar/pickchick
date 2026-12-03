@@ -136,6 +136,7 @@ export function commandPermission(command: Data): string {
     case 'nomenclature_item_state':
     case 'menu_dish_link_save':
     case 'menu_dish_links_confirm':
+    case 'menu_dish_draft_link':
       return 'nomenclature.write';
     case 'assembly_chart_save':
     case 'assembly_chart_delete':
