@@ -29,6 +29,9 @@ export const DESK_SHORT_CODE_HINT =
   'Откройте PickChick POS на новом моноблоке и введите эти 4 цифры. Касса сама найдёт сервер точки.';
 const date = (v: string | null) =>
   v ? new Date(v).toLocaleString('ru-RU', { timeZone: 'Asia/Almaty' }) : 'Нет данных';
+/** How the manager recognizes the point's server: the computer it runs on, else its name. */
+const serverLabel = (server: { name: string; computer_name: string | null }) =>
+  server.computer_name ?? server.name;
 function modal(title: string) {
   const d = el('dialog', 'op-dialog device-dialog');
   const heading = el('h2', '', title);
@@ -723,6 +726,38 @@ export class DeviceAccessView {
         'Код из 4 цифр действует 15 минут и показывается один раз. Получайте его, когда новый компьютер рядом с вами и подключён к интернету.',
       ),
     );
+    const server = point.server;
+    if (server) {
+      // «Заменить сервер точки» (owner 03.12.2026): a new main register needs the old one retired.
+      const box = el('section', 'device-point-server');
+      box.setAttribute('aria-label', 'Сервер точки');
+      box.append(
+        el('h3', '', 'Сервер точки сейчас'),
+        el('p', '', serverLabel(server)),
+        el('p', 'muted', `Установлен ${date(server.since)}. На связи: ${date(server.seen_at)}.`),
+      );
+      d.append(box);
+      if (point.replaceAvailable) {
+        d.append(
+          el(
+            'p',
+            'notice',
+            'У точки уже есть сервер. Чтобы сделать сервером другой компьютер, сначала замените сервер, потом получите код.',
+          ),
+          button('Отмена', () => d.close(), 'button'),
+          button(
+            'Заменить сервер',
+            () => {
+              d.close();
+              this.replaceServer();
+            },
+            'button danger',
+            'device-point-replace',
+          ),
+        );
+        return;
+      }
+    }
     if (point.installed)
       d.append(
         el(
@@ -751,6 +786,91 @@ export class DeviceAccessView {
         })(),
       'button primary',
       'device-point-issue',
+    );
+    d.append(
+      button('Отмена', () => d.close(), 'button'),
+      send,
+    );
+  }
+  /**
+   * «Заменить сервер точки» (owner 03.12.2026, cloud089): the old server is switched off in the
+   * cloud for good, then the code for the new main register is one click away.
+   */
+  private replaceServer() {
+    const point = this.point;
+    const server = point?.server;
+    if (!point || !server) return;
+    const name = serverLabel(server);
+    const d = modal('Заменить сервер точки');
+    d.append(
+      el(
+        'p',
+        '',
+        `Сервер «${name}» сразу перестанет принимать заказы и продажи этой точки. Включить его обратно нельзя.`,
+      ),
+      el(
+        'p',
+        '',
+        'Кассы и экраны кухни, подключённые к нему, отключатся. После установки нового сервера подключите их заново: «Добавить кассу» и «Подключить экран».',
+      ),
+    );
+    const seen = server.seen_at ? Date.now() - Date.parse(server.seen_at) : Infinity;
+    if (seen < 15 * 60_000)
+      d.append(
+        el(
+          'p',
+          'notice',
+          `Этот сервер был на связи ${Math.max(1, Math.round(seen / 60_000))} мин. назад. Если он ещё работает на точке, сначала закройте смену на нём.`,
+        ),
+      );
+    let confirmation = '',
+      reason = 'Новый компьютер - сервер точки';
+    d.append(
+      field(
+        `Введите «${name}», чтобы подтвердить`,
+        '',
+        (v) => {
+          confirmation = v;
+        },
+        { required: true, max: 120, hint: name },
+      ),
+      field(
+        'Причина',
+        reason,
+        (v) => {
+          reason = v;
+        },
+        { required: true, max: 500 },
+      ),
+    );
+    const error = el('p', 'notice error');
+    error.setAttribute('role', 'alert');
+    d.append(error);
+    const requestId = crypto.randomUUID();
+    const send = button(
+      'Заменить сервер',
+      () =>
+        void (async () => {
+          if (confirmation.trim() !== name || reason.trim().length < 3) {
+            error.textContent = 'Введите точное название сервера и причину.';
+            return;
+          }
+          send.disabled = true;
+          try {
+            // The same request id on a retry: a lost answer never retires twice.
+            if (await point.retireServer(reason.trim(), requestId)) {
+              d.close();
+              this.installPoint();
+            } else
+              error.textContent = point.uncertain
+                ? 'Ответ не получен. Нажмите «Заменить сервер» ещё раз: повтор безопасен.'
+                : message(point.error);
+          } finally {
+            send.disabled = false;
+          }
+        })(),
+      'button danger',
+      'device-point-replace-confirm',
     );
     d.append(
       button('Отмена', () => d.close(), 'button'),

@@ -303,7 +303,7 @@ export function allowedPath(path: string): boolean {
   return (
     search === undefined &&
     new RegExp(
-      `^operations/branches/${UUID}/(?:commands|stops|kiosk-payment-incidents|point-install-codes|orders/${UUID}|devices(?:/(?:inventory|pairing-codes|kiosk-pairing|kiosk-branch|revoke|kitchen-password-reset(?:/events)?|${UUID}/(?:events|inventory-events)))?)$`,
+      `^operations/branches/${UUID}/(?:commands|stops|kiosk-payment-incidents|point-install-codes|point-server/retire|orders/${UUID}|devices(?:/(?:inventory|pairing-codes|kiosk-pairing|kiosk-branch|revoke|kitchen-password-reset(?:/events)?|${UUID}/(?:events|inventory-events)))?)$`,
     ).test(pathname)
   );
 }
@@ -751,6 +751,12 @@ const reasons: Record<string, string> = {
     'Слишком много неиспользованных кодов. Подождите 15 минут или используйте уже выданный код.',
   POINT_INSTALL_ALREADY_ISSUED:
     'Этот код уже выдан и больше не показывается. Нажмите «Установить кассу» ещё раз.',
+  // «Заменить сервер точки» (owner 03.12.2026).
+  POINT_SERVER_NONE: 'У точки нет сервера. Получите код и установите основную кассу.',
+  POINT_SERVER_CHANGED:
+    'Сервер точки уже другой: страница открыта давно. Обновите страницу и проверьте, какой сервер работает.',
+  TERMINAL_ON_OLD_SERVER:
+    'Это устройство было подключено к старому серверу точки. Подключите его заново: «Подключить экран» или «Добавить кассу».',
 };
 export const reasonMessage = (reason: string | undefined) =>
   reason === undefined ? undefined : reasons[reason];

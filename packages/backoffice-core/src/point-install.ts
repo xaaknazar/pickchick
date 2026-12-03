@@ -56,6 +56,12 @@ export const PointInstallIssueRequest = z.strictObject({
   request_id: z.uuid(),
   reason: z.string().trim().min(3).max(500),
 });
+/** «Заменить сервер точки»: the server the manager saw on the page, so a stale page retires nothing. */
+export const PointServerRetireRequest = z.strictObject({
+  request_id: z.uuid(),
+  server_id: z.uuid(),
+  reason: z.string().trim().min(3).max(500),
+});
 const InspectRequest = z.strictObject({ code: z.string().min(1).max(40) });
 const ClaimRequest = z.strictObject({
   code: z.string().min(1).max(40),
@@ -86,6 +92,43 @@ export async function pointInstallAvailable(db: DatabaseClient) {
       )
     ).rowCount === 1 && (await shortCodesAvailable(db))
   );
+}
+
+/**
+ * «Заменить сервер точки» (cloud089) is on when the migration is applied and the API role may run
+ * retire_point_server and read the retirements (point-server-replace-grants.mjs).
+ */
+export async function pointServerReplaceAvailable(db: DatabaseClient) {
+  // CASE keeps the order: the privilege checks run only when 089 is there to be checked.
+  const r = await db.query<{ v: boolean }>(
+    `SELECT CASE WHEN to_regclass('point_server_retirements') IS NULL
+       OR to_regprocedure('retire_point_server(uuid,uuid,uuid,uuid,text)') IS NULL THEN false
+     ELSE has_table_privilege('point_server_retirements','SELECT')
+       AND has_function_privilege('retire_point_server(uuid,uuid,uuid,uuid,text)','EXECUTE')
+       AND has_column_privilege('pos_order_sync_bindings','retired_at','SELECT') END v`,
+  );
+  return r.rows[0]?.v === true;
+}
+
+/**
+ * The server of the point, newest first: its active edge, else the edge of a transport or register
+ * stream still bound to it (a server switched off by the operator is still the point's server).
+ * With cloud089 a binding retired in the back office no longer holds the point. Before 089 (no
+ * retired_at yet, or no right to read it) every binding holds it, as it always did.
+ */
+const serverSql = (replace: boolean) => {
+  const bound = replace ? 'b.retired_at IS NULL' : 'true';
+  return `SELECT x.id FROM (
+    SELECT id,created_at FROM devices WHERE branch_id=$1 AND kind='edge' AND status='active'
+    UNION SELECT d.id,d.created_at FROM fulfillment_transport_bindings b
+      JOIN devices d ON d.id=b.device_id WHERE b.branch_id=$1 AND ${bound}
+    UNION SELECT d.id,d.created_at FROM pos_order_sync_bindings b
+      JOIN devices d ON d.id=b.device_id WHERE b.branch_id=$1 AND ${bound}) x
+  ORDER BY x.created_at DESC, x.id`;
+};
+async function serverOf(db: DatabaseClient, branch: string) {
+  const replace = await pointServerReplaceAvailable(db);
+  return (await db.query<{ id: string }>(serverSql(replace) + ' LIMIT 1', [branch])).rows[0]?.id;
 }
 
 type Actor = { id: string; organization_id: string };
@@ -205,6 +248,8 @@ export class PointInstall {
   async list(token: string, branch: string) {
     return transaction(this.pool, async (db) => {
       await this.manager(db, token, branch);
+      const server = await this.server(db, branch);
+      const replace = await pointServerReplaceAvailable(db);
       const rows = (
         await db.query<{
           id: string;
@@ -230,7 +275,101 @@ export class PointInstall {
               : 'expired',
           computer_name: r.computer_name,
         })),
+        server,
+        server_replace: replace,
       };
+    });
+  }
+
+  /**
+   * The point's server as the manager sees it: its name, the computer it was installed on from a
+   * code (if it was), when it was set up and when it last reported to the cloud.
+   */
+  private async server(db: DatabaseClient, branch: string) {
+    const id = await serverOf(db, branch);
+    if (!id) return null;
+    const row = (
+      await db.query<{
+        id: string;
+        name: string;
+        created_at: Date;
+        computer_name: string | null;
+        seen_at: Date | null;
+      }>(
+        `SELECT d.id,d.name,d.created_at,
+           (SELECT c.computer_name FROM point_install_codes c WHERE c.edge_device_id=d.id) computer_name,
+           (SELECT max(a.observed_at) FROM cloud_branch_availability a
+             WHERE a.branch_id=d.branch_id AND a.device_id=d.id) seen_at
+         FROM devices d WHERE d.id=$1 AND d.branch_id=$2`,
+        [id, branch],
+      )
+    ).rows[0]!;
+    return {
+      id: row.id,
+      name: row.name,
+      computer_name: row.computer_name,
+      since: new Date(row.created_at).toISOString(),
+      seen_at: row.seen_at ? new Date(row.seen_at).toISOString() : null,
+    };
+  }
+
+  /**
+   * «Заменить сервер точки» (owner 03.12.2026, cloud089): the point's server is retired, so the
+   * next main register installs from a code as on a new point. The old server is fenced from the
+   * commit on and its registers and screens are disconnected with it. Repeating the same request
+   * answers the same result.
+   */
+  async retire(token: string, branch: string, input: unknown) {
+    return transaction(this.pool, async (db) => {
+      const actor = await this.manager(db, token, branch);
+      if (!(await pointServerReplaceAvailable(db)))
+        throw new BackofficeError('SERVICE_UNAVAILABLE', 'POINT_INSTALL_DISABLED');
+      const body = parse(PointServerRetireRequest, input);
+      const prior = (
+        await db.query<{ device_id: string; branch_id: string; retired_at: Date }>(
+          `SELECT device_id,branch_id,retired_at FROM point_server_retirements
+           WHERE actor_id=$1 AND request_id=$2 ORDER BY device_id`,
+          [actor.id, body.request_id],
+        )
+      ).rows;
+      if (prior.length) {
+        if (
+          prior.some((r) => r.branch_id !== branch) ||
+          !prior.some((r) => r.device_id === body.server_id)
+        )
+          throw new BackofficeError('CONFLICT');
+        return {
+          retired: prior.map((r) => r.device_id),
+          retired_at: new Date(
+            Math.max(...prior.map((r) => new Date(r.retired_at).getTime())),
+          ).toISOString(),
+        };
+      }
+      // The same locks retire_point_server takes, so the server read here is the one retired.
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'point-install:' + branch,
+      ]);
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'transport-setup:' + branch,
+      ]);
+      const current = await serverOf(db, branch);
+      if (!current) throw new BackofficeError('CONFLICT', 'POINT_SERVER_NONE');
+      if (current !== body.server_id) throw new BackofficeError('CONFLICT', 'POINT_SERVER_CHANGED');
+      const retired = (
+        await db.query<{ device_id: string }>(
+          'SELECT device_id FROM retire_point_server($1,$2,$3,$4,$5)',
+          [branch, actor.organization_id, actor.id, body.request_id, body.reason],
+        )
+      ).rows.map((r) => r.device_id);
+      if (!retired.includes(body.server_id))
+        throw new BackofficeError('CONFLICT', 'POINT_SERVER_CHANGED');
+      const at = (
+        await db.query<{ retired_at: Date }>(
+          'SELECT max(retired_at) retired_at FROM point_server_retirements WHERE actor_id=$1 AND request_id=$2',
+          [actor.id, body.request_id],
+        )
+      ).rows[0]!;
+      return { retired, retired_at: new Date(at.retired_at).toISOString() };
     });
   }
 
@@ -293,17 +432,12 @@ export class PointInstall {
         [code.branch_id],
       )
     ).rows;
-    // A bound transport means the point already had a server, even if it is off now.
-    const bound = (
-      await db.query<{ device_id: string }>(
-        `SELECT device_id FROM fulfillment_transport_bindings WHERE branch_id=$1
-         UNION ALL SELECT device_id FROM pos_order_sync_bindings WHERE branch_id=$1 LIMIT 1`,
-        [code.branch_id],
-      )
-    ).rows[0];
+    // A bound transport means the point has a server, even if it is off now; a server retired
+    // in the back office (cloud089) is not the point's server any more.
+    const bound = await serverOf(db, code.branch_id);
     const server =
       devices.find((d) => d.kind === 'edge' && d.status === 'active') ??
-      (bound ? { id: bound.device_id, name: 'Сервер точки' } : undefined);
+      (bound ? { id: bound, name: 'Сервер точки' } : undefined);
     return {
       branch: { id: branch.id, code: branch.code, name: branch.name },
       server: server ? { id: server.id, name: server.name } : null,
@@ -347,14 +481,9 @@ export class PointInstall {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         'transport-setup:' + code.branch_id,
       ]);
-      const server = await db.query(
-        `SELECT 1 FROM devices WHERE branch_id=$1 AND kind='edge' AND status='active'
-         UNION ALL SELECT 1 FROM fulfillment_transport_bindings WHERE branch_id=$1
-         UNION ALL SELECT 1 FROM pos_order_sync_bindings WHERE branch_id=$1`,
-        [code.branch_id],
-      );
-      // One server per point: a working one is replaced with the move kit, not from a code.
-      if (server.rowCount) throw new PointInstallError('POINT_HAS_SERVER');
+      // One server per point: a working one is first retired in the back office («Заменить
+      // сервер точки», cloud089) or moved with the move kit.
+      if (await serverOf(db, code.branch_id)) throw new PointInstallError('POINT_HAS_SERVER');
       // The same device and credential the trusted operator setup creates (menu-sync
       // provisionDevice); a leftover pending edge stays as it is.
       const deviceId = randomUUID();
@@ -444,7 +573,9 @@ function unique(error: unknown) {
   return new PointInstallError(
     constraint === 'devices_one_active_edge_idx' ||
       constraint === 'fulfillment_transport_bindings_pkey' ||
-      constraint === 'pos_order_sync_bindings_pkey'
+      constraint === 'pos_order_sync_bindings_pkey' ||
+      constraint === 'fulfillment_transport_bindings_current_idx' ||
+      constraint === 'pos_order_sync_bindings_current_idx'
       ? 'POINT_HAS_SERVER'
       : 'INVALID_REQUEST',
   );

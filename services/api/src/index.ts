@@ -130,6 +130,7 @@ import { EdgeIdentityController } from './edge-identity-controller.js';
 import {
   PointInstallAdminController,
   PointInstallController,
+  PointServerAdminController,
   PointTunnelKeysController,
 } from './point-install-controller.js';
 import { PairingClaimController } from './pairing-claim-controller.js';
@@ -326,6 +327,8 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       // «Установить кассу» (owner 02.12.2026): answers 503 while the flag is off.
       PointInstallAdminController,
       PointInstallController,
+      // «Заменить сервер точки» (owner 03.12.2026): answers 503 until cloud089 and its grants.
+      PointServerAdminController,
       PointTunnelKeysController,
       // «Код из 4 цифр» (owner 03.12.2026): answers 503 while both flags are off.
       PairingClaimController,

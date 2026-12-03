@@ -6,6 +6,8 @@
 [Установка кассы через бэк-офис](https://claude.ai/artifact/A6s2YnpuC2jyos5piHjP4t).
 Вторая и следующие кассы - уже выпущенная привязка по коду ([pos-pairing-by-code.md](pos-pairing-by-code.md)).
 Замена работающей основной кассы с данными - флешка переноса ([point-server-move.md](point-server-move.md)).
+Замена сервера без старого компьютера - «Заменить сервер» в бэк-офисе, потом код
+([point-server-replace.md](point-server-replace.md)).
 
 Состояние: проект. Готов шаг базы: `infra/windows/point-server-install-db.mjs` строит базу точки
 на текущей версии (роли, миграции 001-030, права служб) одним вызовом; CI
