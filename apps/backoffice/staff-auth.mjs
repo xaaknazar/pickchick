@@ -1,11 +1,4 @@
-import {
-  randomBytes,
-  randomUUID,
-  scrypt,
-  timingSafeEqual,
-  createHash,
-  createHmac,
-} from 'node:crypto';
+import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHmac } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
@@ -16,7 +9,24 @@ const cookieName = '__Host-pickchick_staff';
 // Marks a browser that signed in before; see knownDevice() in createStaffAccess.
 const deviceCookieName = '__Host-pickchick_staff_device';
 const DEVICE_MS = 90 * 24 * 60 * 60 * 1000;
-const digest = (s) => createHash('sha256').update(s).digest('hex');
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/**
+ * Session lifetimes (owner 03.12.2026: the cabinet must stay signed in). «Не выходить на этом
+ * устройстве» keeps a personal browser signed in while it is used at least once a week, for at
+ * most 30 days; without it the cookie dies with the browser and after 2 idle hours (shared
+ * devices). Every authenticated request slides the idle window.
+ */
+export const STAFF_SESSION = {
+  remembered: { idleMs: 7 * DAY_MS, absoluteMs: 30 * DAY_MS },
+  browser: { idleMs: 2 * HOUR_MS, absoluteMs: 12 * HOUR_MS },
+  // The cookie is re-signed at most this often, so each response does not set a cookie.
+  slideMs: 5 * 60 * 1000,
+};
+const SESSION_COOKIE =
+  /^v2\.([a-f0-9]{32})\.([0-9]{1,15})\.([0-9]{1,15})\.([01])\.([a-f0-9]{64})\.([a-z][a-z0-9._-]{1,31})$/;
+// Clock skew tolerated between issuing and checking a cookie (same process clock in practice).
+const SKEW_MS = 60 * 1000;
 /** Lower-case login names; 'ceo' stays valid so the original account migrates unchanged. */
 export const STAFF_USERNAME = /^[a-z][a-z0-9._-]{1,31}$/;
 export const STAFF_MAX_ACCOUNTS = 32;
@@ -225,13 +235,76 @@ function verificationSlots(active = 2, waiting = 8) {
     },
   };
 }
-/** One deployed instance. Restart/revocation logs out all sessions; no financial state lives here. */
+/**
+ * One deployed instance; no financial state lives here. Sessions are signed cookies, so a
+ * restart or release keeps people signed in. Each cookie is signed with a key derived from that
+ * person's own API token and password hash: rotating either (rotate.py, a new password, a
+ * removed account) ends all of that person's sessions at once. «Выйти» ends one session.
+ */
 export function createStaffAccess(raw, { now = Date.now } = {}) {
   const config = parseStaffConfig(raw);
   const accounts = new Map(config.accounts.map((a) => [a.username, a]));
   // An unknown login still runs one scrypt, so timing does not reveal which usernames exist.
   const decoy = { salt: randomBytes(16).toString('hex'), hash: randomBytes(32).toString('hex') };
-  const sessions = new Map();
+  const sessionKeys = new Map(
+    config.accounts.map((a) => [
+      a.username,
+      createHmac('sha256', Buffer.from(a.token, 'hex'))
+        .update(`staff-session-key-v2:${a.username}:${a.salt}:${a.hash}`)
+        .digest(),
+    ]),
+  );
+  // Sessions ended by «Выйти» or by signing in again, until they would have expired anyway.
+  const revoked = new Map();
+  const REVOKED_MAX = 8192;
+  const revoke = (s) => {
+    revoked.delete(s.sid);
+    revoked.set(s.sid, s.issued + s.limits.absoluteMs + SKEW_MS);
+    while (revoked.size > REVOKED_MAX) revoked.delete(revoked.keys().next().value);
+  };
+  const sessionMac = (username, sid, issued, seen, remember) =>
+    createHmac('sha256', sessionKeys.get(username))
+      .update(`staff-session-v2:${username}:${sid}:${issued}:${seen}:${remember ? 1 : 0}`)
+      .digest();
+  const sessionCookie = (username, sid, issued, remember) => {
+    const seen = now();
+    const limits = remember ? STAFF_SESSION.remembered : STAFF_SESSION.browser;
+    const value = `v2.${sid}.${issued}.${seen}.${remember ? 1 : 0}.${sessionMac(username, sid, issued, seen, remember).toString('hex')}.${username}`;
+    // A remembered session outlives the browser until its absolute limit; the other one does not.
+    const maxAge = remember
+      ? `; Max-Age=${Math.max(1, Math.floor((issued + limits.absoluteMs - seen) / 1000))}`
+      : '';
+    return `${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict${maxAge}`;
+  };
+  /** The verified session of this request's single session cookie, or null. */
+  const readSession = (raw) => {
+    const match = SESSION_COOKIE.exec(raw);
+    if (!match) return null;
+    const [, sid, issuedText, seenText, rememberText, mac, username] = match;
+    const user = accounts.get(username);
+    if (!user) return null;
+    const issued = Number(issuedText),
+      seen = Number(seenText),
+      remember = rememberText === '1';
+    const expected = sessionMac(username, sid, issued, seen, remember);
+    if (!timingSafeEqual(Buffer.from(mac, 'hex'), expected)) return null;
+    const limits = remember ? STAFF_SESSION.remembered : STAFF_SESSION.browser;
+    const t = now();
+    if (
+      seen < issued ||
+      seen > t + SKEW_MS ||
+      issued + limits.absoluteMs <= t ||
+      seen + limits.idleMs <= t ||
+      revoked.has(sid)
+    )
+      return null;
+    return { sid, issued, seen, remember, limits, username, token: user.token };
+  };
+  /** Slides the idle window: re-signs the cookie when the last signature is a few minutes old. */
+  const touch = (res, s) => {
+    if (now() - s.seen >= STAFF_SESSION.slideMs)
+      res.setHeader('Set-Cookie', sessionCookie(s.username, s.sid, s.issued, s.remember));
+  };
   // Per client address and per login name; no global window that anonymous traffic can fill.
   const byAddress = backoff({ free: 5, baseMs: 30_000, maxMs: 15 * 60_000, size: 4096 }, now);
   const byLogin = backoff({ free: 10, baseMs: 30_000, maxMs: 5 * 60_000, size: 1024 }, now);
@@ -277,7 +350,7 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
     return null;
   };
   const cleanup = () => {
-    for (const [id, s] of sessions) if (s.expires <= now() || s.idle <= now()) sessions.delete(id);
+    for (const [sid, until] of revoked) if (until <= now()) revoked.delete(sid);
     byAddress.prune();
     byLogin.prune();
     byDevice.prune();
@@ -299,14 +372,14 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
       .map((s) => s.trim())
       .filter((s) => s.startsWith(cookieName + '='));
     const raw = cookies.length === 1 ? cookies[0].slice(cookieName.length + 1) : '';
-    const id = /^[a-f0-9]{64}$/.test(raw) ? digest(raw) : '';
-    const session = sessions.get(id);
+    const session = readSession(raw);
     if (path === '/backoffice/auth/session' && req.method === 'GET') {
+      if (session) touch(res, session);
       send(200, { enabled: true, authenticated: !!session });
       return false;
     }
     if (path === '/backoffice/auth/logout' && req.method === 'POST') {
-      sessions.delete(id);
+      if (session) revoke(session);
       res.setHeader('Set-Cookie', clearCookie);
       send(200, { ok: true });
       return false;
@@ -341,7 +414,8 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
           typeof data?.username !== 'string' ||
           data.username.length > 80 ||
           typeof data.password !== 'string' ||
-          data.password.length > 256
+          data.password.length > 256 ||
+          (data.remember !== undefined && typeof data.remember !== 'boolean')
         )
           throw new Error();
       } catch {
@@ -377,21 +451,17 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
       // A known browser passing does not lift the lock that guessing put on everyone else.
       if (trusted) byDevice.clear(trusted);
       else byLogin.clear(login);
-      if (sessions.size >= 64) {
-        send(429, { code: 'RATE_LIMITED' });
-        return false;
-      }
-      sessions.delete(id);
-      const value = randomBytes(32).toString('hex');
-      // The session carries this person's own token; no other account's token is reachable.
-      sessions.set(digest(value), {
-        expires: now() + 8 * 60 * 60 * 1000,
-        idle: now() + 60 * 60 * 1000,
-        username: user.username,
-        token: user.token,
-      });
+      // Signing in again ends the session this browser held before (no session fixation).
+      if (session) revoke(session);
+      // The session names only this person; the server looks up their own token per request.
+      // Older pages send no «remember» field and keep the remembered behaviour.
       res.setHeader('Set-Cookie', [
-        `${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800`,
+        sessionCookie(
+          user.username,
+          randomBytes(16).toString('hex'),
+          now(),
+          data.remember !== false,
+        ),
         deviceCookie(user),
       ]);
       send(200, { ok: true });
@@ -402,7 +472,7 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
         send(401, { code: 'UNAUTHORIZED' });
         return false;
       }
-      session.idle = now() + 60 * 60 * 1000;
+      touch(res, session);
       return {
         path: path.slice('/backoffice/api'.length),
         authorization: `Bearer ${session.token}`,
