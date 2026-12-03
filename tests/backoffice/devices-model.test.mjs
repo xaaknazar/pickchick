@@ -405,3 +405,27 @@ test('a desk reads as «Касса» with the point server named plainly; an old
     /^На точке нет подключённого сервера\. Сначала должна работать основная касса/,
   );
 });
+test('background refresh redraws only when what the page shows changed (owner 03.12.2026)', async () => {
+  const branch = randomUUID();
+  let draws = 0,
+    fail = false;
+  const model = new DevicesModel(
+    async () => {
+      if (fail) throw new ApiError('NETWORK');
+      return snapshot(branch);
+    },
+    () => draws++,
+  );
+  await model.load(randomUUID(), branch);
+  assert.equal(draws, 1);
+  // Every 3 s the same list comes back with a new as_of: the page is not rebuilt.
+  await model.load(model.actor, branch);
+  await model.load(model.actor, branch);
+  assert.equal(draws, 1);
+  fail = true;
+  await model.load(model.actor, branch);
+  assert.equal(draws, 2);
+  fail = false;
+  await model.load(model.actor, branch);
+  assert.equal(draws, 3);
+});

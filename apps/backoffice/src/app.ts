@@ -639,10 +639,19 @@ function login() {
       'login-reveal',
     );
     show.setAttribute('aria-pressed', 'false');
+    // Owner 03.12.2026: a personal device stays signed in (7 idle days, at most 30 days).
+    let remember = true;
+    const keep = check(
+      'Не выходить на этом устройстве',
+      remember,
+      (v) => (remember = v),
+      'remember',
+    );
+    keep.classList.add('login-remember');
     const submit = el('button', 'button primary', loginBusy ? 'Входим…' : 'Войти');
     submit.type = 'submit';
     submit.disabled = loginBusy;
-    form.append(userLabel, passLabel, show, submit);
+    form.append(userLabel, passLabel, show, keep, submit);
     const errorBox = notice('', 'notice error');
     errorBox.hidden = true;
     form.append(errorBox);
@@ -654,7 +663,11 @@ function login() {
       submit.textContent = 'Входим…';
       errorBox.hidden = true;
       try {
-        await staffAuth('login', { username: username.value.trim(), password: password.value });
+        await staffAuth('login', {
+          username: username.value.trim(),
+          password: password.value,
+          remember,
+        });
         password.value = '';
         await model.login(JSON.stringify({ token: 'session' }));
       } catch (error) {
@@ -673,7 +686,7 @@ function login() {
       el(
         'p',
         'muted',
-        'Доступ только для сотрудников PickChick. После работы на общем устройстве нажмите «Выйти».',
+        'Доступ только для сотрудников PickChick. На общем устройстве снимите галочку «Не выходить» и после работы нажмите «Выйти».',
       ),
     );
     if (model.error) card.append(notice(message(model.error), 'notice error'));
@@ -723,6 +736,8 @@ function login() {
 }
 /** Audit F07: the pages whose data follows the header period (with the audit fixes). */
 const PERIOD_PAGES = ['dash', 'orders', 'reports', 'shifts'];
+/** The page the shell was last drawn for: its scroll survives a redraw of the same page. */
+let renderedPage = '';
 function render() {
   if (page !== 'devices') {
     devices.hideCode();
@@ -1181,7 +1196,12 @@ function render() {
   shell.append(sidebar, main);
   // Keep the menu where the user left it: the whole shell is rebuilt on every render.
   const menuScroll = root.querySelector('.sidebar')?.scrollTop ?? 0;
+  // Owner 03.12.2026: a redraw of the same page kept throwing the manager back to the top.
+  const pageScroll = renderedPage === page ? window.scrollY : 0;
   root.replaceChildren(shell);
+  renderedPage = page;
+  // Restored after this render has filled the page, before the browser paints it.
+  if (pageScroll) queueMicrotask(() => window.scrollTo(0, pageScroll));
   sidebar.scrollTop = menuScroll;
   sidebar.querySelector('.nav-item.active')?.scrollIntoView({ block: 'nearest' });
   const hidden = (permission: string) =>
