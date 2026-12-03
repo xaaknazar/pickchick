@@ -876,7 +876,8 @@ export class KaspiRemoteProcessor {
        FROM commerce_payment_attempts a
        JOIN commerce_orders o ON o.id=a.order_id
        JOIN branches b ON b.id=o.branch_id
-       LEFT JOIN fulfillment_transport_bindings t ON t.branch_id=o.branch_id
+       LEFT JOIN LATERAL (SELECT * FROM fulfillment_transport_bindings x WHERE x.branch_id=o.branch_id
+         ORDER BY x.created_at DESC LIMIT 1) t ON true
        LEFT JOIN devices d ON d.id=t.device_id
        LEFT JOIN cloud_fulfillment_projection p ON p.order_id=o.id
        WHERE a.id=$1 AND a.account_id=$2`,

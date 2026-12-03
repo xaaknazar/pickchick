@@ -19,6 +19,8 @@ with sync_playwright() as p:
         ("backoffice-devices--one-time-code", "Устройства точки"),
         ("backoffice-devices--kiosk-pairing", "Устройства точки"),
         ("backoffice-devices--desk-code", "Устройства точки"),
+        ("backoffice-devices--point-code", "Устройства точки"),
+        ("backoffice-devices--point-server", "Устройства точки"),
         ("kitchen-terminalpairing--kitchen", "Подключение кухни"),
         ("kitchen-terminalpairing--assembly", "Подключение сборки"),
         ("kitchen-terminalpairing--display", "Подключение табло"),
@@ -41,13 +43,46 @@ with sync_playwright() as p:
                 page.screenshot(path=str(output / (story + "-" + str(width) + ".png")), full_page=True)
             if "desk-code" in story:
                 expect(page.get_by_role("heading", name="Код для новой кассы", exact=True)).to_be_visible()
+                # «Код из 4 цифр» (owner 03.12.2026): the digits large, the long code folded below.
+                expect(page.locator("[data-testid=device-short-code]")).to_have_text("4827")
+                expect(page.get_by_text("Длинный код, если касса не принимает 4 цифры", exact=True)).to_be_visible()
                 expect(page.get_by_text("Касса сама найдёт сервер точки.", exact=False).first).to_be_visible()
                 desk = page.get_by_role("row").filter(has=page.get_by_text("Касса 1", exact=True))
                 expect(desk.get_by_text("Подключена", exact=True)).to_be_visible()
                 assert desk.get_by_role("button", name="Отключить", exact=True).count() == 1
                 assert page.get_by_role("button", name="Добавить кассу", exact=True).count() == 1
                 page.screenshot(path=str(output / (story + "-" + str(width) + ".png")), full_page=True)
+            if "point-code" in story:
+                expect(page.get_by_role("heading", name="Код для основной кассы", exact=True)).to_be_visible()
+                expect(page.get_by_text("4827", exact=True)).to_be_visible()
+                expect(page.get_by_text("станет её сервером", exact=False).first).to_be_visible()
+                assert page.get_by_role("button", name="Установить основную кассу", exact=True).count() == 1
+                assert page.get_by_role("button", name="Добавить кассу", exact=True).count() == 1
+                page.screenshot(path=str(output / (story + "-" + str(width) + ".png")), full_page=True)
+                if width == 1440:
+                    page.get_by_role("button", name="Установить основную кассу", exact=True).click()
+                    dialog = page.get_by_role("dialog")
+                    expect(dialog.get_by_text("Для второй и следующих касс нажмите «Добавить кассу».", exact=False)).to_be_visible()
+                    page.screenshot(path=str(output / "point-install-dialog.png"))
+                    dialog.get_by_role("button", name="Отмена", exact=True).click()
+            if "point-server" in story and width in (1440, 393):
+                # «Заменить сервер точки» (owner 03.12.2026): the server first, then the code.
+                page.get_by_role("button", name="Установить основную кассу", exact=True).click()
+                dialog = page.get_by_role("dialog")
+                expect(dialog.get_by_role("heading", name="Сервер точки сейчас", exact=True)).to_be_visible()
+                expect(dialog.get_by_text("PICKCHICK-01", exact=True)).to_be_visible()
+                assert dialog.get_by_role("button", name="Получить код", exact=True).count() == 0
+                dialog.get_by_role("button", name="Заменить сервер", exact=True).click()
+                confirm = page.get_by_role("dialog")
+                expect(confirm.get_by_role("heading", name="Заменить сервер точки", exact=True)).to_be_visible()
+                expect(confirm.get_by_text("Включить его обратно нельзя.", exact=False)).to_be_visible()
+                expect(confirm.get_by_text("«Добавить кассу» и «Подключить экран»", exact=False)).to_be_visible()
+                confirm.get_by_role("button", name="Заменить сервер", exact=True).click()
+                expect(confirm.get_by_text("Введите точное название сервера и причину.", exact=True)).to_be_visible()
+                page.screenshot(path=str(output / ("point-server-replace-" + str(width) + ".png")))
+                confirm.get_by_role("button", name="Отмена", exact=True).click()
             if "analyst" in story:
+                assert page.get_by_role("button", name="Установить основную кассу", exact=True).count() == 0
                 assert page.get_by_role("button", name="Подключить киоск", exact=True).count() == 0
                 assert page.get_by_role("button", name="Восстановить пароль кухни", exact=True).count() == 0
                 assert page.get_by_role("button", name="Подключить экран", exact=True).count() == 0

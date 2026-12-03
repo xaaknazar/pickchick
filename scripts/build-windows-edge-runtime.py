@@ -100,6 +100,22 @@ ADMIN_FILES = (
     # ADR-0020 (cash desk pairing by a back-office code): the guarded edge 029 -> 030 step; it reads
     # the reviewed ledger next to it and imports nothing but Node built-ins and pg.
     'infra/windows/pos-pairing-upgrade-db.mjs',
+    # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
+    # database at head with this helper; it composes the grant modules above and the additive
+    # grant tools, and creates the backup login through the backup setup module.
+    'infra/windows/point-server-install-db.mjs',
+    'infra/windows/cashier-report-function-grants.mjs',
+    'infra/windows/station-plan-read-grant.mjs',
+    'infra/windows/edge-backup-setup.mjs',
+    'infra/windows/edge-backup-lib.mjs',
+    # The claim and services phases of the same installer: point-install-claim.mjs imports Node
+    # built-ins only; point-services.mjs imports menu-sync-upgrade-db.mjs and
+    # terminal-access-upgrade-db.mjs (shipped above) for the worker environments.
+    'infra/windows/point-install-claim.mjs',
+    'infra/windows/point-services.mjs',
+    # Its database step: Node built-ins and packages of the runtime closure (platform, database,
+    # pos-order-sync, edge-fulfillment) resolved from the installed app.
+    'infra/windows/point-streams-db.mjs',
 )
 
 

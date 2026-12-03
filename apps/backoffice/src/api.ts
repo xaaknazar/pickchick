@@ -339,7 +339,7 @@ export function allowedPath(path: string): boolean {
   return (
     search === undefined &&
     new RegExp(
-      `^operations/branches/${UUID}/(?:commands|stops|kiosk-payment-incidents|orders/${UUID}|devices(?:/(?:inventory|pairing-codes|kiosk-pairing|kiosk-branch|revoke|kitchen-password-reset(?:/events)?|${UUID}/(?:events|inventory-events)))?)$`,
+      `^operations/branches/${UUID}/(?:commands|stops|kiosk-payment-incidents|point-install-codes|point-server/retire|orders/${UUID}|devices(?:/(?:inventory|pairing-codes|kiosk-pairing|kiosk-branch|revoke|kitchen-password-reset(?:/events)?|${UUID}/(?:events|inventory-events)))?)$`,
     ).test(pathname)
   );
 }
@@ -785,6 +785,21 @@ const reasons: Record<string, string> = {
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:
     'Сервер точки нужно обновить. После обновления код для кассы можно будет получить здесь же.',
+  EDGE_UNAVAILABLE:
+    'На точке нет подключённого сервера. Сначала должна работать основная касса точки: она включена и на связи с облаком. Потом повторите.',
+  // «Установить кассу» (owner 02.12.2026): the code for the main register of a point.
+  POINT_INSTALL_DISABLED:
+    'Установка кассы по коду пока не включена на сервере. Сообщите владельцу.',
+  POINT_INSTALL_LIMIT:
+    'Слишком много неиспользованных кодов. Подождите 15 минут или используйте уже выданный код.',
+  POINT_INSTALL_ALREADY_ISSUED:
+    'Этот код уже выдан и больше не показывается. Нажмите «Установить кассу» ещё раз.',
+  // «Заменить сервер точки» (owner 03.12.2026).
+  POINT_SERVER_NONE: 'У точки нет сервера. Получите код и установите основную кассу.',
+  POINT_SERVER_CHANGED:
+    'Сервер точки уже другой: страница открыта давно. Обновите страницу и проверьте, какой сервер работает.',
+  TERMINAL_ON_OLD_SERVER:
+    'Это устройство было подключено к старому серверу точки. Подключите его заново: «Подключить экран» или «Добавить кассу».',
 };
 export const reasonMessage = (reason: string | undefined) =>
   reason === undefined ? undefined : reasons[reason];

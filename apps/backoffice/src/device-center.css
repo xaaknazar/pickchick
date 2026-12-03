@@ -129,6 +129,25 @@
 .device-code .button {
   margin: 0 8px 0 0;
 }
+/* «Код из 4 цифр» (owner 03.12.2026): read across the counter and typed on a digit pad. */
+.device-code code.device-short-code {
+  font-size: 56px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.device-long-code {
+  margin: 0 0 16px;
+  color: var(--muted);
+}
+.device-long-code summary {
+  cursor: pointer;
+}
+.device-long-code code {
+  font-size: 15px;
+  margin: 8px 0 0;
+}
 /* «Киоски на этой точке» (ADR-0019): state, payment account, one switch. */
 .device-kiosk-branch {
   padding: 16px 20px;

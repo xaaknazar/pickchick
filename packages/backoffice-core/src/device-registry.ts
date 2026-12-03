@@ -12,6 +12,7 @@ import {
   type KitchenPasswordResetReceipt,
   type DeviceAccessReceipt,
 } from '@pickchick/contracts';
+import { allocateShortCode, shortCodesAvailable } from './short-codes.js';
 import { BackofficeError, parse } from './model.js';
 import {
   issueKioskPairing,
@@ -530,6 +531,7 @@ export class DeviceRegistry {
       let device = body.device_id,
         generation = 1;
       let edge: string;
+      let desk: boolean;
       if (device) {
         const old = (
           await db.query(
@@ -561,6 +563,19 @@ export class DeviceRegistry {
         )
           throw new BackofficeError('CONFLICT');
         edge = old.edge_device_id;
+        desk = old.mode === 'pos';
+        // Paired with a server that was replaced (cloud089): that database is gone, so the screen
+        // or register is connected anew to the new server, never through the old one.
+        if (
+          action === 'pair' &&
+          !(
+            await db.query(
+              "SELECT 1 FROM devices WHERE id=$1 AND kind='edge' AND status='active'",
+              [edge],
+            )
+          ).rowCount
+        )
+          throw new BackofficeError('CONFLICT', 'TERMINAL_ON_OLD_SERVER');
         // A new code for a desk needs a point server that can receive it; a revoke can always wait.
         if (
           action === 'pair' &&
@@ -589,6 +604,7 @@ export class DeviceRegistry {
         if (body.mode === 'pos' && !(await edgeAdvertises(db, edge, branch, 'pos')))
           throw new DeviceAccessError('EDGE_UPDATE_REQUIRED');
         device = randomUUID();
+        desk = body.mode === 'pos';
         const pending = (
           await db.query<{ count: string }>(
             `SELECT count(*) FROM cloud_device_commands WHERE branch_id=$1 AND action='pair'
@@ -645,14 +661,120 @@ export class DeviceRegistry {
         action === 'pair' ? 'code_issued' : 'revoke_requested',
         body.reason,
       );
+      // «Код из 4 цифр» (owner 03.12.2026): a desk also gets 4 digits the register exchanges in
+      // the cloud for this long code (short-codes.ts); without 088 only the long code is shown.
+      const short =
+        action === 'pair' && desk && code && (await shortCodesAvailable(db))
+          ? await allocateShortCode(db, {
+              kind: 'desk',
+              refId: command,
+              branchId: branch,
+              ttlSeconds: 600,
+              secret: code,
+            })
+          : null;
       return {
         device_id: device,
         command_id: command,
         expires_at: created.expires_at,
         ...(code ? { code: code.match(/.{4}/g)!.join('-') } : {}),
+        ...(short ? { short_code: short.digits } : {}),
       };
     });
   }
+}
+
+/**
+ * «Установить основную кассу» (owner 02.12.2026, PR 463): the code for the point's first desk,
+ * issued inside the caller's transaction right after it registered the point server `edge`.
+ * The desk then links to its own server with the same LAN pairing as any other desk (085): the
+ * installed runtime advertises 'pos', so the capability is recorded here at once instead of
+ * waiting for the server's first exchange. `managerId` is the manager who issued the install
+ * code; the command and its audit event are theirs. The caller checks deviceAccessEnabled().
+ */
+export async function issueInstallDesk(
+  db: DatabaseClient,
+  input: {
+    branch: string;
+    organizationId: string;
+    edgeDeviceId: string;
+    managerId: string;
+    requestId: string;
+    name?: string;
+    reason?: string;
+  },
+) {
+  const name = input.name ?? 'Касса 1',
+    reason = input.reason ?? 'Установка основной кассы',
+    branch = input.branch;
+  parse(
+    z.strictObject({
+      branch: z.uuid(),
+      organizationId: z.uuid(),
+      edgeDeviceId: z.uuid(),
+      managerId: z.uuid(),
+      requestId: z.uuid(),
+      name: z.string().trim().min(1).max(80),
+      reason: z.string().trim().min(3).max(500),
+    }),
+    { ...input, name, reason },
+  );
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    'device-access-actor:' + input.managerId,
+  ]);
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    'device-access:' + branch,
+  ]);
+  const edge = (
+    await db.query(
+      `SELECT d.id FROM devices d JOIN fulfillment_transport_bindings b ON b.device_id=d.id AND b.branch_id=d.branch_id
+    WHERE d.branch_id=$1 AND d.organization_id=$2 AND d.kind='edge' AND d.status='active' AND b.active FOR SHARE OF d,b`,
+      [branch, input.organizationId],
+    )
+  ).rows[0];
+  if (!edge || edge.id !== input.edgeDeviceId) throw new DeviceAccessError('EDGE_UNAVAILABLE');
+  await db.query(
+    `INSERT INTO device_access_edge_capabilities(edge_device_id,branch_id,capabilities) VALUES($1,$2,ARRAY['pos'])
+    ON CONFLICT(edge_device_id) DO UPDATE SET capabilities=excluded.capabilities,changed_at=clock_timestamp()
+    WHERE device_access_edge_capabilities.capabilities IS DISTINCT FROM excluded.capabilities`,
+    [input.edgeDeviceId, branch],
+  );
+  const code = randomBytes(16).toString('hex'),
+    device = randomUUID(),
+    command = randomUUID();
+  await db.query(
+    `INSERT INTO devices(id,branch_id,organization_id,kind,name) VALUES($1,$2,$3,'pos',$4)`,
+    [device, branch, input.organizationId, name],
+  );
+  await db.query(
+    `INSERT INTO device_terminal_registry(device_id,branch_id,edge_device_id,mode) VALUES($1,$2,$3,'pos')`,
+    [device, branch, input.edgeDeviceId],
+  );
+  const created = (
+    await db.query(
+      `WITH t AS (SELECT clock_timestamp() AS at)
+    INSERT INTO cloud_device_commands(id,device_id,branch_id,edge_device_id,generation,action,code_hash,actor_id,request_id,request_digest,reason,created_at,expires_at)
+    SELECT $1,$2,$3,$4,1,'pair',$5,$6,$7,$8,$9,t.at,t.at+600*interval '1 second' FROM t RETURNING expires_at`,
+      [
+        command,
+        device,
+        branch,
+        input.edgeDeviceId,
+        hashDeviceCode(code),
+        input.managerId,
+        input.requestId,
+        digest({ branch, action: 'install-desk', edge: input.edgeDeviceId, name }),
+        reason,
+      ],
+    )
+  ).rows[0]!;
+  await event(db, branch, device, 'backoffice', input.managerId, command, 'code_issued', reason);
+  return {
+    device_id: device,
+    command_id: command,
+    expires_at: created.expires_at,
+    code: code.match(/.{4}/g)!.join('-'),
+  };
 }
 
 /** Independent narrow mailbox. The edge's authenticated binding determines its branch. */

@@ -321,6 +321,7 @@ test('«Добавить кассу»: a desk code is sent as mode pos, kept in 
           device_id: device,
           command_id: command,
           code: 'abcd-'.repeat(7) + 'abcd',
+          short_code: '4827',
           expires_at,
         };
       }
@@ -353,6 +354,7 @@ test('«Добавить кассу»: a desk code is sent as mode pos, kept in 
   assert.ok(sent[0].body.reason.length >= 3);
   assert.equal(model.code.purpose, 'pos');
   assert.equal(model.code.code, 'abcd-'.repeat(7) + 'abcd');
+  assert.equal(model.code.short_code, '4827', '«Код из 4 цифр»: the digits are shown large');
   state = 'paired';
   await model.load(model.actor, branch);
   assert.equal(model.code, null, 'the desk entered the code: it is no longer shown');
@@ -397,5 +399,9 @@ test('a desk reads as «Касса» with the point server named plainly; an old
   assert.match(
     message(new ApiError('CONFLICT', 409, 'EDGE_UPDATE_REQUIRED')),
     /^Сервер точки нужно обновить/,
+  );
+  assert.match(
+    message(new ApiError('SERVICE_UNAVAILABLE', 503, 'EDGE_UNAVAILABLE')),
+    /^На точке нет подключённого сервера\. Сначала должна работать основная касса/,
   );
 });

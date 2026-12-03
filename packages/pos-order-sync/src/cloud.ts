@@ -14,15 +14,24 @@ export async function provisionCloudPosSync(pool: DatabasePool, input: unknown, 
       [scope.deviceId, scope.branchId, scope.organizationId],
     );
     if (!d.rowCount) throw new PosSyncError('FORBIDDEN');
+    // cloud089 keeps retired bindings of replaced servers; before it a point has one row.
+    const retiring = (
+      await client.query<{ v: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('pos_order_sync_bindings')
+         AND attname='retired_at' AND NOT attisdropped) v`,
+      )
+    ).rows[0]!.v;
+    const current = retiring ? ' AND retired_at IS NULL' : '';
     await client.query(
       `INSERT INTO pos_order_sync_bindings(branch_id,organization_id,device_id,producer_id,active)
-      VALUES($1,$2,$3,$4,$5) ON CONFLICT(branch_id) DO NOTHING`,
+      VALUES($1,$2,$3,$4,$5) ON CONFLICT(branch_id) ${retiring ? 'WHERE retired_at IS NULL ' : ''}DO NOTHING`,
       [scope.branchId, scope.organizationId, scope.deviceId, scope.producerId, active],
     );
     const row = (
-      await client.query('SELECT * FROM pos_order_sync_bindings WHERE branch_id=$1 FOR UPDATE', [
-        scope.branchId,
-      ])
+      await client.query(
+        `SELECT * FROM pos_order_sync_bindings WHERE branch_id=$1${current} FOR UPDATE`,
+        [scope.branchId],
+      )
     ).rows[0];
     if (
       row.organization_id !== scope.organizationId ||
@@ -30,10 +39,10 @@ export async function provisionCloudPosSync(pool: DatabasePool, input: unknown, 
       row.producer_id !== scope.producerId
     )
       throw new PosSyncError('CONFLICT');
-    await client.query('UPDATE pos_order_sync_bindings SET active=$2 WHERE branch_id=$1', [
-      scope.branchId,
-      active,
-    ]);
+    await client.query(
+      `UPDATE pos_order_sync_bindings SET active=$2 WHERE branch_id=$1${current}`,
+      [scope.branchId, active],
+    );
     return scope;
   });
 }
