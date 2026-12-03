@@ -639,10 +639,19 @@ function login() {
       'login-reveal',
     );
     show.setAttribute('aria-pressed', 'false');
+    // Owner 03.12.2026: a personal device stays signed in (7 idle days, at most 30 days).
+    let remember = true;
+    const keep = check(
+      'Не выходить на этом устройстве',
+      remember,
+      (v) => (remember = v),
+      'remember',
+    );
+    keep.classList.add('login-remember');
     const submit = el('button', 'button primary', loginBusy ? 'Входим…' : 'Войти');
     submit.type = 'submit';
     submit.disabled = loginBusy;
-    form.append(userLabel, passLabel, show, submit);
+    form.append(userLabel, passLabel, show, keep, submit);
     const errorBox = notice('', 'notice error');
     errorBox.hidden = true;
     form.append(errorBox);
@@ -654,7 +663,11 @@ function login() {
       submit.textContent = 'Входим…';
       errorBox.hidden = true;
       try {
-        await staffAuth('login', { username: username.value.trim(), password: password.value });
+        await staffAuth('login', {
+          username: username.value.trim(),
+          password: password.value,
+          remember,
+        });
         password.value = '';
         await model.login(JSON.stringify({ token: 'session' }));
       } catch (error) {
@@ -673,7 +686,7 @@ function login() {
       el(
         'p',
         'muted',
-        'Доступ только для сотрудников PickChick. После работы на общем устройстве нажмите «Выйти».',
+        'Доступ только для сотрудников PickChick. На общем устройстве снимите галочку «Не выходить» и после работы нажмите «Выйти».',
       ),
     );
     if (model.error) card.append(notice(message(model.error), 'notice error'));
