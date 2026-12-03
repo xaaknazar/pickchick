@@ -21,6 +21,7 @@ on:
       - 'scripts/build-windows-edge-runtime.py'
       - 'scripts/build-point-kit.py'
       - 'apps/pos-desktop/point-kit.mjs'
+      - 'apps/pos-desktop/support-report.mjs'
       - 'tests/operations/point-bootstrap-command.mjs'
       - 'tests/operations/test_point_kit.py'
       - 'tests/fixtures/point-acl-030.json'
@@ -170,6 +171,51 @@ jobs:
           $sha = (Get-FileHash $runtime -Algorithm SHA256).Hash.ToLowerInvariant()
           $commit = (Get-Content (Join-Path $t 'runtime\commit.txt') -Raw).Trim()
           & ./tests/operations/windows-point-install.test.ps1 -BranchId ([guid]::NewGuid()) -SourceCommit $commit -RuntimeArchive $runtime -RuntimeSha256 $sha -NodeArchive $node -PostgresArchive $pg -WinSwExecutable $winsw
+      - name: Support report of the register on this core, with no secret inside
+        shell: powershell
+        env:
+          SUPPORT_OUT: ${{ runner.temp }}\PickChick-support-ci.zip
+          SUPPORT_RESULT: ${{ runner.temp }}\support-result.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = $env:RUNNER_TEMP
+          # Every password the core installer generated, and a log line that carries some of them.
+          $secrets = @()
+          foreach ($file in Get-ChildItem 'C:\ProgramData\PickChick\EdgeTools' -Recurse -File -Force -Include 'foundation-credentials.json', 'service-credentials.json') {
+            $json = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            foreach ($p in $json.passwords.PSObject.Properties) { if ([string]$p.Value) { $secrets += [string]$p.Value } }
+          }
+          if ($secrets.Count -lt 2) { throw 'The core wrote no passwords to look for' }
+          $token = -join ((1..64) | ForEach-Object { '0123456789abcdef'[(Get-Random -Maximum 16)] })
+          $planted = 'C:\ProgramData\PickChick\Edge\logs'
+          $null = New-Item -ItemType Directory -Force -Path $planted
+          Set-Content -LiteralPath (Join-Path $planted 'ci-planted.log') -Encoding ASCII -Value @(
+            ('DATABASE_URL=postgres://pickchick_edge:' + $secrets[0] + '@127.0.0.1:5432/edge'),
+            ('Authorization: Bearer ' + $token), ('password=' + $secrets[1]), 'edge ready on 127.0.0.1:3101')
+          $text = node --input-type=module -e "const m = await import(new URL('apps/pos-desktop/support-report.mjs', 'file:///' + process.cwd().replaceAll('\\', '/') + '/')); process.stdout.write(m.supportScript({ output: process.env.SUPPORT_OUT, result: process.env.SUPPORT_RESULT, version: '0.0.0-ci' }))"
+          if ($LASTEXITCODE -ne 0) { throw 'No script' }
+          $ps1 = Join-Path $t 'support-report.ps1'
+          [IO.File]::WriteAllText($ps1, ($text -join "`n"), [Text.Encoding]::ASCII)
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1
+          Write-Host "Collected in $([int]$watch.Elapsed.TotalSeconds) s"
+          $result = Get-Content -LiteralPath $env:SUPPORT_RESULT -Raw | ConvertFrom-Json
+          if ($result.format -ne 'pickchick-support-report-v1' -or $result.state -ne 'done') { throw "Report failed: $($result.code)" }
+          $out = Join-Path $t 'support-out'
+          Expand-Archive -LiteralPath $env:SUPPORT_OUT -DestinationPath $out
+          Get-ChildItem $out -Recurse -File | ForEach-Object { Write-Host ($_.FullName.Substring($out.Length) + ' ' + $_.Length) }
+          $summary = Get-Content -LiteralPath (Join-Path $out 'summary.txt') -Raw
+          foreach ($want in 'PickChick services', 'PickChickPostgres', 'PickChickEdge', 'Edge /health/ready', 'Disks', 'Clock') {
+            if ($summary -notlike "*$want*") { throw "The summary lacks: $want" }
+          }
+          if (-not (Test-Path (Join-Path $out 'windows-events.txt'))) { throw 'No Windows events' }
+          $files = @(Get-ChildItem (Join-Path $out 'files') -Recurse -File)
+          if (-not ($files | Where-Object { $_.Name -eq 'ci-planted.log' })) { throw 'The planted log is missing' }
+          if ($files | Where-Object { $_.FullName -match '\\(private|claim)\\|\.(env|xml|key|pem)$' }) { throw 'A private file was packed' }
+          $all = (Get-ChildItem $out -Recurse -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+          foreach ($secret in @($secrets) + $token) { if ($all.Contains($secret)) { throw 'A secret reached the report' } }
+          if ($all -notlike '*edge ready on 127.0.0.1:3101*') { throw 'Masking ate a plain line' }
+          Write-Host "$($files.Count) files, $($secrets.Count) passwords and a token kept out"
 
   windows-register:
     name: Install from the register, bootstrap on a clean computer

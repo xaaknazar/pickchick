@@ -69,6 +69,43 @@ if (config.pairing === true) {
 const renderer = new TemplateView(template, root);
 /** This desk's clock minus the cloud's (ms), when the desktop could measure it; else null. */
 let deskClockAhead = null;
+// «Собрать отчёт для поддержки» (iiko item 8): idle -> busy -> done (tap opens the folder) or
+// failed (tap tries again).
+const SUPPORT_IDLE = 'Собрать отчёт для поддержки';
+let support = { state: 'idle', text: SUPPORT_IDLE };
+async function supportTap() {
+  const api = globalThis.pickchickPosSupport;
+  if (!api || support.state === 'busy') return;
+  if (support.state === 'done') {
+    void api.show().catch(() => {});
+    return;
+  }
+  support = {
+    state: 'busy',
+    text: 'Собираем отчёт. Windows попросит разрешение - нажмите «Да». Это до пары минут.',
+  };
+  schedule();
+  let answer;
+  try {
+    answer = await api.collect();
+  } catch {
+    answer = null;
+  }
+  support =
+    answer?.ok === true && typeof answer.name === 'string'
+      ? {
+          state: 'done',
+          text: `Отчёт на рабочем столе: ${answer.name.slice(0, 80)}. Нажмите, чтобы открыть папку.`,
+        }
+      : {
+          state: 'failed',
+          text:
+            (typeof answer?.message === 'string' && answer.message
+              ? answer.message.slice(0, 200)
+              : 'Не удалось собрать отчёт.') + ' Нажмите, чтобы повторить.',
+        };
+  schedule();
+}
 const reference = new ReferenceView(() => schedule());
 const time = (value) =>
   new Date(value ?? Date.now()).toLocaleTimeString('ru-RU', {
@@ -625,6 +662,10 @@ function draw() {
     closePinKeys: pinKeys('closePin', true),
     pinError: signing ? 'Проверяем PIN...' : s.pinErr,
     staffHint: 'Личный PIN выдаёт управляющий. Проверка на локальном сервере.',
+    // iiko item 8: a zip for support on the desktop, from the lock screen (no PIN needed).
+    supportAvailable: typeof globalThis.pickchickPosSupport?.collect === 'function',
+    supportLabel: support.text,
+    supportTap: supportTap,
     connLabel: connection.label,
     connDot: { ok: 'var(--green)', warn: '#F0C240', down: 'var(--red)' }[connection.tone],
     kkmLine: 'Оплата и фискальный чек не подключены',

@@ -8,12 +8,13 @@ import {
   dialog,
   ipcMain,
   net,
+  shell,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { clearInterval, setInterval } from 'node:timers';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CUSTOMER_URL,
@@ -38,6 +39,7 @@ import {
 } from './point-install.mjs';
 import { createPointInstall, downloadText, POINT_KIT_STEPS } from './point-kit.mjs';
 import { createPrinter } from './printer.mjs';
+import { createSupportReport, SUPPORT_MESSAGES } from './support-report.mjs';
 import {
   APP_URL,
   createProtocolHandler,
@@ -518,6 +520,23 @@ else {
         )
         .catch(() => null);
       const installOrigin = installFeed ? cloudOrigin(installFeed) : null;
+      // One Windows permission prompt for an elevated Windows PowerShell (point install, report).
+      const elevatePowerShell = (args) =>
+        new Promise((resolve) => {
+          const child = spawn(
+            join(
+              process.env.SystemRoot ?? 'C:\\Windows',
+              'System32',
+              'WindowsPowerShell',
+              'v1.0',
+              'powershell.exe',
+            ),
+            args,
+            { windowsHide: true, stdio: 'ignore' },
+          );
+          child.once('error', () => resolve(1));
+          child.once('exit', (code) => resolve(code ?? 1));
+        });
       const pointInstall =
         installFeed && installOrigin && process.platform === 'win32'
           ? createPointInstall({
@@ -535,22 +554,7 @@ else {
                     (error, stdout) => (error ? reject(error) : resolve(stdout)),
                   ),
                 ),
-              elevate: (args) =>
-                new Promise((resolve) => {
-                  const child = spawn(
-                    join(
-                      process.env.SystemRoot ?? 'C:\\Windows',
-                      'System32',
-                      'WindowsPowerShell',
-                      'v1.0',
-                      'powershell.exe',
-                    ),
-                    args,
-                    { windowsHide: true, stdio: 'ignore' },
-                  );
-                  child.once('error', () => resolve(1));
-                  child.once('exit', (code) => resolve(code ?? 1));
-                }),
+              elevate: elevatePowerShell,
               // This desk on its own server: over 127.0.0.1, whatever address the router gives.
               link: async (code) => {
                 if (!pairing) return;
@@ -605,6 +609,41 @@ else {
         });
         await clockReading;
         return { desk_ahead_ms: clockOffset };
+      });
+      // «Собрать отчёт для поддержки» (iiko item 8): a zip on this user's desktop.
+      const supportReport =
+        process.platform === 'win32'
+          ? createSupportReport({
+              desktop: app.getPath('desktop'),
+              staging: join(profile, 'support'),
+              version: app.getVersion(),
+              elevate: elevatePowerShell,
+              readText: (path) => readFile(path, 'utf8'),
+              remove: (path) => rm(path, { force: true }),
+              makeDirectory: (path) => mkdir(path, { recursive: true }),
+            })
+          : null;
+      let supportFile = null;
+      ipcMain.handle('pickchick-pos:support-v1', async (event, operation) => {
+        if (
+          !window ||
+          window.isDestroyed() ||
+          event.sender !== window.webContents ||
+          event.senderFrame !== window.webContents.mainFrame ||
+          event.senderFrame.url !== APP_URL ||
+          !['collect', 'show'].includes(operation)
+        )
+          throw new Error('SUPPORT_UNAVAILABLE');
+        if (!supportReport)
+          return { ok: false, code: 'NOT_READY', message: SUPPORT_MESSAGES.NOT_READY };
+        if (operation === 'show') {
+          if (supportFile) shell.showItemInFolder(supportFile);
+          return { ok: Boolean(supportFile) };
+        }
+        const answer = await supportReport.collect();
+        if (!answer.ok) return answer;
+        supportFile = answer.file;
+        return { ok: true, name: basename(answer.file), bytes: answer.bytes };
       });
       ipcMain.handle('pickchick-pos:point-install-v1', async (event, message) => {
         if (
