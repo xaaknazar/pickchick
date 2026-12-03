@@ -685,6 +685,8 @@ function login() {
 }
 /** Audit F07: the pages whose data follows the header period (with the audit fixes). */
 const PERIOD_PAGES = ['dash', 'orders', 'reports', 'shifts'];
+/** The page the shell was last drawn for: its scroll survives a redraw of the same page. */
+let renderedPage = '';
 function render() {
   if (page !== 'devices') {
     devices.hideCode();
@@ -1143,7 +1145,12 @@ function render() {
   shell.append(sidebar, main);
   // Keep the menu where the user left it: the whole shell is rebuilt on every render.
   const menuScroll = root.querySelector('.sidebar')?.scrollTop ?? 0;
+  // Owner 03.12.2026: a redraw of the same page kept throwing the manager back to the top.
+  const pageScroll = renderedPage === page ? window.scrollY : 0;
   root.replaceChildren(shell);
+  renderedPage = page;
+  // Restored after this render has filled the page, before the browser paints it.
+  if (pageScroll) queueMicrotask(() => window.scrollTo(0, pageScroll));
   sidebar.scrollTop = menuScroll;
   sidebar.querySelector('.nav-item.active')?.scrollIntoView({ block: 'nearest' });
   const hidden = (permission: string) =>
