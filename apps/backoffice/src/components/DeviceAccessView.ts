@@ -24,6 +24,9 @@ export const POINT_CODE_WHEN =
 /** Shown with a desk code (owner wording, 02.12.2026). */
 export const DESK_CODE_HINT =
   'Откройте PickChick POS на новом моноблоке и введите этот код. Касса сама найдёт сервер точки.';
+/** «Код из 4 цифр» (owner 03.12.2026): the cashier types only the digits. */
+export const DESK_SHORT_CODE_HINT =
+  'Откройте PickChick POS на новом моноблоке и введите эти 4 цифры. Касса сама найдёт сервер точки.';
 const date = (v: string | null) =>
   v ? new Date(v).toLocaleString('ru-RU', { timeZone: 'Asia/Almaty' }) : 'Нет данных';
 function modal(title: string) {
@@ -143,9 +146,22 @@ export class DeviceAccessView {
               ? 'Код для новой кассы'
               : 'Код для нового экрана',
         ),
-        el('code', '', m.code.code),
       );
-      if (desk) code.append(el('p', '', DESK_CODE_HINT));
+      const short = desk ? m.code.short_code : undefined;
+      if (short) {
+        const digits = el('code', 'device-short-code', short);
+        digits.dataset['testid'] = 'device-short-code';
+        // The long code still pairs a register that has no field for 4 digits yet.
+        const long = el('details', 'device-long-code');
+        long.append(
+          el('summary', '', 'Длинный код, если касса не принимает 4 цифры'),
+          el('code', '', m.code.code),
+        );
+        code.append(digits, el('p', '', DESK_SHORT_CODE_HINT), long);
+      } else {
+        code.append(el('code', '', m.code.code));
+        if (desk) code.append(el('p', '', DESK_CODE_HINT));
+      }
       code.append(
         el(
           'p',
@@ -159,7 +175,7 @@ export class DeviceAccessView {
         'Скопировать код',
         () =>
           void navigator.clipboard
-            .writeText(m.code?.code ?? '')
+            .writeText(m.code?.short_code ?? m.code?.code ?? '')
             .then(() => {
               copy.textContent = 'Скопировано';
             })
@@ -661,7 +677,7 @@ export class DeviceAccessView {
     box.setAttribute('aria-label', 'Код для основной кассы');
     box.append(
       el('h3', '', 'Код для основной кассы'),
-      el('code', '', issued.code),
+      el('code', 'device-short-code', issued.code),
       el('p', '', POINT_CODE_HINT),
       el(
         'p',

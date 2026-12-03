@@ -103,7 +103,7 @@ function render(role = 'manager', showCode = false, kiosk = false, desk = false,
         device_id: desk ? '00000000-0000-4000-8000-000000000011' : rows[3].id,
         code: 'abcd-abcd-abcd-abcd-abcd-abcd-abcd-abcd',
         expires_at: '2099-01-01T00:00:00Z',
-        ...(desk ? { purpose: 'pos' } : {}),
+        ...(desk ? { purpose: 'pos', short_code: '4827' } : {}),
       };
     if (kiosk)
       model.kiosk = {

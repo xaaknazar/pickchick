@@ -2028,6 +2028,21 @@ button:focus-visible {
   grid-column: span 4;
   font-size: 20px;
 }
+/* «Код из 4 цифр»: the letters of the long code appear only on request, by a quiet link. */
+.pairing-link.pairing-long {
+  margin-top: 10px;
+  min-height: 40px;
+  border: 0;
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  opacity: 0.8;
+}
+.pairing-key[hidden],
+.pairing-link[hidden] {
+  display: none;
+}
 .pairing-key:active:not(:disabled) {
   background: rgba(255, 255, 255, 0.28);
 }

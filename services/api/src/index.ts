@@ -132,6 +132,7 @@ import {
   PointInstallController,
   PointTunnelKeysController,
 } from './point-install-controller.js';
+import { PairingClaimController } from './pairing-claim-controller.js';
 
 @Controller('v1/capabilities')
 class CapabilitiesController {
@@ -326,6 +327,8 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       PointInstallAdminController,
       PointInstallController,
       PointTunnelKeysController,
+      // «Код из 4 цифр» (owner 03.12.2026): answers 503 while both flags are off.
+      PairingClaimController,
       ...(config.testOrderFlowEnabled ? [TestOrderController] : []),
     ],
     providers: [

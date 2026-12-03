@@ -42,6 +42,9 @@ with sync_playwright() as p:
                 page.screenshot(path=str(output / (story + "-" + str(width) + ".png")), full_page=True)
             if "desk-code" in story:
                 expect(page.get_by_role("heading", name="Код для новой кассы", exact=True)).to_be_visible()
+                # «Код из 4 цифр» (owner 03.12.2026): the digits large, the long code folded below.
+                expect(page.locator("[data-testid=device-short-code]")).to_have_text("4827")
+                expect(page.get_by_text("Длинный код, если касса не принимает 4 цифры", exact=True)).to_be_visible()
                 expect(page.get_by_text("Касса сама найдёт сервер точки.", exact=False).first).to_be_visible()
                 desk = page.get_by_role("row").filter(has=page.get_by_text("Касса 1", exact=True))
                 expect(desk.get_by_text("Подключена", exact=True)).to_be_visible()

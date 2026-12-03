@@ -368,7 +368,7 @@ export class PairingError extends Error {
 }
 /** Plain Russian for the cashier, one per PairingError code. */
 export const PAIRING_MESSAGES = Object.freeze({
-  INVALID_CODE: 'Проверьте код: 32 знака, цифры и латинские буквы от a до f',
+  INVALID_CODE: 'Проверьте код: 4 цифры из бэк-офиса или длинный код из 32 знаков',
   CODE_REJECTED: 'Код не подошёл или устарел. Попросите новый код в бэк-офисе',
   NOT_FOUND: 'Сервер точки не найден в сети. Проверьте, что моноблок в той же сети, что и сервер',
   NO_NETWORK: 'Моноблок не подключён к сети точки. Проверьте кабель или Wi-Fi',

@@ -321,6 +321,7 @@ test('«Добавить кассу»: a desk code is sent as mode pos, kept in 
           device_id: device,
           command_id: command,
           code: 'abcd-'.repeat(7) + 'abcd',
+          short_code: '4827',
           expires_at,
         };
       }
@@ -353,6 +354,7 @@ test('«Добавить кассу»: a desk code is sent as mode pos, kept in 
   assert.ok(sent[0].body.reason.length >= 3);
   assert.equal(model.code.purpose, 'pos');
   assert.equal(model.code.code, 'abcd-'.repeat(7) + 'abcd');
+  assert.equal(model.code.short_code, '4827', '«Код из 4 цифр»: the digits are shown large');
   state = 'paired';
   await model.load(model.actor, branch);
   assert.equal(model.code, null, 'the desk entered the code: it is no longer shown');

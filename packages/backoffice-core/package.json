@@ -43,6 +43,10 @@
     "./expenses": {
       "types": "./dist/expenses.d.ts",
       "default": "./dist/expenses.js"
+    },
+    "./short-codes": {
+      "types": "./dist/short-codes.d.ts",
+      "default": "./dist/short-codes.js"
     }
   },
   "scripts": {

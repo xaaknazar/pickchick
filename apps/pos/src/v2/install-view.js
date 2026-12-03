@@ -25,10 +25,17 @@ const UNAVAILABLE = 'Облако PickChick сейчас не отвечает. 
 
 /**
  * Draws the screen into `root`. `api` is the preload's pickchickPosInstall; `back` returns to
- * «Подключение кассы» (a desk code).
+ * «Подключение кассы» (a desk code). `initial`: 4 digits typed there that the cloud named a main
+ * register code; they are checked at once.
  */
-export function showInstall(root, config, back, api = globalThis.pickchickPosInstall) {
-  let symbols = '',
+export function showInstall(
+  root,
+  config,
+  back,
+  api = globalThis.pickchickPosInstall,
+  initial = '',
+) {
+  let symbols = installCodeSymbols(initial),
     busy = false,
     installing = false,
     point = null;
@@ -248,4 +255,5 @@ export function showInstall(root, config, back, api = globalThis.pickchickPosIns
   root.replaceChildren(screen);
   sync();
   input.focus();
+  if (symbols.length === 4) form.requestSubmit();
 }

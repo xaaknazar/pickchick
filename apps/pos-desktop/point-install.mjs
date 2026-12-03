@@ -138,3 +138,50 @@ export async function inspectPoint({ fetch: fetchImpl = globalThis.fetch, origin
   }
   return parsePoint(raw);
 }
+
+/**
+ * «Код из 4 цифр» (owner 03.12.2026): what the 4 digits on «Подключение кассы» stand for
+ * (POST /v1/pairing/claim, packages/backoffice-core/src/short-codes.ts). The cloud answers
+ * {kind:'desk', code, name}: the long one-time code of the same «Добавить кассу» command, which
+ * lan-pairing.mjs then uses on the point's network as before; or {kind:'point_install'}: the
+ * digits install the main register, and the code stays open for install-view.js. Throws
+ * PointInstallError OFFLINE, INVALID_CODE, RATE_LIMITED, INVALID_REQUEST or UNAVAILABLE.
+ */
+export async function claimPairingCode({ fetch: fetchImpl = globalThis.fetch, origin, code }) {
+  const normalized = normalizeInstallCode(code);
+  if (!normalized) throw new PointInstallError('INVALID_REQUEST');
+  const response = await call(fetchImpl, origin, '/v1/pairing/claim', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: normalized }),
+  });
+  if (response.status === 404) throw new PointInstallError('INVALID_CODE');
+  if (response.status === 429) throw new PointInstallError('RATE_LIMITED');
+  if (response.status === 400) throw new PointInstallError('INVALID_REQUEST');
+  if (response.status !== 200) throw new PointInstallError('UNAVAILABLE');
+  let raw;
+  try {
+    raw = await response.json();
+  } catch {
+    throw new PointInstallError('UNAVAILABLE');
+  }
+  if (raw?.kind === 'point_install') return { kind: 'point_install' };
+  if (
+    raw?.kind === 'desk' &&
+    typeof raw.code === 'string' &&
+    /^[0-9a-f]{32}$/.test(raw.code.replace(/-/g, '')) &&
+    raw.code.length <= 39
+  )
+    return { kind: 'desk', code: raw.code, name: text(raw.name, 120) };
+  throw new PointInstallError('UNAVAILABLE');
+}
+/** What «Подключение кассы» says when the cloud refuses 4 digits. */
+export const SHORT_CODE_MESSAGES = Object.freeze({
+  OFFLINE:
+    'Нет интернета. Для кода из 4 цифр моноблоку нужен интернет. Подключите его и повторите.',
+  INVALID_CODE:
+    'Код не подходит или истёк. Получите новый код в бэк-офисе: «Устройства», «Добавить кассу».',
+  RATE_LIMITED: 'Слишком много неверных кодов. Подождите 10 минут и повторите.',
+  INVALID_REQUEST: 'Введите 4 цифры из бэк-офиса.',
+  UNAVAILABLE: 'Облако PickChick сейчас не отвечает. Повторите через несколько минут.',
+});

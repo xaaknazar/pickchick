@@ -30,6 +30,7 @@ import {
   pointInstallOptions,
 } from '../../services/api/dist/point-install-controller.js';
 import { pointInstallGrants } from '../../infra/staging/point-install-grants.mjs';
+import { pairingShortCodeGrants } from '../../infra/staging/pairing-short-code-grants.mjs';
 import { claimPoint, writeClaim } from '../../infra/windows/point-install-claim.mjs';
 
 const key = () => {
@@ -418,7 +419,7 @@ test('only a manager issues; replay, limits, expiry and wrong-code throttling', 
     );
     // 4 digits are guessable: 20 wrong tries in the whole cloud per 10 minutes, then nobody.
     const { rows } = await c.cloud.pool.query(
-      "SELECT count(*)::int n FROM point_install_failures WHERE failed_at>clock_timestamp()-interval '10 minutes'",
+      "SELECT count(*)::int n FROM pairing_short_code_failures WHERE failed_at>clock_timestamp()-interval '10 minutes'",
     );
     for (let i = rows[0].n; i < 20; i++)
       await assert.rejects(c.install.inspect({ code: 'AAAAA-AAAAA' }, '10.7.0.' + i), {
@@ -477,6 +478,14 @@ test('off, without the tunnel or without 087 rights: refused cleanly', () =>
         code: 'SERVICE_UNAVAILABLE',
       });
       await admin.query(pointInstallGrants(role, { backoffice: true, install: true }, schema));
+      // The 4 digits live in the shared space of 088, with its own rights.
+      await admin.query(
+        pairingShortCodeGrants(
+          role,
+          { backoffice: true, deviceAccess: false, install: true },
+          schema,
+        ),
+      );
       const code = (await install.issue(c.manager.token, c.branch, c.body())).code;
       await assert.rejects(install.inspect({ code: 'AAAAA-AAAAA' }, '2'), { code: 'INVALID_CODE' });
       const claimed = await install.claim(c.claim(code), '2');

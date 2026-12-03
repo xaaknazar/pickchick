@@ -60,7 +60,7 @@ if (config.pairing === true) {
   // «Установить основную кассу» (owner 02.12.2026): only where main offers it.
   const install =
     typeof globalThis.pickchickPosInstall?.inspect === 'function'
-      ? () => showInstall(root, config, pair)
+      ? (code = '') => showInstall(root, config, pair, undefined, code)
       : undefined;
   const pair = () => showPairing(root, config, undefined, install);
   pair();

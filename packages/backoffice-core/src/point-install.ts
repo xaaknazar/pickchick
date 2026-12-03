@@ -1,9 +1,19 @@
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
 import { catalogHash } from '@pickchick/catalog-admin';
 import { deviceAccessEnabled, issueInstallDesk } from './device-registry.js';
 import { BackofficeError, parse } from './model.js';
+import {
+  allocateShortCode,
+  normalizeShortCode,
+  recordShortCodeFailure,
+  resolveShortCode,
+  ShortCodeError,
+  shortCodesAvailable,
+  shortCodeSource,
+  useShortCode,
+} from './short-codes.js';
 
 /**
  * «Установить кассу» (owner 02.12.2026, decision «Сначала код»). A branch manager issues a
@@ -28,9 +38,6 @@ import { BackofficeError, parse } from './model.js';
 export const POINT_INSTALL_TTL_SECONDS = 900;
 const PER_ACTOR_10_MIN = 5;
 const OPEN_PER_BRANCH = 3;
-const FAILURES_PER_SOURCE_10_MIN = 5;
-const FAILURES_TOTAL_10_MIN = 20;
-const CODE = /^[0-9]{4}$/;
 
 export class PointInstallError extends Error {
   constructor(
@@ -59,18 +66,9 @@ const ClaimRequest = z.strictObject({
 export type PointInstallTunnel = { host: string; port: number; user: string; hostKey: string };
 export type PointInstallOptions = { tunnel: PointInstallTunnel | null };
 
-/** 4 digits without bias; `taken` are the digits of codes still open anywhere. */
-export function pointInstallCode(taken: ReadonlySet<string> = new Set()) {
-  if (taken.size >= 10000) throw new BackofficeError('CONFLICT', 'POINT_INSTALL_LIMIT');
-  for (;;) {
-    const code = String(randomInt(10000)).padStart(4, '0');
-    if (!taken.has(code)) return code;
-  }
-}
-/** What the owner types: spaces and dashes do not matter. */
+/** What the owner types: spaces and dashes do not matter (short-codes.ts). */
 export function normalizePointInstallCode(value: string) {
-  const code = value.replace(/[\s-]/g, '');
-  return CODE.test(code) ? code : null;
+  return normalizeShortCode(value);
 }
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const digest = (value: unknown) => sha(JSON.stringify(value));
@@ -86,7 +84,7 @@ export async function pointInstallAvailable(db: DatabaseClient) {
         `SELECT 1 WHERE to_regclass('point_install_codes') IS NOT NULL
          AND has_table_privilege('point_install_codes','SELECT')`,
       )
-    ).rowCount === 1
+    ).rowCount === 1 && (await shortCodesAvailable(db))
   );
 }
 
@@ -163,24 +161,20 @@ export class PointInstall {
       ).rows[0]!;
       if (Number(limits.recent) >= PER_ACTOR_10_MIN || Number(limits.open) >= OPEN_PER_BRANCH)
         throw new BackofficeError('CONFLICT', 'POINT_INSTALL_LIMIT');
-      // One cloud-wide lock: no two open codes may have the same 4 digits.
-      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
-        'point-install:codes',
-      ]);
+      // The digits are unique among the open codes of both kinds in the whole cloud (088).
       const id = randomUUID();
-      const open = (
-        await db.query<{ id: string; code_hash: string }>(
-          `SELECT id,code_hash FROM point_install_codes
-           WHERE claimed_at IS NULL AND expires_at>clock_timestamp()`,
-        )
-      ).rows;
-      // The open codes are few (3 per point, 15 minutes): draw again while one has these digits.
-      const taken = new Set<string>();
-      let chosen = pointInstallCode(taken);
-      while (open.some((r) => r.code_hash === pointInstallCodeHash(r.id, chosen))) {
-        taken.add(chosen);
-        chosen = pointInstallCode(taken);
-      }
+      const chosen = (
+        await allocateShortCode(db, {
+          kind: 'point_install',
+          refId: id,
+          branchId: branch,
+          ttlSeconds: POINT_INSTALL_TTL_SECONDS,
+        }).catch((error: unknown) => {
+          if (error instanceof ShortCodeError)
+            throw new BackofficeError('CONFLICT', 'POINT_INSTALL_LIMIT');
+          throw error;
+        })
+      ).digits;
       const row = (
         await db.query<{ expires_at: Date }>(
           `INSERT INTO point_install_codes(id,organization_id,branch_id,code_hash,reason,actor_id,
@@ -240,48 +234,49 @@ export class PointInstall {
     });
   }
 
-  private async throttle(db: DatabaseClient, source: string) {
-    const counts = (
-      await db.query<{ mine: string; total: string }>(
-        `SELECT count(*) FILTER (WHERE source_hash=$1) mine, count(*) total
-         FROM point_install_failures WHERE failed_at>clock_timestamp()-interval '10 minutes'`,
-        [source],
-      )
-    ).rows[0]!;
-    if (
-      Number(counts.mine) >= FAILURES_PER_SOURCE_10_MIN ||
-      Number(counts.total) >= FAILURES_TOTAL_10_MIN
-    )
-      throw new PointInstallError('RATE_LIMITED');
-  }
-
   /** A wrong code is recorded in its own transaction, so the refusal cannot roll it back. */
   private async fail(source: string): Promise<never> {
-    await this.pool.query('INSERT INTO point_install_failures(source_hash) VALUES($1)', [source]);
+    await recordShortCodeFailure(this.pool, source);
     throw new PointInstallError('INVALID_CODE');
   }
 
-  private async open(db: DatabaseClient, raw: string, lock: boolean) {
-    const code = normalizePointInstallCode(raw);
-    if (!code) return null;
-    // Open codes are few; the hash binds each to its row, so it is compared row by row.
-    const rows = (
+  /**
+   * The open install code of these digits, through the shared 4-digit space and its wrong-try
+   * limit (short-codes.ts), or null.
+   */
+  private async open(db: DatabaseClient, raw: string, source: string, lock: boolean) {
+    const short = await resolveShortCode(db, raw, 'point_install', source, { lock }).catch(
+      (error: unknown) => {
+        if (error instanceof ShortCodeError) throw new PointInstallError('RATE_LIMITED');
+        throw error;
+      },
+    );
+    if (!short) return null;
+    const row = (
       await db.query<Code & { code_hash: string }>(
         `SELECT id,actor_id,organization_id,branch_id,expires_at,claimed_at,code_hash
-         FROM point_install_codes WHERE claimed_at IS NULL AND expires_at>clock_timestamp()`,
-      )
-    ).rows;
-    const match = rows.find((r) => r.code_hash === pointInstallCodeHash(r.id, code));
-    if (!match) return null;
-    const row = (
-      await db.query<Code>(
-        `SELECT id,actor_id,organization_id,branch_id,expires_at,claimed_at FROM point_install_codes
-         WHERE id=$1 ${lock ? 'FOR UPDATE' : ''}`,
-        [match.id],
+         FROM point_install_codes WHERE id=$1 AND branch_id=$2 ${lock ? 'FOR UPDATE' : ''}`,
+        [short.ref_id, short.branch_id],
       )
     ).rows[0];
-    if (!row || row.claimed_at || new Date(row.expires_at).getTime() <= Date.now()) return null;
-    return row;
+    const digits = normalizePointInstallCode(raw);
+    if (
+      !row ||
+      !digits ||
+      row.code_hash !== pointInstallCodeHash(row.id, digits) ||
+      row.claimed_at ||
+      new Date(row.expires_at).getTime() <= Date.now()
+    )
+      return null;
+    const code: Code = {
+      id: row.id,
+      actor_id: row.actor_id,
+      organization_id: row.organization_id,
+      branch_id: row.branch_id,
+      expires_at: row.expires_at,
+      claimed_at: row.claimed_at,
+    };
+    return { code, short: short.id };
   }
 
   private async point(db: DatabaseClient, code: Code) {
@@ -324,12 +319,11 @@ export class PointInstall {
     if (!this.enabled) throw new PointInstallError('SERVICE_UNAVAILABLE');
     const body = InspectRequest.safeParse(input);
     if (!body.success) throw new PointInstallError('INVALID_REQUEST');
-    const source = sha('point-install:' + client);
+    const source = shortCodeSource(client);
     const found = await transaction(this.pool, async (db) => {
       if (!(await pointInstallAvailable(db))) throw new PointInstallError('SERVICE_UNAVAILABLE');
-      await this.throttle(db, source);
-      const code = await this.open(db, body.data.code, false);
-      return code ? this.point(db, code) : null;
+      const open = await this.open(db, body.data.code, source, false);
+      return open ? this.point(db, open.code) : null;
     });
     return found ?? this.fail(source);
   }
@@ -341,12 +335,12 @@ export class PointInstall {
     if (!body.success) throw new PointInstallError('INVALID_REQUEST');
     if (!this.options.tunnel) throw new PointInstallError('SERVICE_UNAVAILABLE');
     const tunnel = this.options.tunnel;
-    const source = sha('point-install:' + client);
+    const source = shortCodeSource(client);
     const result = await transaction(this.pool, async (db) => {
       if (!(await pointInstallAvailable(db))) throw new PointInstallError('SERVICE_UNAVAILABLE');
-      await this.throttle(db, source);
-      const code = await this.open(db, body.data.code, true);
-      if (!code) return null;
+      const open = await this.open(db, body.data.code, source, true);
+      if (!open) return null;
+      const code = open.code;
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         'point-install:' + code.branch_id,
       ]);
@@ -386,6 +380,7 @@ export class PointInstall {
            computer_name=$3,tunnel_public_key=$4 WHERE id=$1`,
         [code.id, deviceId, body.data.computer_name, body.data.tunnel_public_key],
       );
+      await useShortCode(db, open.short);
       // Orders of the point go to this server from now on (provisionFulfillmentTransport).
       const producerId = randomUUID();
       await db.query(

@@ -742,7 +742,7 @@ test('failures: wrong code, no server, no network, pairing off, rate limit, an e
 });
 
 test('the renderer pairing screen keeps only hex digits, grouped as the back office shows them', async () => {
-  const { formatPairCode, pairCodeDigits } = await import(
+  const { formatPairCode, pairCodeDigits, pairCodeKind } = await import(
     pathToFileURL(resolve(sourceRoot, 'apps/pos/src/v2/pairing-view.js')).href
   );
   assert.equal(pairCodeDigits(' AB-cd 12xz34 '), 'abcd1234');
@@ -751,6 +751,13 @@ test('the renderer pairing screen keeps only hex digits, grouped as the back off
   assert.equal(formatPairCode('abcde'), 'abcd-e');
   assert.equal(formatPairCode(''), '');
   assert.equal(normalizePairCode(formatPairCode(CODE)), CODE);
+  // «Код из 4 цифр» (owner 03.12.2026): 4 digits stay as typed; main asks the cloud about them.
+  assert.equal(formatPairCode('4827'), '4827');
+  assert.equal(pairCodeKind('4827'), 'short');
+  assert.equal(pairCodeKind(CODE), 'long');
+  assert.equal(pairCodeKind('482'), null);
+  assert.equal(pairCodeKind('48a7'), null);
+  assert.equal(pairCodeKind('48271'), null);
   const source = await readFile(resolve(sourceRoot, 'apps/pos/src/v2/pairing-view.js'), 'utf8');
   assert.doesNotMatch(source, /тест|TEST/i);
   assert.doesNotMatch(

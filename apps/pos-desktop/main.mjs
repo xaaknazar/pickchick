@@ -26,8 +26,11 @@ import { createJournalStore, journalsSettled } from './journal.mjs';
 import { linkDesk, PAIRING_MESSAGES, PairingError, readLanKey } from './lan-pairing.mjs';
 import {
   checkInternet,
+  claimPairingCode,
   cloudOrigin,
+  codeKind,
   inspectPoint,
+  SHORT_CODE_MESSAGES,
   POINT_INSTALL_MESSAGES,
   normalizeInstallCode,
   PointInstallError,
@@ -448,10 +451,47 @@ else {
         if (wait > 0) return refuse('RATE_LIMITED', wait);
         linking = true;
         try {
+          let code = message.code;
+          // «Код из 4 цифр» (owner 03.12.2026): the cloud says what the digits stand for; the
+          // point's network only ever sees the long code (point-install.mjs claimPairingCode).
+          if (codeKind(code) === 'short') {
+            let origin = null;
+            try {
+              origin = cloudOrigin(
+                JSON.parse(
+                  await readFile(
+                    fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+                    'utf8',
+                  ),
+                ).feed,
+              );
+            } catch {
+              origin = null;
+            }
+            const cloudRefuse = (reason) => ({
+              ok: false,
+              code: 'SHORT_' + reason,
+              message: SHORT_CODE_MESSAGES[reason] ?? SHORT_CODE_MESSAGES.UNAVAILABLE,
+            });
+            if (!origin) return cloudRefuse('UNAVAILABLE');
+            let claimed;
+            try {
+              claimed = await claimPairingCode({
+                fetch: (url, init) => net.fetch(url, init),
+                origin,
+                code,
+              });
+            } catch (error) {
+              return cloudRefuse(error instanceof PointInstallError ? error.code : 'UNAVAILABLE');
+            }
+            // The digits install the main register: the renderer opens that screen with them.
+            if (claimed.kind === 'point_install') return { ok: false, code: 'POINT_INSTALL' };
+            code = claimed.code;
+          }
           const linked = await linkDesk({
             profile,
             configPath,
-            code: message.code,
+            code,
             validate: validateConfig,
           });
           openLinked(linked);

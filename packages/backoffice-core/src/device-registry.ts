@@ -12,6 +12,7 @@ import {
   type KitchenPasswordResetReceipt,
   type DeviceAccessReceipt,
 } from '@pickchick/contracts';
+import { allocateShortCode, shortCodesAvailable } from './short-codes.js';
 import { BackofficeError, parse } from './model.js';
 import {
   issueKioskPairing,
@@ -530,6 +531,7 @@ export class DeviceRegistry {
       let device = body.device_id,
         generation = 1;
       let edge: string;
+      let desk: boolean;
       if (device) {
         const old = (
           await db.query(
@@ -561,6 +563,7 @@ export class DeviceRegistry {
         )
           throw new BackofficeError('CONFLICT');
         edge = old.edge_device_id;
+        desk = old.mode === 'pos';
         // A new code for a desk needs a point server that can receive it; a revoke can always wait.
         if (
           action === 'pair' &&
@@ -589,6 +592,7 @@ export class DeviceRegistry {
         if (body.mode === 'pos' && !(await edgeAdvertises(db, edge, branch, 'pos')))
           throw new DeviceAccessError('EDGE_UPDATE_REQUIRED');
         device = randomUUID();
+        desk = body.mode === 'pos';
         const pending = (
           await db.query<{ count: string }>(
             `SELECT count(*) FROM cloud_device_commands WHERE branch_id=$1 AND action='pair'
@@ -645,11 +649,24 @@ export class DeviceRegistry {
         action === 'pair' ? 'code_issued' : 'revoke_requested',
         body.reason,
       );
+      // «Код из 4 цифр» (owner 03.12.2026): a desk also gets 4 digits the register exchanges in
+      // the cloud for this long code (short-codes.ts); without 088 only the long code is shown.
+      const short =
+        action === 'pair' && desk && code && (await shortCodesAvailable(db))
+          ? await allocateShortCode(db, {
+              kind: 'desk',
+              refId: command,
+              branchId: branch,
+              ttlSeconds: 600,
+              secret: code,
+            })
+          : null;
       return {
         device_id: device,
         command_id: command,
         expires_at: created.expires_at,
         ...(code ? { code: code.match(/.{4}/g)!.join('-') } : {}),
+        ...(short ? { short_code: short.digits } : {}),
       };
     });
   }

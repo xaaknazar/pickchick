@@ -5,7 +5,9 @@ import { desktopFile } from './support.mjs';
 
 const {
   POINT_INSTALL_MESSAGES,
+  SHORT_CODE_MESSAGES,
   checkInternet,
+  claimPairingCode,
   cloudOrigin,
   codeKind,
   inspectPoint,
@@ -14,6 +16,7 @@ const {
 } = await import(pathToFileURL(desktopFile('point-install.mjs')).href);
 
 const origin = 'https://api.pickchick.kz';
+const CODE_LONG = 'abcd'.repeat(8);
 const branch = '11111111-1111-4111-8111-111111111111';
 const point = {
   branch: { id: branch, code: 'ABAY', name: 'Abay Plaza' },
@@ -88,6 +91,47 @@ test('refusals become the register messages; a strange answer is not shown', asy
   });
   assert.equal(long.branch.name.length, 120);
   assert.equal(long.registers[0].name, 'Касса');
+});
+
+test('4 digits on «Подключение кассы»: the cloud names a desk code or a main register code', async () => {
+  let sent;
+  const desk = { kind: 'desk', code: 'abcd-'.repeat(7) + 'abcd', name: 'Касса 2', expires_at: 'x' };
+  const fetch = async (url, init) => {
+    sent = { url, init };
+    return reply(200, desk)();
+  };
+  assert.deepEqual(await claimPairingCode({ fetch, origin, code: ' 48-27 ' }), {
+    kind: 'desk',
+    code: desk.code,
+    name: 'Касса 2',
+  });
+  assert.equal(sent.url, origin + '/v1/pairing/claim');
+  assert.equal(sent.init.body, JSON.stringify({ code: '4827' }));
+  assert.equal(sent.init.redirect, 'error');
+  assert.deepEqual(
+    await claimPairingCode({
+      fetch: reply(200, { kind: 'point_install', expires_at: 'x' }),
+      origin,
+      code: '4827',
+    }),
+    { kind: 'point_install' },
+  );
+  for (const [status, code, body = {}] of [
+    [404, 'INVALID_CODE'],
+    [429, 'RATE_LIMITED'],
+    [400, 'INVALID_REQUEST'],
+    [503, 'UNAVAILABLE'],
+    [200, 'UNAVAILABLE', { kind: 'desk', code: 'zz' }],
+    [200, 'UNAVAILABLE', { kind: 'other' }],
+  ])
+    await assert.rejects(claimPairingCode({ fetch: reply(status, body), origin, code: '4827' }), {
+      code,
+    });
+  await assert.rejects(claimPairingCode({ fetch, origin, code: CODE_LONG }), {
+    code: 'INVALID_REQUEST',
+  });
+  for (const key of ['OFFLINE', 'INVALID_CODE', 'RATE_LIMITED', 'UNAVAILABLE', 'INVALID_REQUEST'])
+    assert.ok(SHORT_CODE_MESSAGES[key] && !/тест/i.test(SHORT_CODE_MESSAGES[key]), key);
 });
 
 test('internet check: any answer below 500 from the cloud', async () => {
