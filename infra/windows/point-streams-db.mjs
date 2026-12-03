@@ -88,10 +88,14 @@ export async function readClaimScope(claimDir, read = readClaimJson) {
   const fulfillment = await read(claimDir, 'fulfillment.json');
   const pos = await read(claimDir, 'pos-sync.json');
   // Claims before 03.12.2026 have no branch.json; bindPosStream then names the point itself.
-  const branch = await read(claimDir, 'branch.json').catch((error) => {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  });
+  const optional = (name) =>
+    read(claimDir, name).catch((error) => {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    });
+  const branch = await optional('branch.json');
+  // Only a replacement server of a point that already published menus has menu.json.
+  const menu = await optional('menu.json');
   const scope = {
     branchId: identity.branch_id,
     deviceId: identity.device_id,
@@ -117,6 +121,10 @@ export async function readClaimScope(claimDir, read = readClaimJson) {
       throw new Error('Invalid claim scope');
     scope.branch = { code: branch.code, name: branch.name };
   }
+  if (menu) {
+    if (!UUID.test(menu.producer_id ?? '')) throw new Error('Invalid claim scope');
+    scope.menuProducerId = menu.producer_id;
+  }
   return scope;
 }
 
@@ -131,6 +139,16 @@ export async function bindPosStream(pool, scope, lib) {
   );
   const present = (await pool.query('SELECT id FROM branch_config')).rows;
   if (present.length !== 1 || present[0].id !== scope.branchId) throw new Error('BRANCH_CONFLICT');
+  // A replacement server starts with an empty menu cursor, while the cloud offers the oldest
+  // publication the old server left unacknowledged (03.12.2026: No. 17, refused as CONFLICT
+  // forever). The same fence a restored edge gets (edge023): one forward skip from 0, then
+  // strict order again. Never over a cursor this database already has.
+  if (scope.menuProducerId)
+    await pool.query(
+      `INSERT INTO menu_sync_state(branch_id,producer_id,last_sequence,restore_resync_from)
+       VALUES($1,$2,0,0) ON CONFLICT(branch_id) DO NOTHING`,
+      [scope.branchId, scope.menuProducerId],
+    );
   await pool.query(
     'INSERT INTO local_order_streams(branch_id,producer_id) VALUES($1,$2) ON CONFLICT(branch_id) DO NOTHING',
     [scope.branchId, scope.posProducerId],

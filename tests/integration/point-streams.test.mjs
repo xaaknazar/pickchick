@@ -64,6 +64,45 @@ test('the register sales stream keeps the producer the cloud bound', () =>
     );
   }));
 
+test('a replacement server applies the oldest menu the old server left unacknowledged', () =>
+  withSyncDatabases(async (c) => {
+    // The old server applied and acknowledged release 1; the cloud now offers release 2 only.
+    const first = await publishMenu(c.cloud.pool, c.menu(1));
+    await c.cloud.pool.query(
+      "UPDATE outbox_events SET acknowledged_at=now() WHERE event_id=$1 AND event_type='menu.published'",
+      [first.event_id],
+    );
+    const second = await publishMenu(c.cloud.pool, c.menu(2));
+    const isConflict = (error) => error.code === 'CONFLICT';
+    // Without the claim's menu.json the fresh database waits for No. 1 forever.
+    await assert.rejects(applyMenu(c.edge.pool, c.branch, second), isConflict);
+    const scope = { ...scopeOf(c), menuProducerId: second.producer_id };
+    await bindPosStream(c.edge.pool, scope, posSync);
+    await bindPosStream(c.edge.pool, scope, posSync);
+    assert.deepEqual(
+      (
+        await c.edge.pool.query(
+          'SELECT producer_id,last_sequence::int AS s,restore_resync_from::int AS r FROM menu_sync_state',
+        )
+      ).rows,
+      [{ producer_id: second.producer_id, s: 0, r: 0 }],
+    );
+    await applyMenu(c.edge.pool, c.branch, second);
+    assert.equal(
+      (await c.edge.pool.query('SELECT release_id FROM active_menu')).rows[0].release_id,
+      second.aggregate_id,
+    );
+    // Strict order again, and a second bind never moves the cursor back.
+    await bindPosStream(c.edge.pool, scope, posSync);
+    await publishMenu(c.cloud.pool, c.menu(3));
+    const fourth = await publishMenu(c.cloud.pool, c.menu(4));
+    await assert.rejects(applyMenu(c.edge.pool, c.branch, fourth), isConflict);
+    assert.equal(
+      (await c.edge.pool.query('SELECT last_sequence::int AS s FROM menu_sync_state')).rows[0].s,
+      2,
+    );
+  }));
+
 test('kitchen: waits for the first menu, then stations, routing and KDS; menu sync extends it', () =>
   withSyncDatabases(async (c) => {
     const scope = scopeOf(c);
@@ -206,6 +245,13 @@ test('first routing needs the published kitchen field; the claim scope is checke
   files['branch.json'] = { id: randomUUID(), code: 'ABAY', name: 'x' };
   await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
   delete files['branch.json'];
+  const menuProducer = randomUUID();
+  files['menu.json'] = { producer_id: menuProducer };
+  assert.equal((await readClaimScope('/claim', read)).menuProducerId, menuProducer);
+  files['menu.json'] = { producer_id: 'x' };
+  await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
+  delete files['menu.json'];
+  assert.equal((await readClaimScope('/claim', read)).menuProducerId, undefined);
   files['pos-sync.json'] = { ...files['fulfillment.json'] };
   await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
 });
