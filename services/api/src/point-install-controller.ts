@@ -120,6 +120,30 @@ export class PointInstallAdminController {
   }
 }
 
+/**
+ * Back office: «Заменить сервер точки» retires the point's server, so the next main register
+ * installs from a code (cloud089).
+ */
+@Controller('v1/admin/backoffice/branches/:branch/point-server')
+@UseFilters(BackofficeReasonFilter)
+export class PointServerAdminController {
+  private readonly service: PointInstall;
+  constructor(@Inject(RESOURCE) resources: Resources) {
+    this.service = service(resources);
+  }
+  @Post('retire')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  retire(
+    @Param('branch') branch: string,
+    @Body() body: unknown,
+    @Headers('authorization') auth?: string,
+  ) {
+    const token = auth?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? '';
+    return run(() => this.service.retire(token, branch, bounded(body)));
+  }
+}
+
 /** The register being installed: no account, only the code the back office showed. */
 @Controller('v1/point-install')
 export class PointInstallController {

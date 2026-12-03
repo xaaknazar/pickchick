@@ -564,6 +564,18 @@ export class DeviceRegistry {
           throw new BackofficeError('CONFLICT');
         edge = old.edge_device_id;
         desk = old.mode === 'pos';
+        // Paired with a server that was replaced (cloud089): that database is gone, so the screen
+        // or register is connected anew to the new server, never through the old one.
+        if (
+          action === 'pair' &&
+          !(
+            await db.query(
+              "SELECT 1 FROM devices WHERE id=$1 AND kind='edge' AND status='active'",
+              [edge],
+            )
+          ).rowCount
+        )
+          throw new BackofficeError('CONFLICT', 'TERMINAL_ON_OLD_SERVER');
         // A new code for a desk needs a point server that can receive it; a revoke can always wait.
         if (
           action === 'pair' &&

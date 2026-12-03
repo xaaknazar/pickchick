@@ -3,7 +3,14 @@ import { DevicesModel } from '../devices-model.js';
 import { PointInstallModel } from '../point-install-model.js';
 import { surface, rows, branch, actor } from '../../../operations-storybook/surface.mjs';
 export default { title: 'Backoffice/Devices' };
-function render(role = 'manager', showCode = false, kiosk = false, desk = false, point = false) {
+function render(
+  role = 'manager',
+  showCode = false,
+  kiosk = false,
+  desk = false,
+  point = false,
+  server = false,
+) {
   return surface('backoffice', (root) => {
     const css = globalThis.document.createElement('link');
     css.rel = 'stylesheet';
@@ -132,6 +139,19 @@ function render(role = 'manager', showCode = false, kiosk = false, desk = false,
         },
       ];
       install.issued = { code: '4827', expires_at: '2099-01-01T00:00:00Z' };
+      // «Заменить сервер точки»: the point already has a server installed from a code.
+      if (server) {
+        install.issued = null;
+        install.serverKnown = true;
+        install.replaceAvailable = true;
+        install.server = {
+          id: '00000000-0000-4000-8000-000000000013',
+          name: 'Сервер точки',
+          computer_name: 'PICKCHICK-01',
+          since: '2026-12-03T06:00:00Z',
+          seen_at: null,
+        };
+      }
     }
     const view = new DeviceAccessView(model, install);
     view.render(root);
@@ -143,3 +163,4 @@ export const OneTimeCode = { render: () => render('manager', true) };
 export const KioskPairing = { render: () => render('manager', false, true) };
 export const DeskCode = { render: () => render('manager', true, false, true) };
 export const PointCode = { render: () => render('manager', false, false, false, true) };
+export const PointServer = { render: () => render('manager', false, false, false, true, true) };

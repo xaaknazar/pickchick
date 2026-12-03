@@ -97,6 +97,10 @@ export const BackofficeErrorReasonSchema = z.enum([
   'POINT_INSTALL_DISABLED',
   'POINT_INSTALL_LIMIT',
   'POINT_INSTALL_ALREADY_ISSUED',
+  // «Заменить сервер точки» (owner 03.12.2026, cloud089).
+  'POINT_SERVER_NONE',
+  'POINT_SERVER_CHANGED',
+  'TERMINAL_ON_OLD_SERVER',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {

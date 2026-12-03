@@ -500,6 +500,12 @@ export const allowed = (method, path) => {
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/point-install-codes$`, 'i').test(pathname)
   )
     return true;
+  // «Заменить сервер точки» (owner 03.12.2026): retire the point's server before a new install.
+  if (
+    method === 'POST' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/point-server/retire$`, 'i').test(pathname)
+  )
+    return true;
   if (
     (method === 'GET' || method === 'POST') &&
     (UPLOAD_ROUTE.test(pathname) ||

@@ -62,9 +62,16 @@ export async function provisionFulfillmentTransport(pool: DatabasePool, input: u
       [scope.deviceId, scope.branchId, scope.organizationId],
     );
     if (!device.rowCount) fail('FORBIDDEN');
+    // cloud089 keeps retired bindings of replaced servers; before it a point has one row.
+    const retiring = (
+      await client.query<{ v: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('fulfillment_transport_bindings')
+         AND attname='retired_at' AND NOT attisdropped) v`,
+      )
+    ).rows[0]!.v;
     const old = (
       await client.query<Binding>(
-        'SELECT * FROM fulfillment_transport_bindings WHERE branch_id=$1 FOR UPDATE',
+        `SELECT * FROM fulfillment_transport_bindings WHERE branch_id=$1${retiring ? ' AND retired_at IS NULL' : ''} FOR UPDATE`,
         [scope.branchId],
       )
     ).rows[0];

@@ -947,7 +947,9 @@ export class CommerceRepository {
     const row = await order(client, actor, request.orderId);
     const binding = (
       await client.query(
-        'SELECT active FROM fulfillment_transport_bindings WHERE branch_id=$1 FOR SHARE',
+        // The newest binding: the current one, else the retired one (cloud089), inactive until a new
+        // server. A retired binding is never newer than the current one.
+        'SELECT active FROM fulfillment_transport_bindings WHERE branch_id=$1 ORDER BY created_at DESC LIMIT 1 FOR SHARE',
         [actor.branchId],
       )
     ).rows[0];
@@ -1269,7 +1271,8 @@ export class CommerceRepository {
           ? undefined
           : (
               await client.query<{ device_id: string; active: boolean }>(
-                'SELECT device_id,active FROM fulfillment_transport_bindings WHERE branch_id=$1 FOR SHARE',
+                // A point whose server was retired (cloud089) still has a transport: inactive, not «none».
+                'SELECT device_id,active FROM fulfillment_transport_bindings WHERE branch_id=$1 ORDER BY created_at DESC LIMIT 1 FOR SHARE',
                 [actor.branchId],
               )
             ).rows[0];
