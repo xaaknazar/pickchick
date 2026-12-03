@@ -197,6 +197,53 @@ test('first routing needs the published kitchen field; the claim scope is checke
   };
   const read = async (_dir, name) => files[name];
   assert.equal((await readClaimScope('/claim', read)).branchId, branch);
+  assert.equal((await readClaimScope('/claim', read)).branch, undefined);
+  files['branch.json'] = { id: branch, code: 'ABAY', name: 'ТЦ Abay Plaza' };
+  assert.deepEqual((await readClaimScope('/claim', read)).branch, {
+    code: 'ABAY',
+    name: 'ТЦ Abay Plaza',
+  });
+  files['branch.json'] = { id: randomUUID(), code: 'ABAY', name: 'x' };
+  await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
+  delete files['branch.json'];
   files['pos-sync.json'] = { ...files['fulfillment.json'] };
   await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
+});
+
+test('a fresh point database gets its branch row from the claim before the sales stream', async () => {
+  const branch = randomUUID();
+  const rows = [];
+  const pool = {
+    async query(sql, params) {
+      if (sql.startsWith('INSERT INTO branch_config')) {
+        if (!rows.length) rows.push({ id: params[0], code: params[1], name: params[2] });
+        return { rows: [] };
+      }
+      if (sql === 'SELECT id FROM branch_config') return { rows: rows.map(({ id }) => ({ id })) };
+      if (sql.startsWith('INSERT INTO local_order_streams')) {
+        assert.equal(rows[0]?.id, params[0], 'the branch exists before its stream');
+        return { rows: [] };
+      }
+      throw new Error('unexpected ' + sql);
+    },
+  };
+  const scope = {
+    branchId: branch,
+    deviceId: randomUUID(),
+    organizationId: randomUUID(),
+    fulfillmentProducerId: randomUUID(),
+    posProducerId: randomUUID(),
+    branch: { code: 'ABAY', name: 'ТЦ Abay Plaza' },
+  };
+  const lib = { provisionEdgePosSync: async () => ({ producerId: scope.posProducerId }) };
+  assert.deepEqual(await bindPosStream(pool, scope, lib), {
+    state: 'bound',
+    producer_id: scope.posProducerId,
+  });
+  assert.deepEqual(rows, [{ id: branch, code: 'ABAY', name: 'ТЦ Abay Plaza' }]);
+  // Another point's database is refused, nothing is bound to it.
+  await assert.rejects(
+    bindPosStream(pool, { ...scope, branchId: randomUUID() }, lib),
+    /BRANCH_CONFLICT/,
+  );
 });

@@ -3,7 +3,8 @@
 // installer with the installed Node and the owner environment:
 //
 //   node --env-file=<edge-owner.env> point-streams-db.mjs pos <appRoot> <claimDir>
-//     before PickChickPosSync starts: local_order_streams gets the producer of the cloud binding
+//     before PickChickPosSync starts: branch_config gets the point's row (branch.json of the
+//     claim) when the fresh database has none, local_order_streams the producer of the cloud binding
 //     (pos-sync.json), then provisionEdgePosSync keeps it, exactly as the operator setup
 //     (scripts/pos-order-sync-setup.mjs edge) on a server whose producer the cloud already knows.
 //   node --env-file=<edge-owner.env> point-streams-db.mjs fulfillment <appRoot> <claimDir>
@@ -86,6 +87,11 @@ export async function readClaimScope(claimDir, read = readClaimJson) {
   const identity = await read(claimDir, 'device-identity.json');
   const fulfillment = await read(claimDir, 'fulfillment.json');
   const pos = await read(claimDir, 'pos-sync.json');
+  // Claims before 03.12.2026 have no branch.json; bindPosStream then names the point itself.
+  const branch = await read(claimDir, 'branch.json').catch((error) => {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  });
   const scope = {
     branchId: identity.branch_id,
     deviceId: identity.device_id,
@@ -99,11 +105,32 @@ export async function readClaimScope(claimDir, read = readClaimJson) {
     scope.posProducerId === scope.fulfillmentProducerId
   )
     throw new Error('Invalid claim scope');
+  if (branch) {
+    if (
+      branch.id !== scope.branchId ||
+      typeof branch.code !== 'string' ||
+      !/^[\w.-]{1,40}$/.test(branch.code) ||
+      typeof branch.name !== 'string' ||
+      branch.name.length < 1 ||
+      branch.name.length > 200
+    )
+      throw new Error('Invalid claim scope');
+    scope.branch = { code: branch.code, name: branch.name };
+  }
   return scope;
 }
 
 /** `pos` (module comment). `lib` is @pickchick/pos-order-sync. */
 export async function bindPosStream(pool, scope, lib) {
+  // A fresh point database has no branch yet (03.12.2026 monoblock: local_order_streams
+  // branch_id_fkey): its row comes from the claim, as the old installer's local draft made it.
+  const branch = scope.branch ?? { code: 'point', name: 'PickChick' };
+  await pool.query(
+    "INSERT INTO branch_config(id,code,name,timezone) VALUES($1,$2,$3,'Asia/Almaty') ON CONFLICT DO NOTHING",
+    [scope.branchId, branch.code, branch.name],
+  );
+  const present = (await pool.query('SELECT id FROM branch_config')).rows;
+  if (present.length !== 1 || present[0].id !== scope.branchId) throw new Error('BRANCH_CONFLICT');
   await pool.query(
     'INSERT INTO local_order_streams(branch_id,producer_id) VALUES($1,$2) ON CONFLICT(branch_id) DO NOTHING',
     [scope.branchId, scope.posProducerId],

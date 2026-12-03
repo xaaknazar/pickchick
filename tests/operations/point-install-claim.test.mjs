@@ -187,6 +187,12 @@ test('the files are new, private and in the formats the workers and ssh read', a
     );
     assert.deepEqual(JSON.parse(await readFile(join(dir, 'pos-sync.json'), 'utf8')), claim.posSync);
     assert.notEqual(claim.posSync.producer_id, claim.fulfillment.producer_id);
+    // The edge database gets the point's own row from this file (point-streams-db.mjs pos).
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'branch.json'), 'utf8')), {
+      id: branch,
+      code: 'ABAY',
+      name: 'Abay Plaza',
+    });
     assert.equal(
       JSON.parse(await readFile(join(dir, 'desk.json'), 'utf8')).code,
       '0123-4567-89ab-cdef-0123-4567-89ab-cdef',

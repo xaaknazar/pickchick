@@ -134,6 +134,11 @@ export function parseClaim(raw) {
       : null,
     branch: {
       id: identity.branch_id,
+      // The point's own row in the edge database (branch_config) is made from these.
+      code:
+        typeof raw.branch.code === 'string' && /^[\w.-]{1,40}$/.test(raw.branch.code)
+          ? raw.branch.code
+          : 'point',
       name: typeof raw.branch.name === 'string' ? raw.branch.name.slice(0, 120) : '',
     },
   };
@@ -205,6 +210,14 @@ export async function writeClaim(directory, claim) {
     ['fulfillment.json', JSON.stringify(claim.fulfillment) + '\n'],
     ['pos-sync.json', JSON.stringify(claim.posSync) + '\n'],
     ...(claim.desk ? [['desk.json', JSON.stringify(claim.desk) + '\n']] : []),
+    [
+      'branch.json',
+      JSON.stringify({
+        id: claim.branch.id,
+        code: claim.branch.code,
+        name: claim.branch.name || 'PickChick',
+      }) + '\n',
+    ],
   ];
   for (const [name, text] of files) {
     const handle = await open(join(directory, name), 'wx', 0o600);
