@@ -351,7 +351,7 @@ test('the register ships the install module and asks main for progress on its ch
   const builder = await readFile(desktopFile('electron-builder.yml'), 'utf8');
   assert.match(builder, /^\s*- point-kit\.mjs$/m);
   // The kit of the same commit travels inside the installer (windows-pos.yml lays it out).
-  assert.match(builder, /from: build\/point-kit\n\s+to: point-kit/);
+  assert.match(builder, /from: build\/point-kit\r?\n\s+to: point-kit/);
   const preload = await readFile(desktopFile('preload.cjs'), 'utf8');
   assert.match(preload, /operation: 'status'/);
   const view = await readFile(desktopFile('../pos/src/v2/install-view.js'), 'utf8');
