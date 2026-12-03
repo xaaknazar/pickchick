@@ -141,9 +141,11 @@ export function commandPermission(command: Data): string {
     case 'assembly_chart_save':
     case 'assembly_chart_delete':
       return 'charts.write';
-    // «Склад» (stage 3, 03.12.2026): a date before today also needs store_docs.write_past.
+    // «Склад» (stage 3, 03.12.2026): a date before today also needs store_docs.write_past;
+    // «Сформировать акт реализации» (store_sales_act_post) too for a day before today.
     case 'store_document_save':
     case 'store_document_state':
+    case 'store_sales_act_post':
       return 'store_docs.write';
     case 'revoke_device':
       return 'devices.write';
@@ -394,6 +396,11 @@ export class OperationsModel {
   branch = '';
   period = 'day';
   filters: ReportFilters = {};
+  /**
+   * The answer of the last command that went through (null before one, after a failure or a
+   * recovered request): «Сформировать акт реализации» shows its day, documents and warnings.
+   */
+  lastResult: unknown = null;
   private generation = 0;
   /** auditFixes of the last snapshot of this person and branch (survives a reload of the tab). */
   private known = false;
@@ -427,6 +434,7 @@ export class OperationsModel {
     this.pending = null;
     this.error = null;
     this.known = false;
+    this.lastResult = null;
   }
   async load(
     actor: string,
@@ -547,9 +555,14 @@ export class OperationsModel {
     this.error = null;
     this.changed();
     let success = false;
+    this.lastResult = null;
     try {
-      await this.api(`branches/${p.branch}/commands`, { method: 'POST', body: p.request });
+      const answer = await this.api(`branches/${p.branch}/commands`, {
+        method: 'POST',
+        body: p.request,
+      });
       if (generation !== this.generation) return false;
+      this.lastResult = answer ?? null;
       this.store.removeItem(this.key());
       this.pending = null;
       success = true;

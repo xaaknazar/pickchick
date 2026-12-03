@@ -372,6 +372,7 @@ const storeDocumentsPage = new StoreDocumentsPage({
   changed: () => softRender(),
   editable: () => storeDocumentsEditable(operations.data),
   execute: nomenclatureExecute,
+  lastResult: () => operations.lastResult,
   can: (permission) => operations.data !== null && permitted(operations.data, permission),
   rights: (permission) => rightsText(operations.data, permission),
 });
