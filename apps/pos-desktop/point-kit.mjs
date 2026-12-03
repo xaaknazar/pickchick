@@ -2,10 +2,11 @@
  * «Установить основную кассу», the install itself (owner 02.12.2026: the owner types the code,
  * everything else sets itself up). Main only. Steps:
  *
- *   1. the point kit of the current release: `point-kit.json` next to the desktop updates
- *      (runtime and installer scripts, both by SHA-256), plus Node, PostgreSQL and WinSW from their
- *      publishers at the versions the core installer pins (same SHA-256 as install-point-server.ps1);
- *      every file is downloaded into the desk's own folder and checked before anything runs;
+ *   1. the point kit of this build: `resources/point-kit/point-kit.json` (runtime and installer
+ *      scripts of the same commit, both by SHA-256, packed in by the Windows POS workflow), plus
+ *      Node, PostgreSQL and WinSW from their publishers at the versions the core installer pins
+ *      (same SHA-256 as install-point-server.ps1); every file is copied or downloaded into the
+ *      desk's own folder and checked before anything runs;
  *   2. one Windows permission prompt: an elevated Windows PowerShell runs the bootstrap below,
  *      passed whole as -EncodedCommand, so nothing from a user-writable folder runs elevated
  *      unchecked. The bootstrap copies the files into an administrators-only folder, checks every
@@ -59,7 +60,7 @@ export const KIT_ROOT = 'C:\\ProgramData\\PickChickPointKit';
 export const STATUS_FILE = KIT_ROOT + '\\out\\status.jsonl';
 export const DESK_FILE = KIT_ROOT + '\\out\\desk.json';
 
-/** The kit manifest of the feed; throws POINT_KIT_INVALID on any other shape. */
+/** The kit manifest of this build; throws POINT_KIT_INVALID on any other shape. */
 export function parseKitManifest(raw) {
   const fail = () => {
     throw new Error('POINT_KIT_INVALID');
@@ -82,21 +83,14 @@ export function parseKitManifest(raw) {
   };
 }
 
-/** Reads `<feed>point-kit.json` (the desktop updates folder). */
-export async function fetchKitManifest({ fetch: fetchImpl, feed }) {
-  let response;
+/** Reads `point-kit.json` of the kit shipped in this build (`directory`). */
+export async function readKitManifest({ readBytes, directory }) {
+  let bytes;
   try {
-    response = await fetchImpl(feed + 'point-kit.json', {
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20_000),
-    });
+    bytes = await readBytes(join(directory, 'point-kit.json'));
   } catch {
-    throw new Error('POINT_KIT_OFFLINE');
+    throw new Error('POINT_KIT_MISSING');
   }
-  if (response.status === 404) throw new Error('POINT_KIT_MISSING');
-  if (response.status !== 200) throw new Error('POINT_KIT_OFFLINE');
-  const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length > MAX_KIT_MANIFEST_BYTES) throw new Error('POINT_KIT_INVALID');
   let raw;
   try {
@@ -107,18 +101,21 @@ export async function fetchKitManifest({ fetch: fetchImpl, feed }) {
   return parseKitManifest(raw);
 }
 
-/** Every file of the kit: name in the staging folder, address, SHA-256, size limit. */
-export function kitFiles(kit, feed) {
+/**
+ * Every file of the kit: name in the staging folder, SHA-256, size limit, and where it comes from:
+ * `path` in this build's kit folder, or `url` of the publisher.
+ */
+export function kitFiles(kit, directory) {
   return [
     {
       name: kit.runtime.file,
-      url: feed + kit.runtime.file,
+      path: join(directory, kit.runtime.file),
       sha256: kit.runtime.sha256,
       maxBytes: kit.runtime.bytes,
     },
     {
       name: kit.scripts.file,
-      url: feed + kit.scripts.file,
+      path: join(directory, kit.scripts.file),
       sha256: kit.scripts.sha256,
       maxBytes: kit.scripts.bytes,
     },
@@ -138,8 +135,9 @@ async function hashFile(path) {
 }
 
 /**
- * One file into `directory`: kept when it is already there with its SHA-256, else downloaded to
- * a `.part` file, checked and renamed. `progress(bytes)` reports the bytes of this file so far.
+ * One file into `directory`: kept when it is already there with its SHA-256, else copied from
+ * `file.path` or downloaded from `file.url` to a `.part` file, checked and renamed.
+ * `progress(bytes)` reports the bytes of this file so far.
  */
 export async function downloadVerified({ fetch: fetchImpl, file, directory, progress = () => {} }) {
   const target = join(directory, file.name);
@@ -150,23 +148,36 @@ export async function downloadVerified({ fetch: fetchImpl, file, directory, prog
   }
   const partial = target + '.part';
   await fs.promises.rm(partial, { force: true });
-  let response;
-  try {
-    response = await fetchImpl(file.url, {
-      redirect: 'follow',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(45 * 60 * 1000),
-    });
-  } catch {
-    throw new Error('POINT_KIT_OFFLINE');
+  // A file of this build that cannot be read is missing from the build, not a network fault.
+  const unreadable = file.path ? 'POINT_KIT_MISSING' : 'POINT_KIT_OFFLINE';
+  let chunks;
+  if (file.path) {
+    try {
+      await fs.promises.access(file.path, fs.constants.R_OK);
+    } catch {
+      throw new Error('POINT_KIT_MISSING');
+    }
+    chunks = fs.createReadStream(file.path);
+  } else {
+    let response;
+    try {
+      response = await fetchImpl(file.url, {
+        redirect: 'follow',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(45 * 60 * 1000),
+      });
+    } catch {
+      throw new Error('POINT_KIT_OFFLINE');
+    }
+    if (response.status !== 200 || !response.body || !response.url.startsWith('https://'))
+      throw new Error('POINT_KIT_OFFLINE');
+    chunks = response.body;
   }
-  if (response.status !== 200 || !response.body || !response.url.startsWith('https://'))
-    throw new Error('POINT_KIT_OFFLINE');
   const hash = createHash('sha256');
   const out = await fs.promises.open(partial, 'wx');
   let bytes = 0;
   try {
-    for await (const chunk of response.body) {
+    for await (const chunk of chunks) {
       bytes += chunk.length;
       if (bytes > file.maxBytes) throw new Error('POINT_KIT_INVALID');
       hash.update(chunk);
@@ -177,7 +188,7 @@ export async function downloadVerified({ fetch: fetchImpl, file, directory, prog
   } catch (error) {
     await out.close();
     await fs.promises.rm(partial, { force: true });
-    throw error.message === 'POINT_KIT_INVALID' ? error : new Error('POINT_KIT_OFFLINE');
+    throw error.message === 'POINT_KIT_INVALID' ? error : new Error(unreadable);
   }
   await out.close();
   if (hash.digest('hex') !== file.sha256) {
@@ -373,8 +384,8 @@ export function parseDeskFile(text) {
 
 /** What the register shows for a state of the install. */
 export const POINT_KIT_STEPS = Object.freeze({
-  manifest: 'Проверяем версию сервера…',
-  download: 'Скачиваем файлы сервера…',
+  manifest: 'Проверяем файлы сервера…',
+  download: 'Готовим файлы сервера…',
   permission: 'Windows просит разрешение: нажмите «Да».',
   elevated: 'Проверяем файлы…',
   checked: 'Устанавливаем базу данных и сервер точки. Это займёт несколько минут.',
@@ -386,7 +397,7 @@ export const POINT_KIT_STEPS = Object.freeze({
 export const POINT_KIT_MESSAGES = Object.freeze({
   POINT_KIT_OFFLINE:
     'Не удалось скачать файлы сервера. Проверьте интернет и нажмите кнопку ещё раз.',
-  POINT_KIT_MISSING: 'Файлы сервера для этой версии ещё не опубликованы. Повторите позже.',
+  POINT_KIT_MISSING: 'В этой версии кассы нет файлов сервера. Обновите кассу и начните заново.',
   POINT_KIT_INVALID: 'Файлы сервера не прошли проверку. Нажмите кнопку ещё раз.',
   POINT_KIT_USER:
     'Не удалось определить пользователя Windows. Войдите в Windows обычным пользователем-администратором.',
@@ -409,7 +420,7 @@ const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export function createPointInstall({
   fetch: fetchImpl,
-  feed,
+  kitDirectory,
   origin,
   staging,
   whoami,
@@ -417,6 +428,7 @@ export function createPointInstall({
   link,
   download = downloadVerified,
   readText = (path) => fs.promises.readFile(path, 'utf8'),
+  readBytes = (path) => fs.promises.readFile(path),
   remove = (path) => fs.promises.rm(path, { force: true }),
   makeDirectory = (path) => fs.promises.mkdir(path, { recursive: true }),
   writeCode = (path, code) => fs.promises.writeFile(path, code, { mode: 0o600 }),
@@ -433,9 +445,9 @@ export function createPointInstall({
   };
   async function run(code, branchId) {
     set('manifest');
-    const kit = await fetchKitManifest({ fetch: fetchImpl, feed });
+    const kit = await readKitManifest({ readBytes, directory: kitDirectory });
     await makeDirectory(staging);
-    const files = kitFiles(kit, feed);
+    const files = kitFiles(kit, kitDirectory);
     for (const [index, file] of files.entries()) {
       set('download', { file: index + 1, files: files.length });
       await download({ fetch: fetchImpl, file, directory: staging });

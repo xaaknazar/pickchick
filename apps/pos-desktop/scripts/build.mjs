@@ -108,6 +108,32 @@ await copyFile(
   new URL('config.example.json', buildResources),
 );
 await copyFile(new URL('resources/installer.nsh', base), new URL('installer.nsh', buildResources));
+// «Установить основную кассу»: the point kit of this same commit (scripts/build-point-kit.py),
+// laid out by windows-pos.yml before packaging. Without it the build still packages and the
+// install says the kit is missing; with it every file must match its manifest and this commit.
+const pointKit = new URL('point-kit/', buildResources);
+await mkdir(pointKit, { recursive: true });
+let pointKitRecord = null;
+const pointKitManifest = await readFile(new URL('point-kit.json', pointKit), 'utf8').catch(
+  () => null,
+);
+if (pointKitManifest !== null) {
+  const kit = JSON.parse(pointKitManifest);
+  if (process.argv.includes('--release') && kit.source_commit !== sourceCommit)
+    throw new Error('The point kit was built from another commit.');
+  pointKitRecord = { source_commit: kit.source_commit, files: {} };
+  for (const part of [kit.runtime, kit.scripts]) {
+    const data = await readFile(new URL(part.file, pointKit));
+    const digest = createHash('sha256').update(data).digest('hex');
+    if (data.byteLength !== part.bytes || digest !== part.sha256)
+      throw new Error('A point kit file differs from its manifest: ' + part.file);
+    pointKitRecord.files[part.file] = { bytes: part.bytes, sha256: digest };
+  }
+  pointKitRecord.files['point-kit.json'] = {
+    bytes: Buffer.byteLength(pointKitManifest),
+    sha256: createHash('sha256').update(pointKitManifest).digest('hex'),
+  };
+}
 for (const name of ['app', 'model', 'api', 'types', 'auth-view', 'order-view']) {
   const text = await readFile(new URL(`${name}.ts`, source), 'utf8');
   const compiled = ts.transpileModule(text, {
@@ -158,7 +184,15 @@ for (const name of [
 await writeFile(
   new URL('asset-manifest.json', output),
   JSON.stringify(
-    { schemaVersion: 1, source: 'apps/pos/src', sourceCommit, sourceDirty: dirty, inputs, files },
+    {
+      schemaVersion: 1,
+      source: 'apps/pos/src',
+      sourceCommit,
+      sourceDirty: dirty,
+      inputs,
+      files,
+      pointKit: pointKitRecord,
+    },
     null,
     2,
   ) + '\n',

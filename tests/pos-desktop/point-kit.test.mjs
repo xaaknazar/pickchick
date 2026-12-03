@@ -3,7 +3,7 @@
 // the staging file, and this desk links to its own server once the server hands it the code.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -28,6 +28,7 @@ const {
   parseStatus,
   parseWhoami,
   psQuote,
+  readKitManifest,
 } = kitModule;
 
 const commit = 'abcdef0'.padEnd(40, '1');
@@ -41,7 +42,7 @@ const manifest = (over = {}) => ({
 });
 const branchId = '11111111-1111-4111-8111-111111111111';
 const origin = 'https://api.pickchick.kz';
-const feed = origin + '/desktop-updates/';
+const kitDirectory = join('resources', 'point-kit');
 const sid = 'S-1-5-21-1004336348-1177238915-682003330-1001';
 const staging = 'C:\\Users\\Kassa\\AppData\\Roaming\\PickChickPOS\\point-kit';
 
@@ -62,17 +63,44 @@ test('the kit manifest names this release only; anything else is refused', () =>
     [],
   ])
     assert.throws(() => parseKitManifest(broken), /POINT_KIT_INVALID/);
-  // Publishers' files come from the pins of install-point-server.ps1, never from the feed.
-  const files = kitFiles(kit, feed);
+  // The runtime and scripts come with this build; publishers' files from the pins of
+  // install-point-server.ps1.
+  const files = kitFiles(kit, kitDirectory);
   assert.deepEqual(
-    files.map((f) => f.url),
+    files.map((f) => f.path ?? f.url),
     [
-      feed + 'point-runtime-abcdef0.zip',
-      feed + 'point-scripts-abcdef0.zip',
+      join(kitDirectory, 'point-runtime-abcdef0.zip'),
+      join(kitDirectory, 'point-scripts-abcdef0.zip'),
       PINNED.node.url,
       PINNED.postgres.url,
       PINNED.winsw.url,
     ],
+  );
+});
+
+test('the kit manifest of this build: missing and broken files are told apart', async () => {
+  const read = (text) => async () => Buffer.from(text);
+  const kit = await readKitManifest({
+    readBytes: read(JSON.stringify(manifest())),
+    directory: '.',
+  });
+  assert.equal(kit.sourceCommit, commit);
+  await assert.rejects(
+    readKitManifest({
+      readBytes: async () => {
+        throw new Error('ENOENT');
+      },
+      directory: '.',
+    }),
+    /POINT_KIT_MISSING/,
+  );
+  await assert.rejects(
+    readKitManifest({ readBytes: read('{'), directory: '.' }),
+    /POINT_KIT_INVALID/,
+  );
+  await assert.rejects(
+    readKitManifest({ readBytes: read(' '.repeat(5000)), directory: '.' }),
+    /POINT_KIT_INVALID/,
   );
 });
 
@@ -176,6 +204,33 @@ test('download: kept when already checked, refused on a wrong hash or an oversiz
       }),
       /POINT_KIT_OFFLINE/,
     );
+    // A file of this build is copied and checked the same way; an absent one is "missing".
+    const local = join(directory, 'source.zip');
+    await writeFile(local, body);
+    const copied = await downloadVerified({
+      file: { name: 'e.zip', path: local, sha256: sha(body), maxBytes: 100 },
+      directory,
+    });
+    assert.equal(await readFile(copied, 'utf8'), body);
+    await assert.rejects(
+      downloadVerified({
+        file: {
+          name: 'f.zip',
+          path: join(directory, 'absent.zip'),
+          sha256: sha(body),
+          maxBytes: 100,
+        },
+        directory,
+      }),
+      /POINT_KIT_MISSING/,
+    );
+    await assert.rejects(
+      downloadVerified({
+        file: { name: 'g.zip', path: local, sha256: 'c'.repeat(64), maxBytes: 100 },
+        directory,
+      }),
+      /POINT_KIT_INVALID/,
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -192,8 +247,11 @@ async function runInstall({ lines, desk, linkFailures = 0, elevateCode = 0 }) {
   const removed = [];
   const written = [];
   const job = createPointInstall({
-    fetch: async () => new Response(JSON.stringify(manifest()), { status: 200 }),
-    feed,
+    fetch: async () => {
+      throw new Error('no network in this test');
+    },
+    kitDirectory,
+    readBytes: async () => Buffer.from(JSON.stringify(manifest())),
     origin,
     staging,
     makeDirectory: async () => {},
@@ -292,6 +350,8 @@ test('install: a refused permission, a failed claim and a missing desk code are 
 test('the register ships the install module and asks main for progress on its channel', async () => {
   const builder = await readFile(desktopFile('electron-builder.yml'), 'utf8');
   assert.match(builder, /^\s*- point-kit\.mjs$/m);
+  // The kit of the same commit travels inside the installer (windows-pos.yml lays it out).
+  assert.match(builder, /from: build\/point-kit\n\s+to: point-kit/);
   const preload = await readFile(desktopFile('preload.cjs'), 'utf8');
   assert.match(preload, /operation: 'status'/);
   const view = await readFile(desktopFile('../pos/src/v2/install-view.js'), 'utf8');

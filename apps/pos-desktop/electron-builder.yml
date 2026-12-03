@@ -39,6 +39,8 @@ files:
 extraResources:
   - from: build/config.example.json
     to: config.example.json
+  - from: build/point-kit
+    to: point-kit
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false

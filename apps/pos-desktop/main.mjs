@@ -481,7 +481,8 @@ else {
         installFeed && installOrigin && process.platform === 'win32'
           ? createPointInstall({
               fetch: (url, init) => net.fetch(url, init),
-              feed: installFeed,
+              // The kit of this very build (electron-builder extraResources, windows-pos.yml).
+              kitDirectory: join(process.resourcesPath, 'point-kit'),
               origin: installOrigin,
               staging: join(profile, 'point-kit'),
               whoami: () =>

@@ -174,12 +174,14 @@ fulfillment`: станции «Приготовление» и «Сборка и
 Владелец вводит код из бэк-офиса на экране «Установка основной кассы» и нажимает «Сделать этот
 компьютер сервером точки». Дальше всё делает `apps/pos-desktop/point-kit.mjs`:
 
-1. `point-kit.json` из папки обновлений (`https://api.pickchick.kz/desktop-updates/`, формат
-   `pickchick-point-kit-v1`, собирает `scripts/build-point-kit.py`): пакет сервера
-   `point-runtime-<sha7>.zip` и скрипты `point-scripts-<sha7>.zip` (все `*.ps1` и `*.mjs` из
-   `infra/windows`) по SHA-256 и размеру; Node, PostgreSQL и WinSW касса качает у их издателей и
-   проверяет теми же SHA-256, что закреплены в `install-point-server.ps1`. Всё ложится в папку
-   кассы (`%APPDATA%\PickChickPOS\point-kit`), уже проверенный файл повторно не качается;
+1. `point-kit.json` внутри установщика кассы (`resources\point-kit`, формат
+   `pickchick-point-kit-v1`, собирает `scripts/build-point-kit.py` из того же коммита, что и касса;
+   задание «Point kit of this commit» в `windows-pos.yml`, сборка проверяет каждый файл и коммит):
+   пакет сервера `point-runtime-<sha7>.zip` (около 8 МБ) и скрипты `point-scripts-<sha7>.zip` (все
+   `*.ps1` и `*.mjs` из `infra/windows`) по SHA-256 и размеру. Канал обновлений не меняется: касса
+   новой версии сама приносит сервер своей версии. Node, PostgreSQL и WinSW касса качает у их
+   издателей и проверяет теми же SHA-256, что закреплены в `install-point-server.ps1`. Всё ложится в
+   папку кассы (`%APPDATA%\PickChickPOS\point-kit`), уже проверенный файл повторно не берётся;
 2. код записывается в `code.txt` этой папки (не в командную строку), Windows один раз просит
    разрешение: повышенный Windows PowerShell получает весь загрузчик через `-EncodedCommand`,
    поэтому из папки пользователя с правами администратора ничего не запускается без проверки.
@@ -197,8 +199,12 @@ fulfillment`: станции «Приготовление» и «Сборка и
 загрузчик на чистой Windows: ядро ставится, служба Edge отвечает, остановка на коде (облако в тесте
 недоступно) с кодом `CLAIM_*`, код не остаётся в папке кассы.
 
-Для выпуска: опубликовать три файла `build-point-kit.py` рядом с обновлениями кассы (с согласия
-владельца, вместе с включением `/v1/point-install/*` в облаке).
+Для выпуска (с согласия владельца, 03.12): облако 087 и права (`infra/staging/point-install-owner.mjs`
+`inspect-087`, `deploy-087`, `grants on|off`), API с флагом и туннелем
+(`infra/staging/point-install-compose.py` от действующего compose), маршруты кассы в публичном шлюзе
+(`infra/public-staging/point-install-gateway.py`, блок `infra/domains/point-install.Caddyfile`),
+кабинет, касса этой версии в канале обновлений. Ключи туннеля (`install-point-tunnel-keys.sh`) - от
+root в консоли хостинга.
 
 ## Установщик
 
