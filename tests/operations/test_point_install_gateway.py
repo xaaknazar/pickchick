@@ -39,5 +39,32 @@ class GatewayTests(unittest.TestCase):
             g.compose_candidate(old, '/new/config', '/new/public')
 
 
+class LegalPageAddressTests(unittest.TestCase):
+    """The gateway serves legal pages only without .html (/legal/offer since 22.11.2026)."""
+
+    def test_legal_pages_are_checked_at_their_served_address(self):
+        import hashlib
+        import io
+        from unittest import mock
+        seen = []
+
+        class Response(io.BytesIO):
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(request, timeout):
+            seen.append(request.full_url.removeprefix(g.r.ORIGIN))
+            return Response(b'page')
+
+        digest = hashlib.sha256(b'page').hexdigest()
+        with mock.patch.object(g.r.urllib.request, 'urlopen', urlopen):
+            for name in ('legal/terms.html', 'legal/privacy.html', 'legal/offer.html', 'operations/index.html'):
+                g.r.verify_public_asset((name, digest))
+        self.assertEqual(seen, ['/legal/terms', '/legal/privacy', '/legal/offer', '/kiosk'])
+
+
 if __name__ == '__main__':
     unittest.main()
