@@ -165,6 +165,7 @@ export async function migrateMenuDishes(client, directory) {
     '084 is not applied',
   );
   guard(!rows.some((r) => r.version === MIGRATION_086), 'Already deployed');
+  // Later migrations (087 point install, 02.12) are their own tools' business, not 086's.
   const pending = files.filter((f) => f <= MIGRATION_086 && !rows.some((r) => r.version === f));
   guard(
     pending.at(-1) === MIGRATION_086 &&
