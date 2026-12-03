@@ -6,7 +6,7 @@ iiko). Документы: приходная и расходная наклад
 удаление; номер по виду документа; любая дата и время, прошлые даты - право
 `store_docs.write_past` (управляющий). Остатки и средняя себестоимость пересчитываются из
 проведённых документов по порядку, правка задним числом перепроводит последующие, минус
-допускается. Миграция 089, путь `ops/nomenclature?store=…`, команды `store_document_save` и
+допускается. Миграция 090, путь `ops/nomenclature?store=…`, команды `store_document_save` и
 `store_document_state`, права через `nomenclature-owner.mjs grants write`, склады -
 `store-documents-owner.mjs stores`. Кабинет: «Номенклатура» → «Склад» (документы, редактор, остатки). Тесты: PostgreSQL, кабинет, браузер 390.
 [backoffice-store-documents.md](operations/backoffice-store-documents.md).

@@ -66,7 +66,7 @@ export type StoreDocumentsCallbacks = {
   document: (id: string) => Promise<{ stores: Store[]; document: StoreDocument }>;
   scope: () => string;
   changed: () => void;
-  /** The server reports store_documents_edit (the API role may write the 089 relations). */
+  /** The server reports store_documents_edit (the API role may write the 090 relations). */
   editable: () => boolean;
   execute: (command: Record<string, unknown>, reason: string) => Promise<unknown>;
   can: (permission: string) => boolean;

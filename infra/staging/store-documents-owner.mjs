@@ -1,18 +1,18 @@
 /**
  * «Склад как в iiko» (owner 03.12.2026; docs/operations/backoffice-store-documents.md): the
- * guarded owner steps of cloud 089.
+ * guarded owner steps of cloud 090.
  *
- *   node infra/staging/store-documents-owner.mjs inspect-089
- *   node infra/staging/store-documents-owner.mjs deploy-089
+ *   node infra/staging/store-documents-owner.mjs inspect-090
+ *   node infra/staging/store-documents-owner.mjs deploy-090
  *   node infra/staging/store-documents-owner.mjs stores --branch <uuid> [--default <store uuid>]
  *   node infra/staging/store-documents-owner.mjs stores --branch <uuid> [--default <uuid>] --apply
  *
  * Run inside the candidate API image as the cloud owner (CLOUD_DATABASE_URL of pickchick_owner on
  * pickchick_cloud), in ONE transaction each.
- * - deploy-089: every applied migration must match its file byte for byte, 084 must be applied and
- *   nothing but 089 and the tolerated 078 may be pending (later files are not looked at); then 089
+ * - deploy-090: every applied migration must match its file byte for byte, 084 must be applied and
+ *   nothing but 090 and the tolerated 078 may be pending (later files are not looked at); then 090
  *   with its ledger row. The grants ride `nomenclature-owner.mjs grants on|write|off` (run it
- *   after). inspect-089 does the same and rolls back.
+ *   after). inspect-090 does the same and rolls back.
  * - stores: the stores of the branch = the iiko stores (bo_nomenclature_refs kind store, imported
  *   with the nomenclature) of the branch's department (the only live department of the
  *   organization, or the one named like the branch). The default store is --default, otherwise
@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { TOLERATED_PENDING } from './nomenclature-owner.mjs';
 
-export const MIGRATION_089 = '089_cloud_backoffice_store_documents.sql';
+export const MIGRATION_090 = '090_cloud_backoffice_store_documents.sql';
 const NOMENCLATURE_084 = '084_cloud_backoffice_nomenclature.sql';
 export class StoreDocumentsGuardError extends Error {}
 const guard = (value, message) => {
@@ -35,8 +35,8 @@ const guard = (value, message) => {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * Ledger-exact migrate() for 089 on the owner's open transaction: every applied file byte for
- * byte, 084 applied, pending up to 089 only 089 and the tolerated 078.
+ * Ledger-exact migrate() for 090 on the owner's open transaction: every applied file byte for
+ * byte, 084 applied, pending up to 090 only 090 and the tolerated 078.
  */
 export async function migrateStoreDocuments(client, directory) {
   const files = (await readdir(directory)).filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n)).sort();
@@ -51,21 +51,21 @@ export async function migrateStoreDocuments(client, directory) {
     rows.some((r) => r.version === NOMENCLATURE_084),
     '084 is not applied',
   );
-  guard(!rows.some((r) => r.version === MIGRATION_089), 'Already deployed');
-  const pending = files.filter((f) => f <= MIGRATION_089 && !rows.some((r) => r.version === f));
+  guard(!rows.some((r) => r.version === MIGRATION_090), 'Already deployed');
+  const pending = files.filter((f) => f <= MIGRATION_090 && !rows.some((r) => r.version === f));
   guard(
-    pending.at(-1) === MIGRATION_089 &&
+    pending.at(-1) === MIGRATION_090 &&
       pending.slice(0, -1).every((f) => TOLERATED_PENDING.includes(f)),
     'Unexpected pending migrations',
   );
-  const sql = await source(MIGRATION_089);
+  const sql = await source(MIGRATION_090);
   await client.query(sql);
   await client.query('INSERT INTO schema_migrations(version,checksum,scope) VALUES($1,$2,$3)', [
-    MIGRATION_089,
+    MIGRATION_090,
     sha(sql),
     'cloud',
   ]);
-  return [MIGRATION_089];
+  return [MIGRATION_090];
 }
 
 /** The stores of the branch's department (module comment); pure over the read rows. */
@@ -147,7 +147,7 @@ function parseArguments(argv) {
     const at = rest.indexOf(name);
     return at >= 0 ? rest[at + 1] : undefined;
   };
-  if (command === 'inspect-089' || command === 'deploy-089') {
+  if (command === 'inspect-090' || command === 'deploy-090') {
     guard(rest.length === 0, `${command} takes no arguments`);
     return { command };
   }
@@ -190,11 +190,11 @@ async function main(argv) {
     else {
       const directory = fileURLToPath(new URL('../../db/cloud/migrations/', import.meta.url));
       result = {
-        inspect: args.command === 'inspect-089',
+        inspect: args.command === 'inspect-090',
         applied: await migrateStoreDocuments(c, directory),
       };
     }
-    await c.query(args.command === 'inspect-089' ? 'ROLLBACK' : 'COMMIT');
+    await c.query(args.command === 'inspect-090' ? 'ROLLBACK' : 'COMMIT');
     console.log(JSON.stringify(result));
   } catch (e) {
     await c.query('ROLLBACK').catch(() => {});

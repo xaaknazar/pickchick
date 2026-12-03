@@ -1,4 +1,4 @@
-// «Склад как в iiko» (owner 03.12.2026, cloud 089): stock documents on the nomenclature by the
+// «Склад как в iiko» (owner 03.12.2026, cloud 090): stock documents on the nomenclature by the
 // iiko stores, replayed into balances and average costs. Pure replay rules, then PostgreSQL with
 // the synthetic iiko export.
 import test from 'node:test';

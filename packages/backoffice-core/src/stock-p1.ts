@@ -193,7 +193,7 @@ export const P1Command = z.discriminatedUnion('type', [
   MenuDishLinksConfirmCommand,
   // «Добавить в меню»: the catalog draft itself is saved by the catalog editor's own route.
   MenuDishDraftLinkCommand,
-  // «Склад как в iiko» (store-documents.ts, cloud 089): BACKOFFICE_CALCULATOR_ENABLED.
+  // «Склад как в iiko» (store-documents.ts, cloud 090): BACKOFFICE_CALCULATOR_ENABLED.
   StoreDocumentSaveCommand,
   StoreDocumentStateCommand,
 ]);

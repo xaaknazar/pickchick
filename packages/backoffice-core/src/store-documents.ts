@@ -5,7 +5,7 @@ import { decimalText, nomenclatureReady, scaled } from './nomenclature.js';
 import { almatyDay } from './nomenclature-edit.js';
 
 /**
- * «Склад как в iiko» (owner 02.12.2026 and 03.12.2026, stage 3; cloud 089,
+ * «Склад как в iiko» (owner 02.12.2026 and 03.12.2026, stage 3; cloud 090,
  * docs/operations/backoffice-store-documents.md). The stock is kept on the nomenclature of 084
  * by the iiko stores of the branch, with the documents of iiko and their states: new (не
  * проведён), processed (проведён), deleted (удалён). Nothing is stored about balances: the
@@ -74,7 +74,7 @@ export const STORE_RELATIONS = [
   'bo_store_document_numbers',
 ];
 
-/** 089 is installed and readable by this role (and 084, whose items the lines are). */
+/** 090 is installed and readable by this role (and 084, whose items the lines are). */
 export async function storeDocumentsReady(db: Db) {
   if (!(await nomenclatureReady(db))) return false;
   const r = await db.query<{ ok: boolean }>(

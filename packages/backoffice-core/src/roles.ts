@@ -107,8 +107,8 @@ export const BACKOFFICE_P1_PERMISSIONS = [
   'charts.write',
   'charts.write_past',
   /**
-   * «Склад как в iiko» (store-documents.ts, cloud 089, owner 03.12.2026), while
-   * BACKOFFICE_CALCULATOR_ENABLED is on and the API role may write the 089 relations: create,
+   * «Склад как в iiko» (store-documents.ts, cloud 090, owner 03.12.2026), while
+   * BACKOFFICE_CALCULATOR_ENABLED is on and the API role may write the 090 relations: create,
    * edit, post, unpost and delete stock documents from today on; a document dated before today
    * (iiko: работа с документами в закрытом/прошлом периоде).
    */

@@ -666,7 +666,7 @@ export class Backoffice {
         this.options.calculatorEnabled === true &&
         (await nomenclatureReady(db)) &&
         (await nomenclatureWritable(db));
-      // «Склад как в iiko» (03.12, cloud 089): read with 084 and 089, edit with the write rights.
+      // «Склад как в iiko» (03.12, cloud 090): read with 084 and 090, edit with the write rights.
       const storeDocs = this.options.calculatorEnabled === true && (await storeDocumentsReady(db));
       const storeDocsEdit = storeDocs && (await storeDocumentsWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
@@ -869,7 +869,7 @@ export class Backoffice {
                   : {}),
               }
             : {}),
-          // «Склад как в iiko» (03.12, cloud 089): read with 084 and 089, edit with write rights.
+          // «Склад как в iiko» (03.12, cloud 090): read with 084 and 090, edit with write rights.
           ...(storeDocs
             ? { store_documents: true, ...(storeDocsEdit ? { store_documents_edit: true } : {}) }
             : {}),
@@ -925,7 +925,7 @@ export class Backoffice {
         }
         // «Акт реализации» (02.12, stage 3): `{realization: date}`, read only (realization.ts).
         if (isRealizationQuery(input)) return readRealization(db, branch, input, new Date());
-        // «Склад как в iiko» (03.12, stage 3, cloud 089): `{store: …}` (store-documents.ts).
+        // «Склад как в iiko» (03.12, stage 3, cloud 090): `{store: …}` (store-documents.ts).
         if (isStoreQuery(input)) return readStore(db, branch, input, new Date());
         return readNomenclature(db, branch, input, new Date());
       }
@@ -1424,7 +1424,7 @@ export class Backoffice {
           before = done.before;
           entity = done.entity;
         } else if (c.type === 'store_document_save' || c.type === 'store_document_state') {
-          // «Склад как в iiko» (store-documents.ts, owner 03.12.2026): 084 and 089 with the write
+          // «Склад как в iiko» (store-documents.ts, owner 03.12.2026): 084 and 090 with the write
           // rights of the owner tool; a document dated before today needs its own right.
           if (!(await storeDocumentsReady(db)) || !(await storeDocumentsWritable(db)))
             throw new ErrorCode('NOT_READY');

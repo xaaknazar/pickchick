@@ -22,7 +22,7 @@
 - Остатки по складу на любую дату и время; минус допускается.
 - Себестоимость списания = средняя по складу на момент документа.
 
-## Данные (cloud 089)
+## Данные (cloud 090)
 
 - `bo_stores`: склады точки (`id` = iiko, `branch_id`, `name`, `is_default`, `deleted`).
 - `bo_store_documents`: шапка (`document_type`, `number`, `date_at`, `status`,
@@ -76,7 +76,7 @@
   переработки и разницы инвентаризации); `book_amount` — расчётный остаток для
   инвентаризации на её дату.
 
-Возможности в GET branches/:id `capabilities`: `store_documents: true` (чтение, есть 089 и
+Возможности в GET branches/:id `capabilities`: `store_documents: true` (чтение, есть 090 и
 права чтения), `store_documents_edit: true` (есть права записи у роли API).
 
 ## Команды (POST .../commands, общий конверт P1)
@@ -95,6 +95,6 @@ lines:[{item_id, amount, sum_minor|null, actual_amount|null, direction|null}], p
 
 ## Установка
 
-Владелец: `infra/staging/store-documents-owner.mjs inspect-089`, `deploy-089`, затем
+Владелец: `infra/staging/store-documents-owner.mjs inspect-090`, `deploy-090`, затем
 `grants write`, затем `stores --branch <id>` (склады из выгрузки iiko). Флаг тот же,
 что у номенклатуры (BACKOFFICE_CALCULATOR_ENABLED).
