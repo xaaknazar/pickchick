@@ -15,6 +15,8 @@ on:
       - '.node-version'
       - '.github/workflows/windows-pos.yml'
       - 'infra/windows/**'
+      - 'scripts/build-point-kit.py'
+      - 'scripts/build-windows-edge-runtime.py'
       - 'tests/operations/test_windows_stage2_release.py'
       - 'tests/operations/test_windows_queue_recovery_release.py'
       - 'tests/operations/test_windows_head_runtime_release.py'
@@ -37,6 +39,8 @@ on:
       - '.node-version'
       - '.github/workflows/windows-pos.yml'
       - 'infra/windows/**'
+      - 'scripts/build-point-kit.py'
+      - 'scripts/build-windows-edge-runtime.py'
       - 'tests/operations/test_windows_stage2_release.py'
       - 'tests/operations/test_windows_queue_recovery_release.py'
       - 'tests/operations/test_windows_head_runtime_release.py'
@@ -55,6 +59,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-pos-${{ github.ref }}
@@ -96,8 +101,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/operations/test_windows_webkassa_edge.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  point_kit:
+    # «Установить основную кассу»: the point server runtime and installer scripts of this same
+    # commit travel inside the POS installer (apps/pos-desktop/point-kit.mjs).
+    name: Point kit of this commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned package manager
+        run: npm install --global pnpm@11.19.0
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build the runtime and the point kit
+        run: |
+          python3 scripts/build-windows-edge-runtime.py --output "$RUNNER_TEMP/edge-runtime"
+          python3 scripts/build-point-kit.py --runtime "$RUNNER_TEMP/edge-runtime.zip" --source-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/point-kit"
+          ls -l "$RUNNER_TEMP/point-kit"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pickchick-point-kit-${{ github.sha }}
+          path: ${{ runner.temp }}/point-kit/
+          if-no-files-found: error
+          retention-days: 14
+
   package:
     name: Package installed Windows x64 POS
+    needs: point_kit
     runs-on: windows-2022
     timeout-minutes: 20
     defaults:
@@ -118,11 +154,23 @@ jobs:
       - name: Typecheck renderer and desktop entry points
         run: npm run typecheck
       - name: Verify restricted local protocol, durable journal and receipt printing
-        run: node --test ../../tests/pos-desktop/protocol.test.mjs ../../tests/pos-desktop/journal.test.mjs ../../tests/pos-desktop/printer.test.mjs ../../tests/pos-desktop/fiscal-branded.test.mjs ../../tests/pos-desktop/customer-display.test.mjs ../../tests/pos-desktop/pairing.test.mjs
+        run: node --test ../../tests/pos-desktop/protocol.test.mjs ../../tests/pos-desktop/journal.test.mjs ../../tests/pos-desktop/printer.test.mjs ../../tests/pos-desktop/fiscal-branded.test.mjs ../../tests/pos-desktop/customer-display.test.mjs ../../tests/pos-desktop/pairing.test.mjs ../../tests/pos-desktop/point-install.test.mjs ../../tests/pos-desktop/point-kit.test.mjs
+      - name: Fetch the point kit of this run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} --repo ${{ github.repository }} -n pickchick-point-kit-${{ github.sha }} -D build/point-kit
       - name: Package clean source for Windows x64
         run: npm run dist:win
       - name: Verify packaged source, AMD64 executable and security fuses
         run: npm run verify:win
+      - name: The installer carries the point kit of this commit
+        shell: pwsh
+        run: |
+          $manifest = Get-Content renderer/asset-manifest.json -Raw | ConvertFrom-Json
+          if (-not $manifest.pointKit) { throw 'The point kit is not in this build' }
+          $kit = Get-Content release/win-unpacked/resources/point-kit/point-kit.json -Raw | ConvertFrom-Json
+          if ($kit.source_commit -ne (git rev-parse HEAD)) { throw 'The point kit is of another commit' }
       - name: Record executable hashes
         shell: pwsh
         run: |

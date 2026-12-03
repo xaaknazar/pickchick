@@ -1,8 +1,9 @@
 import { DeviceAccessView } from './DeviceAccessView.js';
 import { DevicesModel } from '../devices-model.js';
+import { PointInstallModel } from '../point-install-model.js';
 import { surface, rows, branch, actor } from '../../../operations-storybook/surface.mjs';
 export default { title: 'Backoffice/Devices' };
-function render(role = 'manager', showCode = false, kiosk = false, desk = false) {
+function render(role = 'manager', showCode = false, kiosk = false, desk = false, point = false) {
   return surface('backoffice', (root) => {
     const css = globalThis.document.createElement('link');
     css.rel = 'stylesheet';
@@ -102,7 +103,7 @@ function render(role = 'manager', showCode = false, kiosk = false, desk = false)
         device_id: desk ? '00000000-0000-4000-8000-000000000011' : rows[3].id,
         code: 'abcd-abcd-abcd-abcd-abcd-abcd-abcd-abcd',
         expires_at: '2099-01-01T00:00:00Z',
-        ...(desk ? { purpose: 'pos' } : {}),
+        ...(desk ? { purpose: 'pos', short_code: '4827' } : {}),
       };
     if (kiosk)
       model.kiosk = {
@@ -111,7 +112,28 @@ function render(role = 'manager', showCode = false, kiosk = false, desk = false)
         password: 'abcd2345efgh6789',
         expires_at: '2099-01-01T00:00:00Z',
       };
-    const view = new DeviceAccessView(model);
+    // «Установить основную кассу»: offered by the server, one code issued and one used before.
+    let install = null;
+    if (point) {
+      install = new PointInstallModel(
+        async () => ({ codes: [] }),
+        () => {},
+      );
+      install.actor = actor;
+      install.branch = branch;
+      install.available = true;
+      install.codes = [
+        {
+          id: '00000000-0000-4000-8000-000000000012',
+          created_at: now,
+          expires_at: '2099-01-01T00:00:00Z',
+          state: 'waiting',
+          computer_name: null,
+        },
+      ];
+      install.issued = { code: '4827', expires_at: '2099-01-01T00:00:00Z' };
+    }
+    const view = new DeviceAccessView(model, install);
     view.render(root);
   });
 }
@@ -120,3 +142,4 @@ export const Analyst = { render: () => render('analyst') };
 export const OneTimeCode = { render: () => render('manager', true) };
 export const KioskPairing = { render: () => render('manager', false, true) };
 export const DeskCode = { render: () => render('manager', true, false, true) };
+export const PointCode = { render: () => render('manager', false, false, false, true) };

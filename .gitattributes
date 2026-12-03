@@ -1,3 +1,5 @@
 # Pinned by SHA-256 (backup ledger, guarded upgrade tools, runtime manifest): never CRLF on a
 # Windows checkout, or the pinned bytes differ (Windows POS CI 43733153883, 15.11.2026).
 db/edge/migrations/*.sql text eol=lf
+infra/windows/*.cmd text eol=crlf
+infra/windows/move-kit-readme.txt text eol=crlf

@@ -72,6 +72,8 @@ const expectedInputs = [
     'customer-display.mjs',
     'customer-preload.cjs',
     'lan-pairing.mjs',
+    'point-install.mjs',
+    'point-kit.mjs',
     'package.json',
     'package-lock.json',
     'electron-builder.yml',
@@ -117,6 +119,8 @@ assert.deepEqual(
     '/customer-display.mjs',
     '/customer-preload.cjs',
     '/lan-pairing.mjs',
+    '/point-install.mjs',
+    '/point-kit.mjs',
     '/package.json',
     '/renderer',
     '/renderer/asset-manifest.json',
@@ -145,6 +149,8 @@ for (const name of [
   'customer-display.mjs',
   'customer-preload.cjs',
   'lan-pairing.mjs',
+  'point-install.mjs',
+  'point-kit.mjs',
 ])
   assert.equal(
     hash(readEntry(name)),
@@ -162,6 +168,14 @@ assert.equal(
   hash(config),
   manifest.inputs['apps/pos-desktop/resources/config.example.json'].sha256,
 );
+// The point kit inside the installer is the one the build recorded, file by file.
+if (manifest.pointKit) {
+  assert.equal(manifest.pointKit.source_commit, manifest.sourceCommit, 'Point kit commit differs');
+  for (const [name, record] of Object.entries(manifest.pointKit.files)) {
+    const data = await readFile(new URL(`release/win-unpacked/resources/point-kit/${name}`, base));
+    assert.equal(hash(data), record.sha256, `Point kit file differs: ${name}`);
+  }
+}
 const artifacts = {};
 for (const path of [
   `release/PickChick-POS-Setup-${pkg.version}-x64.exe`,

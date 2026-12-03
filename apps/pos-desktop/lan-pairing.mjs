@@ -368,7 +368,7 @@ export class PairingError extends Error {
 }
 /** Plain Russian for the cashier, one per PairingError code. */
 export const PAIRING_MESSAGES = Object.freeze({
-  INVALID_CODE: 'Проверьте код: 32 знака, цифры и латинские буквы от a до f',
+  INVALID_CODE: 'Проверьте код: 4 цифры из бэк-офиса или длинный код из 32 знаков',
   CODE_REJECTED: 'Код не подошёл или устарел. Попросите новый код в бэк-офисе',
   NOT_FOUND: 'Сервер точки не найден в сети. Проверьте, что моноблок в той же сети, что и сервер',
   NO_NETWORK: 'Моноблок не подключён к сети точки. Проверьте кабель или Wi-Fi',
@@ -402,10 +402,15 @@ function usableCertificate(der, now) {
  * Finds the point's gateway that knows `code` and pairs this desk with it. Resolves with the
  * trusted server and the desk terminal; rejects with a PairingError. The key itself is not an
  * argument: only its SHA-256 is sent.
+ *
+ * `hosts`: where to look instead of the subnet scan. ['127.0.0.1'] is the desk on the point
+ * server itself («Установить основную кассу»): the scan never tries the monoblock's own
+ * addresses, and 127.0.0.1 keeps working when the router hands the server another address.
  */
 export async function pairDesk({
   code,
   lanKeySha256: keyHash,
+  hosts,
   interfaces = networkInterfaces(),
   port = PAIRING_PORT,
   dial,
@@ -418,7 +423,15 @@ export async function pairDesk({
   const normalized = normalizePairCode(code);
   if (!normalized) throw new PairingError('INVALID_CODE');
   if (!HEX64.test(keyHash ?? '')) throw new Error('INVALID_LAN_KEY');
-  const list = lanCandidates(undefined, interfaces, limit);
+  if (
+    hosts !== undefined &&
+    (!Array.isArray(hosts) ||
+      !hosts.length ||
+      hosts.length > limit ||
+      hosts.some((host) => host !== '127.0.0.1' && !privateIPv4(host)))
+  )
+    throw new Error('INVALID_PAIRING_HOSTS');
+  const list = hosts === undefined ? lanCandidates(undefined, interfaces, limit) : [...hosts];
   if (!list.length) throw new PairingError('NO_NETWORK');
   const nonce = randomBytes(32).toString('hex');
   const stop = new AbortController();

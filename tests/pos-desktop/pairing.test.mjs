@@ -600,6 +600,62 @@ test('every edge request of a desk with a key carries it, over the pinned certif
   }
 });
 
+test('the desk on the point server itself pairs over 127.0.0.1 and keeps that address', async () => {
+  const point = await pointServer();
+  // A connection to the server from the server: both ends are 127.0.0.1.
+  point.net.server = '127.0.0.1';
+  point.net.client = '127.0.0.1';
+  const profile = await profileDir();
+  const configPath = join(profile, 'config.json');
+  try {
+    const closed = await closedPort();
+    const routes = new Map([['127.0.0.1', point.port]]);
+    const dialed = [];
+    await assert.rejects(
+      pairDesk({ code: CODE, lanKeySha256: 'a'.repeat(64), hosts: ['8.8.8.8'] }),
+      /INVALID_PAIRING_HOSTS/,
+    );
+    const linked = await linkDesk({
+      profile,
+      configPath,
+      code: CODE,
+      validate: validateConfig,
+      hosts: ['127.0.0.1'],
+      interfaces: desk(SERVER),
+      dial: lanDial(routes, closed, dialed),
+    });
+    assert.deepEqual(
+      dialed.every((host) => host === '127.0.0.1'),
+      true,
+      'no subnet scan',
+    );
+    assert.equal(point.edge.pending.size, 0, 'the code is spent');
+    const written = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.equal(written.edgeHost, '127.0.0.1');
+    assert.equal(written.lanKey, true);
+    assert.deepEqual(validateConfig(written), linked.config);
+    // Without lanKey a loopback edgeHost is not a remote server config.
+    assert.throws(() => validateConfig({ ...written, lanKey: undefined }), /INVALID_POS_CONFIG/);
+    // Linked: by key over loopback, the pos profile; keyless loopback stays the kitchen's.
+    const handler = createProtocolHandler({
+      assetDir: pathToFileURL(sourceRoot + '/apps/pos/src/'),
+      config: written,
+      lanKey: linked.lanKey,
+      dial: lanDial(routes, closed),
+      lanSearch: { interfaces: () => desk(SERVER) },
+      fetchImpl: async () => {
+        throw new Error('never plain HTTP');
+      },
+    });
+    const answer = await handler(new Request(new URL('/edge/v1/session', APP_URL)));
+    assert.equal(answer.status, 200);
+    assert.equal(point.edge.received.at(-1).path, '/edge/v1/session');
+  } finally {
+    await point.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test('failures: wrong code, no server, no network, pairing off, rate limit, an expired code; nothing is written', async () => {
   const profile = await profileDir();
   const configPath = join(profile, 'config.json');
@@ -686,7 +742,7 @@ test('failures: wrong code, no server, no network, pairing off, rate limit, an e
 });
 
 test('the renderer pairing screen keeps only hex digits, grouped as the back office shows them', async () => {
-  const { formatPairCode, pairCodeDigits } = await import(
+  const { formatPairCode, pairCodeDigits, pairCodeKind } = await import(
     pathToFileURL(resolve(sourceRoot, 'apps/pos/src/v2/pairing-view.js')).href
   );
   assert.equal(pairCodeDigits(' AB-cd 12xz34 '), 'abcd1234');
@@ -695,6 +751,13 @@ test('the renderer pairing screen keeps only hex digits, grouped as the back off
   assert.equal(formatPairCode('abcde'), 'abcd-e');
   assert.equal(formatPairCode(''), '');
   assert.equal(normalizePairCode(formatPairCode(CODE)), CODE);
+  // «Код из 4 цифр» (owner 03.12.2026): 4 digits stay as typed; main asks the cloud about them.
+  assert.equal(formatPairCode('4827'), '4827');
+  assert.equal(pairCodeKind('4827'), 'short');
+  assert.equal(pairCodeKind(CODE), 'long');
+  assert.equal(pairCodeKind('482'), null);
+  assert.equal(pairCodeKind('48a7'), null);
+  assert.equal(pairCodeKind('48271'), null);
   const source = await readFile(resolve(sourceRoot, 'apps/pos/src/v2/pairing-view.js'), 'utf8');
   assert.doesNotMatch(source, /тест|TEST/i);
   assert.doesNotMatch(

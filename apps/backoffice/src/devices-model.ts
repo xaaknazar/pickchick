@@ -50,6 +50,8 @@ export type IssuedCode = {
   expires_at: string;
   /** 'kitchen-password-reset', or 'pos' for a desk code from «Добавить кассу». */
   purpose?: string;
+  /** «Код из 4 цифр» (owner 03.12.2026): what the cashier types on a desk; the long code stays. */
+  short_code?: string;
 };
 export type KioskBranch = {
   /** The main point of the kiosk server: always on, not switched here. */
@@ -246,7 +248,9 @@ export class DevicesModel {
           !/^([a-f0-9]{4}-){7}[a-f0-9]{4}$/.test(raw['code']) ||
           typeof raw['expires_at'] !== 'string' ||
           (action === 'pairing-codes' && typeof raw['device_id'] !== 'string') ||
-          typeof raw['command_id'] !== 'string'
+          typeof raw['command_id'] !== 'string' ||
+          (raw['short_code'] !== undefined &&
+            (typeof raw['short_code'] !== 'string' || !/^[0-9]{4}$/.test(raw['short_code'])))
         )
           throw new ApiError('INVALID_RESPONSE');
         this.code = {

@@ -1,0 +1,23 @@
+	# BEGIN PAIRING CLAIM
+	@pairing_claim {
+		method POST
+		path /v1/pairing/claim
+	}
+	handle @pairing_claim {
+		header X-PickChick-Data pairing-claim
+		header Cache-Control no-store
+		request_body {
+			max_size 1KB
+		}
+		reverse_proxy pickchick-staging-api-1:3100 {
+			header_up -Cookie
+			header_up -Authorization
+			header_up -X-Device-Id
+			header_up X-Forwarded-For {client_ip}
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 15s
+			}
+		}
+	}
+	# END PAIRING CLAIM

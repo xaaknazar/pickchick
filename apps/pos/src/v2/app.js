@@ -1,5 +1,6 @@
 import { requestPinCredential } from './pin-login.js';
 import { showPairing } from './pairing-view.js';
+import { showInstall } from './install-view.js';
 import { photoFor } from './photos.js';
 import { ReferenceView } from './reference-view.js';
 import { SaleView } from './sale-view.js';
@@ -56,7 +57,13 @@ try {
 // first (0.6.6). Main reloads the page into the PIN login once it is linked, so the till below
 // never starts on this page.
 if (config.pairing === true) {
-  showPairing(root, config);
+  // «Установить основную кассу» (owner 02.12.2026): only where main offers it.
+  const install =
+    typeof globalThis.pickchickPosInstall?.inspect === 'function'
+      ? (code = '') => showInstall(root, config, pair, undefined, code)
+      : undefined;
+  const pair = () => showPairing(root, config, undefined, install);
+  pair();
   await new Promise(() => {});
 }
 const renderer = new TemplateView(template, root);

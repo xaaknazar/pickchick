@@ -9,7 +9,7 @@ import {
   ipcMain,
   net,
 } from 'electron';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { clearInterval, setInterval } from 'node:timers';
@@ -24,6 +24,18 @@ import {
 } from './customer-display.mjs';
 import { createJournalStore, journalsSettled } from './journal.mjs';
 import { linkDesk, PAIRING_MESSAGES, PairingError, readLanKey } from './lan-pairing.mjs';
+import {
+  checkInternet,
+  claimPairingCode,
+  cloudOrigin,
+  codeKind,
+  inspectPoint,
+  SHORT_CODE_MESSAGES,
+  POINT_INSTALL_MESSAGES,
+  normalizeInstallCode,
+  PointInstallError,
+} from './point-install.mjs';
+import { createPointInstall, POINT_KIT_STEPS } from './point-kit.mjs';
 import { createPrinter } from './printer.mjs';
 import {
   APP_URL,
@@ -34,7 +46,7 @@ import {
   validateConfig,
 } from './protocol.mjs';
 import { watchRenderer } from './renderer-recovery.mjs';
-import { createUpdater, readFeed } from './updater.mjs';
+import { createUpdater, readFeed, validateFeed } from './updater.mjs';
 
 // This origin and profile are part of the existing POS journal's storage identity.
 // They must not depend on the app version, installation path, or a random port.
@@ -397,6 +409,16 @@ else {
       // the server, checks its proof, pairs, writes config.json and reloads into the PIN login.
       let linking = false;
       let retryUntil = 0;
+      const openLinked = (linked) => {
+        config = linked.config;
+        lanKey = linked.lanKey;
+        pairing = false;
+        handler = protocolHandler();
+        // The renderer shows the success, then the desk opens its PIN login.
+        setTimeout(() => {
+          if (window && !window.isDestroyed()) void window.loadURL(APP_URL).catch(() => {});
+        }, 1500);
+      };
       ipcMain.handle('pickchick-pos:pairing-v1', async (event, message) => {
         if (
           !window ||
@@ -429,20 +451,50 @@ else {
         if (wait > 0) return refuse('RATE_LIMITED', wait);
         linking = true;
         try {
+          let code = message.code;
+          // «Код из 4 цифр» (owner 03.12.2026): the cloud says what the digits stand for; the
+          // point's network only ever sees the long code (point-install.mjs claimPairingCode).
+          if (codeKind(code) === 'short') {
+            let origin = null;
+            try {
+              origin = cloudOrigin(
+                JSON.parse(
+                  await readFile(
+                    fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+                    'utf8',
+                  ),
+                ).feed,
+              );
+            } catch {
+              origin = null;
+            }
+            const cloudRefuse = (reason) => ({
+              ok: false,
+              code: 'SHORT_' + reason,
+              message: SHORT_CODE_MESSAGES[reason] ?? SHORT_CODE_MESSAGES.UNAVAILABLE,
+            });
+            if (!origin) return cloudRefuse('UNAVAILABLE');
+            let claimed;
+            try {
+              claimed = await claimPairingCode({
+                fetch: (url, init) => net.fetch(url, init),
+                origin,
+                code,
+              });
+            } catch (error) {
+              return cloudRefuse(error instanceof PointInstallError ? error.code : 'UNAVAILABLE');
+            }
+            // The digits install the main register: the renderer opens that screen with them.
+            if (claimed.kind === 'point_install') return { ok: false, code: 'POINT_INSTALL' };
+            code = claimed.code;
+          }
           const linked = await linkDesk({
             profile,
             configPath,
-            code: message.code,
+            code,
             validate: validateConfig,
           });
-          config = linked.config;
-          lanKey = linked.lanKey;
-          pairing = false;
-          handler = protocolHandler();
-          // The renderer shows the success, then the desk opens its PIN login.
-          setTimeout(() => {
-            if (window && !window.isDestroyed()) void window.loadURL(APP_URL).catch(() => {});
-          }, 1500);
+          openLinked(linked);
           return { ok: true, name: linked.name };
         } catch (error) {
           if (!(error instanceof PairingError)) return refuse('SERVER_ERROR');
@@ -450,6 +502,139 @@ else {
           return refuse(error.code, error.retryAfter);
         } finally {
           linking = false;
+        }
+      });
+      // «Установить основную кассу» (point-install.mjs): own channel, only while unlinked. The
+      // cloud is the one this build updates from; the code is never logged.
+      let inspecting = false;
+      const installFeed = await readFile(
+        fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+        'utf8',
+      )
+        .then(
+          (text) => validateFeed(JSON.parse(text).feed),
+          () => null,
+        )
+        .catch(() => null);
+      const installOrigin = installFeed ? cloudOrigin(installFeed) : null;
+      const pointInstall =
+        installFeed && installOrigin && process.platform === 'win32'
+          ? createPointInstall({
+              fetch: (url, init) => net.fetch(url, init),
+              // The kit of this very build (electron-builder extraResources, windows-pos.yml).
+              kitDirectory: join(process.resourcesPath, 'point-kit'),
+              origin: installOrigin,
+              staging: join(profile, 'point-kit'),
+              whoami: () =>
+                new Promise((resolve, reject) =>
+                  execFile(
+                    join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'),
+                    ['/user', '/fo', 'csv', '/nh'],
+                    { windowsHide: true, timeout: 10_000 },
+                    (error, stdout) => (error ? reject(error) : resolve(stdout)),
+                  ),
+                ),
+              elevate: (args) =>
+                new Promise((resolve) => {
+                  const child = spawn(
+                    join(
+                      process.env.SystemRoot ?? 'C:\\Windows',
+                      'System32',
+                      'WindowsPowerShell',
+                      'v1.0',
+                      'powershell.exe',
+                    ),
+                    args,
+                    { windowsHide: true, stdio: 'ignore' },
+                  );
+                  child.once('error', () => resolve(1));
+                  child.once('exit', (code) => resolve(code ?? 1));
+                }),
+              // This desk on its own server: over 127.0.0.1, whatever address the router gives.
+              link: async (code) => {
+                if (!pairing) return;
+                const linked = await linkDesk({
+                  profile,
+                  configPath,
+                  code,
+                  validate: validateConfig,
+                  hosts: ['127.0.0.1'],
+                });
+                openLinked(linked);
+              },
+            })
+          : null;
+      ipcMain.handle('pickchick-pos:point-install-v1', async (event, message) => {
+        if (
+          !window ||
+          window.isDestroyed() ||
+          event.sender !== window.webContents ||
+          event.senderFrame !== window.webContents.mainFrame ||
+          event.senderFrame.url !== APP_URL
+        )
+          throw new Error('POINT_INSTALL_UNAVAILABLE');
+        const refuse = (code) => ({
+          ok: false,
+          code,
+          message: POINT_INSTALL_MESSAGES[code] ?? POINT_INSTALL_MESSAGES.UNAVAILABLE,
+        });
+        if (!pairing) return refuse('UNAVAILABLE');
+        if (
+          !message ||
+          typeof message !== 'object' ||
+          Array.isArray(message) ||
+          Object.keys(message).length !== 2 ||
+          !['inspect', 'install', 'status'].includes(message.operation) ||
+          typeof message.code !== 'string' ||
+          message.code.length > 40
+        )
+          return refuse('INVALID_REQUEST');
+        if (message.operation === 'status') {
+          const progress = pointInstall ? pointInstall.status() : { phase: 'idle' };
+          return {
+            ok: true,
+            progress: {
+              phase: progress.phase,
+              text:
+                progress.phase === 'failed'
+                  ? progress.message
+                  : progress.phase === 'download'
+                    ? `${POINT_KIT_STEPS.download} ${progress.file} из ${progress.files}`
+                    : (POINT_KIT_STEPS[progress.phase] ?? ''),
+            },
+          };
+        }
+        if (message.operation === 'install' && !pointInstall) return refuse('NOT_READY');
+        if (inspecting) return refuse('UNAVAILABLE');
+        inspecting = true;
+        try {
+          let origin = null;
+          try {
+            origin = cloudOrigin(
+              JSON.parse(
+                await readFile(
+                  fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+                  'utf8',
+                ),
+              ).feed,
+            );
+          } catch {
+            origin = null;
+          }
+          if (!origin) return refuse('UNAVAILABLE');
+          const fetchImpl = (url, init) => net.fetch(url, init);
+          if (!(await checkInternet({ fetch: fetchImpl, origin }))) return refuse('OFFLINE');
+          const point = await inspectPoint({ fetch: fetchImpl, origin, code: message.code });
+          if (message.operation === 'inspect') return { ok: true, point };
+          // Install: the code still opens a point without a server; the bootstrap claims it.
+          if (point.server) return refuse('HAS_SERVER');
+          if (!pointInstall.start(normalizeInstallCode(message.code), point.branch.id))
+            return refuse('UNAVAILABLE');
+          return { ok: true, started: true };
+        } catch (error) {
+          return refuse(error instanceof PointInstallError ? error.code : 'UNAVAILABLE');
+        } finally {
+          inspecting = false;
         }
       });
       // Customer display (second screen): own session, fixed assets only, no edge.

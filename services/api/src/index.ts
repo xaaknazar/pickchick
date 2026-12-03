@@ -127,6 +127,12 @@ import {
 } from '@pickchick/backoffice-core/cloud-kitchen';
 import { reviewOrderInTransaction, useCloudKitchenAdmission } from '@pickchick/commerce-core';
 import { EdgeIdentityController } from './edge-identity-controller.js';
+import {
+  PointInstallAdminController,
+  PointInstallController,
+  PointTunnelKeysController,
+} from './point-install-controller.js';
+import { PairingClaimController } from './pairing-claim-controller.js';
 
 @Controller('v1/capabilities')
 class CapabilitiesController {
@@ -317,6 +323,12 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       ...(kitchenApi.enabled ? [CloudKitchenController] : []),
       ...(kitchenBackoffice.cloudKitchenEnabled ? [CloudKitchenBackofficeController] : []),
       EdgeIdentityController,
+      // «Установить кассу» (owner 02.12.2026): answers 503 while the flag is off.
+      PointInstallAdminController,
+      PointInstallController,
+      PointTunnelKeysController,
+      // «Код из 4 цифр» (owner 03.12.2026): answers 503 while both flags are off.
+      PairingClaimController,
       ...(config.testOrderFlowEnabled ? [TestOrderController] : []),
     ],
     providers: [

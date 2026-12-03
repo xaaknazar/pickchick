@@ -1541,8 +1541,8 @@ test('every self-signed certificate of the Windows scripts allows keyCertSign (E
       if (/New-SelfSignedCertificate\b/.test(line) && !/^\s*#/.test(line)) calls.push([name, line]);
   assert.deepEqual(
     calls.map(([name]) => name),
-    ['install-kitchen-lan.ps1'],
-    'the kitchen gateway installer makes the only self-signed certificate',
+    ['install-kitchen-lan.ps1', 'install-point-services.ps1'],
+    'the kitchen gateway installer and the point server installer make the only self-signed certificates',
   );
   for (const [name, line] of calls)
     assert.match(
@@ -1833,6 +1833,25 @@ test('PowerShell: the LAN script functions against synthetic gateways; their fil
         'gateway-paired-off.json',
         { format: 'clients', clients: { kitchen: 1, display: 1, pos: 2 }, anyAddress: true },
       ],
+      // A new point server (main-desk installer): no clients yet, then its first kitchen.
+      [
+        'gateway-server-only.json',
+        {
+          format: 'clients',
+          clients: { kitchen: 0, display: 0, pos: 0 },
+          anyAddress: true,
+          posPairing: true,
+        },
+      ],
+      [
+        'gateway-server-first-kitchen.json',
+        {
+          format: 'clients',
+          clients: { kitchen: 1, display: 0, pos: 0 },
+          anyAddress: true,
+          posPairing: true,
+        },
+      ],
     ]) {
       const check = spawnSync(process.execPath, [gateway, '--check', join(out, file)], {
         encoding: 'utf8',
@@ -1954,6 +1973,11 @@ test('«Подключение кассы»: an unknown monoblock reaches only t
     );
     assert.throws(() => clientProfiles({ ...base, posPairing: 'yes' }), /INVALID/);
     assert.equal(clientProfiles({ ...base, posPairing: true }).posPairing, true);
+    // A new point server without a kitchen yet: no clients, only with posPairing.
+    assert.throws(() => clientProfiles({ ...base, clients: [] }), /INVALID_LAN_GATEWAY_CONFIG/);
+    const serverOnly = clientProfiles({ ...base, clients: [], posPairing: true });
+    assert.equal(serverOnly.profiles.size, 0);
+    assert.equal(serverOnly.posPairing, true);
     let clock = 0;
     const net = { server: '10.40.0.5', client: '10.40.3.99' };
     const gateway = createKitchenLanGateway({
@@ -2007,6 +2031,19 @@ test('«Подключение кассы»: an unknown monoblock reaches only t
     ])
       assert.equal((await lanCall(lan, path, options)).status, 404, path);
     assert.equal(received.length, before, 'nothing else reached the edge');
+
+    // The server's own monoblock (both ends one address): the two pairing routes, and every other
+    // keyless request stays the kitchen's, as before.
+    net.client = net.server;
+    answer = await lanCall(lan, POS_PAIR_PATH, json({ code: 'x', lanKeySha256: 'y' }));
+    assert.equal(answer.status, 200);
+    assert.equal(received.at(-1).path, POS_PAIR_PATH);
+    assert.equal(
+      (await lanCall(lan, '/edge/v1/pos/config?client_version=pos-desktop-0.6.6', {})).status,
+      404,
+    );
+    assert.equal((await lanCall(lan, POS_PAIR_PROOF_PATH, {})).status, 404, 'GET is not a route');
+    net.client = '10.40.3.99';
 
     // A key the edge does not list: refused; once paired (the list read again): the pos profile.
     const desk = randomBytes(32).toString('base64url');

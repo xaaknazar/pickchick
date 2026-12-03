@@ -22,6 +22,8 @@ files:
   - customer-display.mjs
   - customer-preload.cjs
   - lan-pairing.mjs
+  - point-install.mjs
+  - point-kit.mjs
   - renderer/index.html
   - renderer/styles.css
   - renderer/logo.png
@@ -37,6 +39,8 @@ files:
 extraResources:
   - from: build/config.example.json
     to: config.example.json
+  - from: build/point-kit
+    to: point-kit
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
