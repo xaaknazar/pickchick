@@ -1833,6 +1833,25 @@ test('PowerShell: the LAN script functions against synthetic gateways; their fil
         'gateway-paired-off.json',
         { format: 'clients', clients: { kitchen: 1, display: 1, pos: 2 }, anyAddress: true },
       ],
+      // A new point server (main-desk installer): no clients yet, then its first kitchen.
+      [
+        'gateway-server-only.json',
+        {
+          format: 'clients',
+          clients: { kitchen: 0, display: 0, pos: 0 },
+          anyAddress: true,
+          posPairing: true,
+        },
+      ],
+      [
+        'gateway-server-first-kitchen.json',
+        {
+          format: 'clients',
+          clients: { kitchen: 1, display: 0, pos: 0 },
+          anyAddress: true,
+          posPairing: true,
+        },
+      ],
     ]) {
       const check = spawnSync(process.execPath, [gateway, '--check', join(out, file)], {
         encoding: 'utf8',
@@ -1954,6 +1973,11 @@ test('«Подключение кассы»: an unknown monoblock reaches only t
     );
     assert.throws(() => clientProfiles({ ...base, posPairing: 'yes' }), /INVALID/);
     assert.equal(clientProfiles({ ...base, posPairing: true }).posPairing, true);
+    // A new point server without a kitchen yet: no clients, only with posPairing.
+    assert.throws(() => clientProfiles({ ...base, clients: [] }), /INVALID_LAN_GATEWAY_CONFIG/);
+    const serverOnly = clientProfiles({ ...base, clients: [], posPairing: true });
+    assert.equal(serverOnly.profiles.size, 0);
+    assert.equal(serverOnly.posPairing, true);
     let clock = 0;
     const net = { server: '10.40.0.5', client: '10.40.3.99' };
     const gateway = createKitchenLanGateway({

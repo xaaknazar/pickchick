@@ -94,9 +94,11 @@ export function clientProfiles({
       maxConnections: LEGACY_MAX_CONNECTIONS,
     };
   }
+  // No clients at all only for a point server that so far has just its own desks paired by code
+  // («Установить основную кассу»): posPairing on, which itself needs anyAddress.
   if (
     !Array.isArray(clients) ||
-    !clients.length ||
+    (!clients.length && posPairing !== true) ||
     clients.length > MAX_CLIENTS ||
     (maxConnections !== undefined &&
       (!Number.isInteger(maxConnections) || maxConnections < 16 || maxConnections > 256))

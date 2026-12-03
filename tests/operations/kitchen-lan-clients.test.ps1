@@ -213,6 +213,16 @@ Assert-True ((New-LanGatewayConfig $parsed $list) -cnotmatch 'anyAddress|posPair
 Assert-True ((New-LanGatewayConfig (ConvertFrom-Json -InputObject $pairingConfig) $keyed -PosPairing 'on') -cmatch '"anyAddress":true,"posPairing":true,"clients":\[\{"keySha256"') 'pairing with key clients'
 Assert-Throws { New-LanGatewayConfig $current $single -Legacy -PosPairing 'on' } 'LAN_CONFIG_INVALID' 'legacy format with pairing'
 Assert-Throws { New-LanGatewayConfig $current $list -PosPairing 'yes' } 'LAN_CONFIG_INVALID' 'unknown pairing state'
+# A new point server from the main-desk installer: pairing on and no clients yet; the first
+# kitchen is added by a normal run without the switch (install-point-services.ps1, 02.12.2026).
+$serverOnly = New-LanGatewayConfig $current @() -PosPairing 'on'
+$parsed = ConvertFrom-Json -InputObject $serverOnly
+Assert-True ($serverOnly -cmatch '"anyAddress":true,"posPairing":true,"clients":\[\],' -and @($parsed.clients).Count -eq 0) 'pairing on with no clients yet'
+[IO.File]::WriteAllText((Join-Path $out 'gateway-server-only.json'), $serverOnly, $utf8)
+$firstKitchen = New-LanGatewayConfig $parsed $single -PosPairing (Get-LanPosPairing '' $true 'on')
+$parsed = ConvertFrom-Json -InputObject $firstKitchen
+Assert-True ($parsed.anyAddress -eq $true -and $parsed.posPairing -eq $true -and @($parsed.clients).Count -eq 1 -and $parsed.clients[0].profile -ceq 'kitchen') 'the first kitchen keeps pairing on'
+[IO.File]::WriteAllText((Join-Path $out 'gateway-server-first-kitchen.json'), $firstKitchen, $utf8)
 $badPairing = ConvertFrom-Json -InputObject '{"bindAddress":"10.20.0.1","port":3443,"anyAddress":true,"posPairing":false,"edgePort":3101,"pfxPath":"x","passphrase":"0123456789abcdef0123456789abcdef"}'
 Assert-Throws { New-LanGatewayConfig $badPairing $list } 'LAN_CONFIG_INVALID' 'installed posPairing other than true'
 
