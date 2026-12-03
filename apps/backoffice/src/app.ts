@@ -28,6 +28,15 @@ import { NomenclaturePage } from './nomenclature.js';
 import { MenuDishesPage } from './menu-dishes.js';
 import { RealizationPage } from './realization.js';
 import { realizationAct } from './realization-model.js';
+import { StoreDocumentsPage } from './store-documents.js';
+import {
+  balancesView,
+  documentView,
+  documentsView,
+  storeDocumentsAvailable,
+  storeDocumentsEditable,
+  storesView,
+} from './store-documents-model.js';
 import { menuDishes, menuDishesAvailable, menuDishesEditable } from './menu-dishes-model.js';
 import {
   NOMENCLATURE_SECTION,
@@ -340,6 +349,32 @@ const realizationPage = new RealizationPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
 });
+// «Склад» (stage 3, 03.12.2026): stock documents and balances as in iiko, inside «Номенклатура»
+// with store_documents; written with store_documents_edit and store_docs.write.
+const storeDocumentsPage = new StoreDocumentsPage({
+  stores: async () => {
+    const out = await operations.opsView('nomenclature', { store: 'stores' });
+    return storesView(out.value, out.branch);
+  },
+  balances: async (at) => {
+    const out = await operations.opsView('nomenclature', { store: 'balances', at });
+    return balancesView(out.value, out.branch, at);
+  },
+  documents: async (query) => {
+    const out = await operations.opsView('nomenclature', query);
+    return documentsView(out.value, out.branch);
+  },
+  document: async (id) => {
+    const out = await operations.opsView('nomenclature', { store: 'document', id });
+    return documentView(out.value, out.branch, id);
+  },
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+  editable: () => storeDocumentsEditable(operations.data),
+  execute: nomenclatureExecute,
+  can: (permission) => operations.data !== null && permitted(operations.data, permission),
+  rights: (permission) => rightsText(operations.data, permission),
+});
 // «Номенклатура и техкарты» (owner 01.12.2026), only with capabilities.nomenclature.
 const nomenclaturePage = new NomenclaturePage({
   list: async (date) => {
@@ -366,6 +401,7 @@ const nomenclaturePage = new NomenclaturePage({
   rights: (permission) => rightsText(operations.data, permission),
   menu: () => (menuDishesAvailable(operations.data) ? menuDishesPage : null),
   realization: () => (menuDishesAvailable(operations.data) ? realizationPage : null),
+  store: () => (storeDocumentsAvailable(operations.data) ? storeDocumentsPage : null),
   // «Добавить в меню» (as in iiko): the draft of «Меню и цены» of the same branch, saved by its
   // own model (revision check, catalog right), then linked with capabilities.menu_dishes_edit.
   menuAdd: () =>
@@ -414,6 +450,7 @@ function syncOperations() {
     supplyPage.clear();
     nomenclaturePage.clear();
     realizationPage.clear();
+    storeDocumentsPage.clear();
     assignmentPage.clear();
     finance.clear();
     financeView.clear();

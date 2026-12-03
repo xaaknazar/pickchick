@@ -88,6 +88,35 @@ function reportQuery(search) {
     Date.parse(end) - Date.parse(start) <= 365 * 86400000
   );
 }
+/** «Склад» (stage 3, 03.12): the keys of GET .../ops/nomenclature?store=…, each at most once. */
+const STORE_KEYS = ['store', 'at', 'from', 'to', 'type', 'store_id', 'id'];
+function storeQuery(q) {
+  const keys = [...q.keys()];
+  const day = (k) => /^\d{4}-\d{2}-\d{2}$/.test(q.get(k) ?? '');
+  const only = (...allowed) => keys.every((k) => allowed.includes(k));
+  if (!STORE_KEYS.every((k) => q.getAll(k).length <= 1)) return false;
+  switch (q.get('store')) {
+    case 'stores':
+      return only('store');
+    case 'balances':
+      return (
+        only('store', 'at') &&
+        (q.get('at') === null || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(q.get('at') ?? ''))
+      );
+    case 'documents':
+      return (
+        only('store', 'from', 'to', 'type', 'store_id') &&
+        day('from') &&
+        day('to') &&
+        (q.get('type') === null || /^[a-z_]{1,40}$/.test(q.get('type') ?? '')) &&
+        (q.get('store_id') === null || new RegExp(`^${UUID}$`, 'i').test(q.get('store_id') ?? ''))
+      );
+    case 'document':
+      return only('store', 'id') && new RegExp(`^${UUID}$`, 'i').test(q.get('id') ?? '');
+    default:
+      return false;
+  }
+}
 export const allowed = (method, path) => {
   const [pathname, search, extra] = path.split('?');
   if (extra !== undefined || path.includes('#')) return false;
@@ -336,8 +365,15 @@ export const allowed = (method, path) => {
       // «Акт реализации» (stage 3, 02.12): realization=<day> alone.
       (q.get('realization') === null ||
         (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
+      // «Склад» (stage 3, 03.12): store=stores|balances|documents|document with its own keys.
+      (q.get('store') === null || storeQuery(q)) &&
       [...q.keys()].every(
-        (k) => k === 'id' || k === 'date' || k === 'menu' || k === 'realization',
+        (k) =>
+          k === 'id' ||
+          k === 'date' ||
+          k === 'menu' ||
+          k === 'realization' ||
+          (q.get('store') !== null && STORE_KEYS.includes(k)),
       ) &&
       q.getAll('id').length <= 1 &&
       q.getAll('date').length <= 1 &&
@@ -573,6 +609,9 @@ const assets = new Map([
     'realization',
     'realization-model',
     'menu-add',
+    // «Склад» (stage 3, 03.12, shown only with store_documents).
+    'store-documents',
+    'store-documents-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,
