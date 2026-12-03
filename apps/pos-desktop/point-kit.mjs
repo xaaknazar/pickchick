@@ -479,6 +479,18 @@ try {
     Write-Status 'desk_ready'
   } else { Write-Status 'desk_missing' }
   Invoke-Phase 'install-point-services' @('-SourceCommit', $P.Commit, '-KitchenOnly', '-MenuWaitMinutes', '30')
+  # Installed (iiko item 5, 03.12.2026): the archives are no longer needed, here or in the desk's
+  # download folder, nor are kits of earlier versions (about 800 MB on the monoblock). The
+  # scripts and phase logs stay for support. A failure here never fails the install.
+  try {
+    foreach ($key in @('Runtime', 'Scripts', 'Node', 'Postgres', 'WinSw', 'VcRedist')) {
+      foreach ($file in @((Join-Path $kit $P[$key]), (Join-Path $P.Staging $P[$key]))) {
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+      }
+    }
+    Get-ChildItem -LiteralPath $root -Directory -Filter 'kit-*' | Where-Object { $_.Name -cne ('kit-' + $short) } | Remove-Item -Recurse -Force
+    Write-Status 'step' @{ phase = 'cleanup'; step = 'archives_removed' }
+  } catch { Write-Status 'step' @{ phase = 'cleanup'; step = 'kept' } }
   Write-Status 'done'
 } catch {
   $code = if ($_.Exception.Message -match '^[A-Z_]{3,40}$') { $_.Exception.Message } else { 'FAILED' }

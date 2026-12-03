@@ -100,7 +100,7 @@ try {
   $summary += Run 'Disks' { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object DeviceID, @{n='FreeGB';e={[math]::Round($_.FreeSpace/1GB,1)}}, @{n='SizeGB';e={[math]::Round($_.Size/1GB,1)}} | Format-Table -AutoSize }
   $summary += Run 'PickChick services' { Get-CimInstance Win32_Service | Where-Object { $_.Name -like 'PickChick*' } | Select-Object Name, State, StartMode, ProcessId | Format-Table -AutoSize }
   $summary += Run 'Edge /health/ready' { try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri 'http://127.0.0.1:3101/health/ready'; "$($r.StatusCode) $($r.Content)" } catch { 'NOT READY: ' + $_.Exception.Message } }
-  $summary += Run 'Listening ports' { Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 3101, 3443, 5432, 43100, 43110 } | Select-Object LocalAddress, LocalPort, OwningProcess | Format-Table -AutoSize }
+  $summary += Run 'Listening ports' { Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 3101, 3443, 55433, 43100, 43110 } | Select-Object LocalAddress, LocalPort, OwningProcess | Format-Table -AutoSize }
   $summary += Run 'Clock' { (Get-Service W32Time | Select-Object Status, StartType | Format-List | Out-String); & (Join-Path $sys 'w32tm.exe') /query /status }
   $summary += Run 'PickChick processes' { Get-Process | Where-Object { $_.Path -like '*PickChick*' } | Select-Object Name, Id, @{n='MemoryMB';e={[int]($_.WorkingSet64/1MB)}}, StartTime | Format-Table -AutoSize }
   $summary += Run 'Network' { Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne '127.0.0.1' } | Select-Object InterfaceAlias, IPAddress, PrefixLength | Format-Table -AutoSize }

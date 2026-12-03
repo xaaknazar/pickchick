@@ -146,6 +146,13 @@ test('the elevated bootstrap: quoted checked values, no code, fits one command l
   assert.ok(script.includes("'WinSw', 'VcRedist')"));
   assert.ok(script.includes('Get-AuthenticodeSignature'));
   assert.ok(script.includes("'/install', '/quiet', '/norestart'"));
+  // After the kitchen phase the archives go, here and in the download folder, and older kits;
+  // the current kit folder (scripts, phase logs) stays and a failure there is not a failed install.
+  const cleanup = script.indexOf("phase = 'cleanup'");
+  assert.ok(cleanup > script.indexOf("'-KitchenOnly'"));
+  assert.ok(cleanup < script.indexOf("Write-Status 'done'"));
+  assert.ok(script.includes("Where-Object { $_.Name -cne ('kit-' + $short) }"));
+  assert.ok(script.includes('(Join-Path $P.Staging $P[$key])'));
   assert.equal(script.match(/\$p\s*=/gi).length, 1, 'the plan $P is never overwritten');
   assert.ok(/^[\t\n -~]*$/.test(script), 'ASCII, as every Windows script');
   assert.doesNotMatch(script, /K7M2Q9XRTP|-Code\b/);
