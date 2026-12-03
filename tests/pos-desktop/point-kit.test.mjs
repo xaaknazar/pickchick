@@ -17,6 +17,7 @@ const kitModule = await import(pathToFileURL(desktopFile('point-kit.mjs')).href)
 const {
   DESK_FILE,
   PINNED,
+  VC_RUNTIME,
   POINT_KIT_MESSAGES,
   STATUS_FILE,
   bootstrapScript,
@@ -69,7 +70,7 @@ test('the kit manifest names this release only; anything else is refused', () =>
     assert.throws(() => parseKitManifest(broken), /POINT_KIT_INVALID/);
   // The runtime and scripts come with this build; publishers' files from the pins of
   // install-point-server.ps1.
-  const files = kitFiles(kit, kitDirectory);
+  const files = kitFiles(kit, kitDirectory, () => false);
   assert.deepEqual(
     files.map((f) => f.path ?? f.url),
     [
@@ -78,8 +79,18 @@ test('the kit manifest names this release only; anything else is refused', () =>
       PINNED.node.url,
       PINNED.postgres.url,
       PINNED.winsw.url,
+      VC_RUNTIME.url,
     ],
   );
+  // The «PickChick Server» installer carries them all: nothing is downloaded.
+  const bundled = kitFiles(kit, kitDirectory, () => true);
+  assert.ok(bundled.every((f) => f.path && !f.url));
+  assert.deepEqual(
+    bundled.slice(2).map((f) => [f.name, f.sha256]),
+    [...Object.values(PINNED), VC_RUNTIME].map((p) => [p.file, p.sha256]),
+  );
+  // The pinned Microsoft address carries the SHA-256 of its file.
+  assert.ok(VC_RUNTIME.url.toLowerCase().includes(`/${VC_RUNTIME.sha256}/`));
 });
 
 test('the kit manifest of this build: missing and broken files are told apart', async () => {
@@ -129,6 +140,12 @@ test('the elevated bootstrap: quoted checked values, no code, fits one command l
   assert.ok(script.includes(`PostgresSha='${PINNED.postgres.sha256}'`));
   assert.ok(script.includes("'-MenuWaitMinutes', '0'"), 'the desk links before the kitchen waits');
   assert.ok(script.includes("'-KitchenOnly'"));
+  // A clean Windows gets the Visual C++ runtime PostgreSQL needs, only if signed by Microsoft.
+  assert.ok(script.includes(`VcRedistSha='${VC_RUNTIME.sha256}'`));
+  assert.ok(script.includes("'WinSw', 'VcRedist')"));
+  assert.ok(script.includes('Get-AuthenticodeSignature'));
+  assert.ok(script.includes("'/install', '/quiet', '/norestart'"));
+  assert.equal(script.match(/\$p\s*=/gi).length, 1, 'the plan $P is never overwritten');
   assert.ok(/^[\t\n -~]*$/.test(script), 'ASCII, as every Windows script');
   assert.doesNotMatch(script, /K7M2Q9XRTP|-Code\b/);
   const encoded = encodeCommand(script);
@@ -467,7 +484,14 @@ test('install: a refused permission, a failed claim and a missing desk code are 
     lines: [{ state: 'elevated' }, { state: 'failed', code: 'SOMETHING_ELSE' }],
     desk: undefined,
   });
-  assert.equal(odd.status.message, POINT_KIT_MESSAGES.FAILED);
+  // An unknown code of the bootstrap is shown for support.
+  assert.equal(odd.status.message, `${POINT_KIT_MESSAGES.FAILED} Код: SOMETHING_ELSE.`);
+  const core = await runInstall({
+    lines: [{ state: 'elevated' }, { state: 'failed', code: 'INSTALL_POINT_SERVER_FAILED' }],
+    desk: undefined,
+  });
+  assert.equal(core.status.code, 'INSTALL_POINT_SERVER_FAILED');
+  assert.match(core.status.message, /базу данных и сервер точки/);
 });
 
 test('the register ships the install module and asks main for progress on its channel', async () => {

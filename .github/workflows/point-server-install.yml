@@ -205,7 +205,8 @@ jobs:
           foreach ($pin in @(
               @('https://nodejs.org/dist/v24.21.0/node-v24.21.0-win-x64.zip', 'node-v24.21.0-win-x64.zip'),
               @('https://get.enterprisedb.com/postgresql/postgresql-18.6-3-windows-x64-binaries.zip', 'postgresql-18.6-3-windows-x64-binaries.zip'),
-              @('https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe', 'WinSW.NET461.exe'))) {
+              @('https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe', 'WinSW.NET461.exe'),
+              @('https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe', 'VC_redist.x64.exe'))) {
             Invoke-WebRequest -UseBasicParsing -Uri $pin[0] -OutFile (Join-Path $staging $pin[1])
           }
           [IO.File]::WriteAllText((Join-Path $staging 'code.txt'), 'K7M2Q9XRTP')

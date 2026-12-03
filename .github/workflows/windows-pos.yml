@@ -205,6 +205,80 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  server_setup:
+    # «PickChick Server» (owner 03.12.2026: one installer with everything inside, as iiko does):
+    # the same register with Node, PostgreSQL, WinSW and the Visual C++ runtime inside its point
+    # kit, so «Сделать этот компьютер сервером точки» downloads nothing. Installed by hand on the
+    # point server computer only; the update feed keeps the ordinary register.
+    name: PickChick Server installer, everything inside
+    needs: point_kit
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/pos-desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned standalone package manager
+        run: npm install --global npm@11.13.0
+      - name: Install locked desktop toolchain
+        run: npm ci
+      - name: Fetch the point kit of this run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} --repo ${{ github.repository }} -n pickchick-point-kit-${{ github.sha }} -D build/point-kit
+      - name: Put the publishers' files inside the kit (each by its pinned SHA-256)
+        run: node scripts/fetch-point-kit-files.mjs build/point-kit
+      - name: Package the server installer
+        shell: pwsh
+        run: |
+          node scripts/build.mjs --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron-builder --win nsis --x64 --publish never '-c.nsis.artifactName=PickChick-Server-Setup-${version}-${arch}.${ext}'
+          exit $LASTEXITCODE
+      - name: Installed silently, the register carries every file of the kit
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release -Filter 'PickChick-Server-Setup-*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'No server installer' }
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }
+          $kit = Join-Path $env:LOCALAPPDATA 'Programs\PickChickPOS\resources\point-kit'
+          $source = Get-Item build/point-kit
+          Get-ChildItem $source -File | ForEach-Object {
+            $installed = Join-Path $kit $_.Name
+            if (-not (Test-Path -LiteralPath $installed)) { throw "Missing in the installed kit: $($_.Name)" }
+            if ((Get-FileHash $installed).Hash -ne (Get-FileHash $_.FullName).Hash) { throw "Changed: $($_.Name)" }
+            "{0}  {1}" -f (Get-FileHash $installed).Hash.ToLowerInvariant(), $_.Name
+          }
+          foreach ($name in @('node-v24.21.0-win-x64.zip', 'postgresql-18.6-3-windows-x64-binaries.zip', 'WinSW.NET461.exe', 'VC_redist.x64.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $kit $name))) { throw "Not inside: $name" }
+          }
+          $sig = Get-AuthenticodeSignature (Join-Path $kit 'VC_redist.x64.exe')
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'VC++ runtime signature' }
+      - name: Record the installer hash
+        shell: pwsh
+        run: |
+          Get-ChildItem release -Filter 'PickChick-Server-Setup-*.exe' | ForEach-Object {
+            "{0}  {1}  {2} bytes" -f (Get-FileHash $_.FullName).Hash.ToLowerInvariant(), $_.Name, $_.Length
+          } | Tee-Object release/SERVER-SHA256SUMS.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pickchick-server-setup-${{ github.sha }}
+          path: |
+            apps/pos-desktop/release/PickChick-Server-Setup-*.exe
+            apps/pos-desktop/release/SERVER-SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
   self_update:
     name: Installed POS updates itself from a feed
     runs-on: windows-2022

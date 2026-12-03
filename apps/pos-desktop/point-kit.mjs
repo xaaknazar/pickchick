@@ -47,6 +47,18 @@ export const PINNED = Object.freeze({
     maxBytes: 8 * 1024 * 1024,
   }),
 });
+/**
+ * The Microsoft Visual C++ x64 runtime: PostgreSQL's Windows binaries do not start without it
+ * (0xC0000135 on the first point cashier, infra/windows/native-foundation-stage1.md). Pinned by
+ * the versioned download address and its SHA-256 (the address carries it); the elevated bootstrap
+ * also requires a valid Microsoft Authenticode signature and runs it only when a DLL is missing.
+ */
+export const VC_RUNTIME = Object.freeze({
+  url: 'https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe',
+  file: 'VC_redist.x64.exe',
+  sha256: 'cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b',
+  maxBytes: 40 * 1024 * 1024,
+});
 const MAX_RUNTIME_BYTES = 400 * 1024 * 1024;
 const MAX_SCRIPTS_BYTES = 8 * 1024 * 1024;
 const HEX64 = /^[a-f0-9]{64}$/;
@@ -103,9 +115,11 @@ export async function readKitManifest({ readBytes, directory }) {
 
 /**
  * Every file of the kit: name in the staging folder, SHA-256, size limit, and where it comes from:
- * `path` in this build's kit folder, or `url` of the publisher.
+ * `path` in this build's kit folder, or `url` of the publisher. The «PickChick Server» installer
+ * (owner 03.12: one installer with everything inside) carries the publishers' files in the same
+ * folder; then nothing is downloaded. `exists` tells whether a file is in the kit folder.
  */
-export function kitFiles(kit, directory) {
+export function kitFiles(kit, directory, exists = fs.existsSync) {
   return [
     {
       name: kit.runtime.file,
@@ -119,12 +133,15 @@ export function kitFiles(kit, directory) {
       sha256: kit.scripts.sha256,
       maxBytes: kit.scripts.bytes,
     },
-    ...Object.values(PINNED).map((p) => ({
-      name: p.file,
-      url: p.url,
-      sha256: p.sha256,
-      maxBytes: p.maxBytes,
-    })),
+    ...[...Object.values(PINNED), VC_RUNTIME].map((p) => {
+      const local = join(directory, p.file);
+      return {
+        name: p.file,
+        ...(exists(local) ? { path: local } : { url: p.url }),
+        sha256: p.sha256,
+        maxBytes: p.maxBytes,
+      };
+    }),
   ];
 }
 
@@ -348,6 +365,7 @@ export function bootstrapScript({ kit, staging, branchId, origin, sid }) {
     Node: PINNED.node,
     Postgres: PINNED.postgres,
     WinSw: PINNED.winsw,
+    VcRedist: VC_RUNTIME,
   };
   const plan = [
     `Staging=${psQuote(staging)}`,
@@ -412,13 +430,27 @@ try {
   Write-Status 'elevated'
   if (Test-Path -LiteralPath $kit) { Remove-Item -LiteralPath $kit -Recurse -Force }
   $null = [IO.Directory]::CreateDirectory($kit, (New-KitAcl $false $true))
-  foreach ($key in @('Runtime', 'Scripts', 'Node', 'Postgres', 'WinSw')) {
+  foreach ($key in @('Runtime', 'Scripts', 'Node', 'Postgres', 'WinSw', 'VcRedist')) {
     $target = Join-Path $kit $P[$key]
     [IO.File]::Copy((Join-Path $P.Staging $P[$key]), $target, $false)
     if ((Get-Sha $target) -cne $P[$key + 'Sha']) { throw 'KIT_HASH' }
   }
   Expand-Archive -LiteralPath (Join-Path $kit $P.Scripts) -DestinationPath (Join-Path $kit 'scripts')
   Write-Status 'checked'
+  # PostgreSQL needs the Microsoft Visual C++ x64 runtime; a clean Windows may not have it.
+  $sys = Join-Path $env:SystemRoot 'System32'
+  $missing = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sys $_)) }
+  if (@($missing).Count) {
+    Write-Status 'step' @{ phase = 'vc-runtime'; step = 'install' }
+    $vc = Join-Path $kit $P.VcRedist
+    $sig = Get-AuthenticodeSignature -LiteralPath $vc
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'VC_RUNTIME_SIGNATURE' }
+    $proc = Start-Process -FilePath $vc -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru -WindowStyle Hidden
+    if (@(0, 1638, 3010) -notcontains $proc.ExitCode) { throw 'VC_RUNTIME_FAILED' }
+    $missing = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sys $_)) }
+    if (@($missing).Count) { throw 'VC_RUNTIME_FAILED' }
+    Write-Status 'step' @{ phase = 'vc-runtime'; step = 'installed' }
+  }
   if (-not (Test-Path -LiteralPath (Join-Path $edgeRecord 'completed.json'))) {
     Invoke-Phase 'install-point-server' @('-BranchId', $P.Branch, '-SourceCommit', $P.Commit, '-RuntimeArchive', (Join-Path $kit $P.Runtime), '-RuntimeSha256', $P.RuntimeSha, '-NodeArchive', (Join-Path $kit $P.Node), '-PostgresArchive', (Join-Path $kit $P.Postgres), '-WinSwExecutable', (Join-Path $kit $P.WinSw))
   }
@@ -524,6 +556,14 @@ export const POINT_KIT_MESSAGES = Object.freeze({
   CLAIM_POINT_HAS_SERVER:
     'У этой точки уже есть сервер. Для этого компьютера нужен код «Добавить кассу».',
   DESK: 'Сервер установлен, но кассу подключить не удалось. Получите в бэк-офисе код «Добавить кассу» для этой кассы.',
+  VC_RUNTIME_FAILED:
+    'Не удалось установить компонент Microsoft Visual C++, нужный базе данных. Перезагрузите компьютер и нажмите кнопку ещё раз.',
+  VC_RUNTIME_SIGNATURE:
+    'Файл компонента Microsoft Visual C++ не прошёл проверку подписи. Нажмите кнопку ещё раз.',
+  INSTALL_POINT_SERVER_FAILED:
+    'Не удалось установить базу данных и сервер точки. Журнал сохранён: C:\\ProgramData\\PickChickPointKit. Напишите в поддержку PickChick.',
+  INSTALL_POINT_SERVICES_FAILED:
+    'Сервер установлен, но не удалось запустить его службы. Журнал сохранён: C:\\ProgramData\\PickChickPointKit. Напишите в поддержку PickChick.',
   FAILED: 'Установка остановилась. Файлы сохранены для проверки; напишите в поддержку PickChick.',
 });
 
@@ -636,12 +676,15 @@ export function createPointInstall({
       running = true;
       run(code, branchId)
         .catch((error) => {
-          const reason = POINT_KIT_MESSAGES[error?.message]
-            ? error.message
-            : error?.message === 'CLAIM_RATE_LIMITED'
+          const raw = typeof error?.message === 'string' ? error.message : '';
+          const reason = POINT_KIT_MESSAGES[raw]
+            ? raw
+            : raw === 'CLAIM_RATE_LIMITED'
               ? 'POINT_KIT_OFFLINE'
               : 'FAILED';
-          set('failed', { code: reason, message: POINT_KIT_MESSAGES[reason] });
+          // The bootstrap's own code (A-Z and _ only) goes on screen for support.
+          const shown = reason === 'FAILED' && /^[A-Z_]{3,40}$/.test(raw) ? ` Код: ${raw}.` : '';
+          set('failed', { code: reason, message: POINT_KIT_MESSAGES[reason] + shown });
         })
         .finally(async () => {
           running = false;
