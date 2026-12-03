@@ -584,15 +584,21 @@ else {
           typeof message !== 'object' ||
           Array.isArray(message) ||
           Object.keys(message).length !== 2 ||
-          !['inspect', 'install', 'status'].includes(message.operation) ||
+          !['inspect', 'install', 'status', 'resume'].includes(message.operation) ||
           typeof message.code !== 'string' ||
           message.code.length > 40
         )
           return refuse('INVALID_REQUEST');
         if (message.operation === 'status') {
           const progress = pointInstall ? pointInstall.status() : { phase: 'idle' };
+          // An install of this kit stopped after its claim: «Продолжить установку», no code.
+          const resumable =
+            pointInstall && ['idle', 'failed'].includes(progress.phase)
+              ? await pointInstall.resumable()
+              : false;
           return {
             ok: true,
+            resumable,
             progress: {
               phase: progress.phase,
               text:
@@ -603,6 +609,11 @@ else {
                     : (POINT_KIT_STEPS[progress.phase] ?? ''),
             },
           };
+        }
+        if (message.operation === 'resume') {
+          if (!pointInstall || message.code !== '') return refuse('NOT_READY');
+          if (!(await pointInstall.resumable())) return refuse('UNAVAILABLE');
+          return pointInstall.resume() ? { ok: true, started: true } : refuse('UNAVAILABLE');
         }
         if (message.operation === 'install' && !pointInstall) return refuse('NOT_READY');
         if (inspecting) return refuse('UNAVAILABLE');

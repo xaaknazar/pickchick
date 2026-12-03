@@ -178,5 +178,9 @@ test('the install screen ships with the POS and main answers it on its own chann
   const preload = await readFile(desktopFile('preload.cjs'), 'utf8');
   assert.match(preload, /pickchickPosInstall/);
   assert.match(preload, /pickchick-pos:point-install-v1/);
+  // «Продолжить установку» after a stop past the claim: no code crosses.
+  assert.match(preload, /operation: 'resume', code: ''/);
+  const view = await readFile(desktopFile('../pos/src/v2/install-view.js'), 'utf8');
+  assert.match(view, /Продолжить установку/);
   assert.match(preload, /pickchickPosPairing/, 'the desk pairing bridge stays');
 });

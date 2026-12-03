@@ -243,6 +243,30 @@ jobs:
           if ($ready.dependencies.database -ne 'up') { throw 'edge database is not up' }
           # The bootstrap's expected exit 1 is still in $LASTEXITCODE, which the runner would report.
           exit 0
+      - name: A second attempt continues where the first stopped, with the same tunnel key
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = $env:RUNNER_TEMP
+          $staging = Join-Path $t 'PickChickPOS\point-kit'
+          $key = 'C:\ProgramData\PickChick\FulfillmentSync\cloud-tunnel_ed25519.pub'
+          if (-not (Test-Path $key)) { throw 'the first attempt made no tunnel key' }
+          $before = (Get-FileHash $key -Algorithm SHA256).Hash
+          $lines = @(Get-Content 'C:\ProgramData\PickChickPointKit\out\status.jsonl').Count
+          # A new code from the back office (the first one was refused); same register command.
+          [IO.File]::WriteAllText((Join-Path $staging 'code.txt'), '4827')
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ([IO.File]::ReadAllText((Join-Path $t 'bootstrap.txt')))
+          $exit = $LASTEXITCODE
+          $status = @(Get-Content 'C:\ProgramData\PickChickPointKit\out\status.jsonl' | Select-Object -Skip $lines | ForEach-Object { $_ | ConvertFrom-Json })
+          $status | ForEach-Object { Write-Host ($_ | ConvertTo-Json -Compress) }
+          $steps = @($status | Where-Object { $_.state -eq 'step' } | ForEach-Object { $_.step })
+          if (@($status | Where-Object { $_.state -eq 'step' -and $_.phase -eq 'install-point-server' }).Count) { throw 'the core was installed again' }
+          foreach ($want in @('resume', 'directories', 'tunnel_key')) { if ($steps -notcontains $want) { throw "missing step $want" } }
+          if ((Get-FileHash $key -Algorithm SHA256).Hash -ne $before) { throw 'the tunnel key was made again' }
+          $last = $status[-1]
+          if ($exit -ne 1 -or $last.state -ne 'failed' -or $last.code -notmatch '^CLAIM_[A-Z_]+$') { throw 'the second attempt did not reach the claim' }
+          if (Test-Path (Join-Path $staging 'code.txt')) { throw 'the code stayed in the desk folder' }
+          exit 0
       - name: Phase logs of the register's bootstrap
         if: failure()
         shell: powershell

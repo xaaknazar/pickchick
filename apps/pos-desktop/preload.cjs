@@ -107,7 +107,10 @@ contextBridge.exposeInMainWorld('pickchickPosInstall', {
       operation: 'install',
       code: typeof code === 'string' ? code.slice(0, 40) : '',
     }),
-  // Progress of the started install: {ok:true, progress:{phase, text}}.
+  // Progress of the started install: {ok:true, resumable, progress:{phase, text}}.
   status: () =>
     ipcRenderer.invoke('pickchick-pos:point-install-v1', { operation: 'status', code: '' }),
+  // «Продолжить установку» of an install that stopped after its claim; no code crosses.
+  resume: () =>
+    ipcRenderer.invoke('pickchick-pos:point-install-v1', { operation: 'resume', code: '' }),
 });

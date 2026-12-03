@@ -34,6 +34,7 @@ const {
   parseWhoami,
   psQuote,
   readKitManifest,
+  resumableInstall,
 } = kitModule;
 
 const commit = 'abcdef0'.padEnd(40, '1');
@@ -377,7 +378,7 @@ test('download: the register line shows the file, megabytes and a resumed link',
 });
 
 /** A whole install with fakes: the bootstrap's status lines appear as the clock moves. */
-async function runInstall({ lines, desk, linkFailures = 0, elevateCode = 0 }) {
+async function runInstall({ lines, desk, linkFailures = 0, elevateCode = 0, resume = false }) {
   const directory = await mkdtemp(join(tmpdir(), 'point-kit-'));
   let clock = Date.parse('2026-12-02T20:00:00Z');
   const at = (offset) => new Date(clock + offset).toISOString();
@@ -426,8 +427,13 @@ async function runInstall({ lines, desk, linkFailures = 0, elevateCode = 0 }) {
     },
     permissionMs: 60_000,
   });
-  assert.equal(job.start('K7M2Q9XRTP', branchId), true);
-  assert.equal(job.start('K7M2Q9XRTP', branchId), false, 'one install at a time');
+  if (resume) {
+    assert.equal(job.resume(), true);
+    assert.equal(job.resume(), false, 'one install at a time');
+  } else {
+    assert.equal(job.start('K7M2Q9XRTP', branchId), true);
+    assert.equal(job.start('K7M2Q9XRTP', branchId), false, 'one install at a time');
+  }
   for (let i = 0; i < 400 && !['linked', 'failed'].includes(job.status().phase); i++)
     await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
@@ -507,4 +513,56 @@ test('the register ships the install module and asks main for progress on its ch
     Object.values(POINT_KIT_MESSAGES),
   ))
     assert.doesNotMatch(text, /тест|test/i);
+});
+
+test('an install that stopped after its claim goes on without a code, from the same kit', async () => {
+  const line = (value) => JSON.stringify({ at: '2026-12-03T17:19:00Z', ...value });
+  const text = (...values) => values.map(line).join('\n') + '\n';
+  const elevated = { state: 'elevated', commit: 'abcdef0' };
+  const claimed = { state: 'step', phase: 'install-point-services', step: 'claimed' };
+  const failed = { state: 'failed', code: 'INSTALL_POINT_SERVICES_FAILED' };
+  assert.equal(resumableInstall(text(elevated, claimed, failed), 'abcdef0'), true);
+  // Another kit (the register was updated): its own core would be installed; not offered.
+  assert.equal(resumableInstall(text(elevated, claimed, failed), '1234567'), false);
+  assert.equal(resumableInstall(text(elevated, failed), 'abcdef0'), false, 'not claimed: a code');
+  assert.equal(
+    resumableInstall(text(elevated, claimed, failed, elevated, { state: 'done' }), 'abcdef0'),
+    false,
+  );
+  assert.equal(resumableInstall(text(elevated, claimed, failed, elevated), 'abcdef0'), false);
+  assert.equal(resumableInstall('', 'abcdef0'), false);
+
+  const kit = parseKitManifest(manifest());
+  const script = bootstrapScript({ kit, staging, branchId: null, origin, sid, resume: true });
+  assert.ok(script.includes("Branch=''"));
+  assert.ok(script.includes("throw 'RESUME_NO_CORE'"), 'no core: never installed without a point');
+  assert.ok(script.includes("$phase += @('-CodeFile', $codeFile)"), 'a code only when staged');
+  assert.ok(/^[\t\n -~]*$/.test(script));
+  assert.throws(
+    () => bootstrapScript({ kit, staging, branchId, origin, sid, resume: true }),
+    /POINT_KIT_INVALID/,
+  );
+  assert.throws(
+    () => bootstrapScript({ kit, staging, branchId: null, origin, sid }),
+    /POINT_KIT_INVALID/,
+  );
+
+  const result = await runInstall({
+    resume: true,
+    lines: [
+      { state: 'elevated' },
+      { state: 'checked' },
+      { state: 'core_ready' },
+      { state: 'step', phase: 'install-point-services', step: 'resume' },
+      { state: 'services_ready' },
+      { state: 'desk_ready' },
+    ],
+    desk: JSON.stringify({
+      code: 'abcd-abcd-abcd-abcd-abcd-abcd-abcd-abcd',
+      expires_at: '2099-01-01T00:00:00Z',
+    }),
+  });
+  assert.equal(result.status.phase, 'linked');
+  assert.deepEqual(result.written, [], 'no code is written');
+  assert.equal(POINT_KIT_MESSAGES.RESUME_NO_CORE.includes('новый код'), true);
 });

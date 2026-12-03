@@ -21,9 +21,12 @@ the same release. Steps, each with one JSON progress line on standard output:
      -KitchenOnly later);
  10. identity renewal (install-identity-rotation.ps1 next to this script, automatic, with the
      POS sync copy).
-Nothing secret is printed. A failed run leaves its files for inspection; the claim cannot be
-repeated (the point then has a server): the manager deactivates it in the back office and the
-computer is reinstalled from a new code.
+Nothing secret is printed. A stopped run is continued by running this phase again (03.12.2026,
+as iiko applies its numbered steps in order): every step keeps what an earlier run of it left and
+does the rest. Before the claim a new code is needed; after it the code file is not read, the
+claim is never repeated (the point already has this server) and the files of the claim are used.
+Only a claim without its tunnel key, or a broken claim directory, still needs 'Replace the point
+server' in the back office and a new code.
 #>
 [CmdletBinding()]
 param(
@@ -334,6 +337,31 @@ function Install-LanGateway([string]$BranchLabel) {
     return [pscustomobject]@{ Address = $lan.Address; CertificateSha256 = $certificateSha256 }
 }
 
+# A continued run: the gateway this phase finished is kept (and started); a half-made one is
+# removed so that Install-LanGateway makes it again; one installed otherwise is refused.
+function Resume-LanGateway {
+    $record = Join-Path $lanDataRoot 'installation.json'
+    if (Test-Path -LiteralPath $record -PathType Leaf) {
+        $done = [IO.File]::ReadAllText($record) | ConvertFrom-Json
+        if ($done.installedBy -cne 'install-point-services.ps1' -or -not $done.completed) { throw 'A LAN gateway is already installed on this computer; nothing was changed.' }
+        Start-Service -Name PickChickKitchenLAN
+        (Get-Service PickChickKitchenLAN).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        return [pscustomobject]@{ Address = [string]$done.cashierAddress; CertificateSha256 = [string]$done.certificateSha256 }
+    }
+    if (Get-Service -Name PickChickKitchenLAN -ErrorAction SilentlyContinue) {
+        Stop-Service -Name PickChickKitchenLAN -Force -ErrorAction SilentlyContinue
+        $null = & (Join-Path $env:SystemRoot 'System32\sc.exe') delete PickChickKitchenLAN
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        while ((Get-Service -Name PickChickKitchenLAN -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
+        if (Get-Service -Name PickChickKitchenLAN -ErrorAction SilentlyContinue) { throw 'The half-made LAN gateway could not be removed.' }
+    }
+    Remove-NetFirewallRule -Name PickChickKitchenLAN -ErrorAction SilentlyContinue
+    foreach ($path in @($lanServiceRoot, $lanDataRoot)) {
+        if (Test-Path -LiteralPath $path) { Assert-OrdinaryPath $path; Remove-Item -LiteralPath $path -Recurse -Force }
+    }
+    return $null
+}
+
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::Is64BitProcess -or $PSVersionTable.PSEdition -ne 'Desktop') {
     throw 'Use elevated 64-bit Windows PowerShell 5.1.'
 }
@@ -353,18 +381,34 @@ if ($KitchenOnly) {
     return
 }
 
-if ((Test-Path -LiteralPath $servicesRecord) -or (Test-Path -LiteralPath $claimDir)) { throw 'The services phase already ran on this computer; nothing was repeated.' }
-if (-not $CloudOrigin -or -not $CodeFile) { throw 'The cloud origin and the code file are required.' }
-foreach ($name in @('PickChickFulfillmentTunnel', 'PickChickSyncTunnel', 'PickChickFulfillmentWorker', 'PickChickMenuSyncWorker', 'PickChickDeviceAccessWorker', 'PickChickPosSync')) {
-    if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'A service of this phase already exists; nothing was changed.' }
+if (Test-Path -LiteralPath $servicesRecord) { throw 'The services phase already ran on this computer; nothing was repeated.' }
+# A claim directory without services.json: an earlier run of this phase stopped; continue it.
+$resume = Test-Path -LiteralPath $claimDir
+$claimIdentity = Join-Path $claimDir 'device-identity.json'
+$alreadyClaimed = Test-Path -LiteralPath $claimIdentity -PathType Leaf
+if ($resume) {
+    Assert-OrdinaryPath $claimDir
+    $claimFiles = @(Get-ChildItem -LiteralPath $claimDir -Force)
+    # writeClaim writes device-identity.json first: other files without it are a broken claim.
+    if (-not $alreadyClaimed -and $claimFiles.Count) { throw 'The claim of this computer is incomplete. Replace the point server in the back office and install from a new code.' }
 }
-foreach ($port in @(43100, 43110)) {
-    if (@(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count) { throw 'A tunnel port is occupied.' }
+if ($alreadyClaimed) {
+    # The code is not needed any more; it is never sent twice.
+    if ($CodeFile -and (Test-Path -LiteralPath $CodeFile -PathType Leaf)) { Assert-OrdinaryPath $CodeFile; [IO.File]::Delete($CodeFile) }
+} elseif (-not $CloudOrigin -or -not $CodeFile) { throw 'The cloud origin and the code file are required.' }
+if ($resume) { Write-Step 'resume' @{ claimed = $alreadyClaimed } }
+if (-not $resume) {
+    foreach ($name in @('PickChickFulfillmentTunnel', 'PickChickSyncTunnel', 'PickChickFulfillmentWorker', 'PickChickMenuSyncWorker', 'PickChickDeviceAccessWorker', 'PickChickPosSync')) {
+        if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'A service of this phase already exists; nothing was changed.' }
+    }
+    foreach ($port in @(43100, 43110)) {
+        if (@(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count) { throw 'A tunnel port is occupied.' }
+    }
+    if ((Get-Service -Name PickChickKitchenLAN -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $lanServiceRoot) -or (Test-Path -LiteralPath $lanDataRoot) -or (Get-NetFirewallRule -Name PickChickKitchenLAN -ErrorAction SilentlyContinue)) {
+        throw 'A LAN gateway is already installed on this computer; nothing was changed.'
+    }
+    if (@(Get-NetTCPConnection -LocalPort $lanPort -State Listen -ErrorAction SilentlyContinue).Count) { throw 'The LAN port 3443 is occupied.' }
 }
-if ((Get-Service -Name PickChickKitchenLAN -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $lanServiceRoot) -or (Test-Path -LiteralPath $lanDataRoot) -or (Get-NetFirewallRule -Name PickChickKitchenLAN -ErrorAction SilentlyContinue)) {
-    throw 'A LAN gateway is already installed on this computer; nothing was changed.'
-}
-if (@(Get-NetTCPConnection -LocalPort $lanPort -State Listen -ErrorAction SilentlyContinue).Count) { throw 'The LAN port 3443 is occupied.' }
 foreach ($name in @('kitchen-lan-gateway.mjs', 'lan-route-profiles.mjs', 'kitchen-lan-check.mjs')) {
     if (-not (Test-Path -LiteralPath (Join-Path $scriptRoot $name) -PathType Leaf)) { throw 'The LAN gateway files are missing next to this script.' }
 }
@@ -379,38 +423,58 @@ foreach ($tool in @($ssh, $keygen)) {
 $layout = (Invoke-Node @((Join-Path $appRoot 'infra\windows\point-services.mjs'), 'layout', $SourceCommit) 'services-layout').Output | ConvertFrom-Json
 foreach ($directory in $layout.directories) {
     Assert-OrdinaryPath $directory.path
-    if (Test-Path -LiteralPath $directory.path) { throw 'A directory of this phase already exists; nothing was overwritten.' }
+    if (Test-Path -LiteralPath $directory.path) {
+        if (-not $resume) { throw 'A directory of this phase already exists; nothing was overwritten.' }
+        Set-Acl -LiteralPath $directory.path -AclObject (New-Acl $directory.access $true)
+        continue
+    }
     $null = [IO.Directory]::CreateDirectory($directory.path, (New-Acl $directory.access $true))
 }
-$null = [IO.Directory]::CreateDirectory($claimDir, (New-Acl 'private' $true))
+if (-not $resume) { $null = [IO.Directory]::CreateDirectory($claimDir, (New-Acl 'private' $true)) }
 Write-Step 'directories'
 
 # 2. Tunnel key, born here.
 $key = [string]$layout.tunnel_key
-$null = Invoke-Native $keygen ('-q -t ed25519 -N "" -C pickchick-point-server -f ' + (Quote-WindowsArgument $key)) 'tunnel-key'
+$keyReady = (Test-Path -LiteralPath $key -PathType Leaf) -and (Test-Path -LiteralPath ($key + '.pub') -PathType Leaf)
+if ($alreadyClaimed -and -not $keyReady) { throw 'The tunnel key this server gave the cloud is missing. Replace the point server in the back office and install from a new code.' }
+if (-not $keyReady) {
+    # Not claimed yet: a half-made key is made again.
+    foreach ($path in @($key, ($key + '.pub'))) { if (Test-Path -LiteralPath $path) { [IO.File]::Delete($path) } }
+    $null = Invoke-Native $keygen ('-q -t ed25519 -N "" -C pickchick-point-server -f ' + (Quote-WindowsArgument $key)) 'tunnel-key'
+}
 foreach ($path in @($key, ($key + '.pub'))) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Tunnel key was not created.' } }
 Set-Acl -LiteralPath $key -AclObject (New-Acl 'key' $false)
 Set-Acl -LiteralPath ($key + '.pub') -AclObject (New-Acl 'read' $false)
 Write-Step 'tunnel_key'
 
-# 3. Claim: the code is read once and its file removed.
-Assert-OrdinaryPath $CodeFile
-$codeItem = Get-Item -LiteralPath $CodeFile -Force
-if ($codeItem.PSIsContainer -or $codeItem.Length -gt 64) { throw 'Unexpected code file.' }
-$code = [IO.File]::ReadAllText($CodeFile).Trim()
-[IO.File]::Delete($CodeFile)
-$claim = Invoke-Node @((Join-Path $appRoot 'infra\windows\point-install-claim.mjs'), $CloudOrigin, $claimDir, ($key + '.pub')) 'claim' $code 60 -AllowFailure
-$code = $null
-if ($claim.ExitCode -ne 0) {
-    $reason = if ($claim.Error -match '^[A-Z_]{4,20}$') { $claim.Error } else { 'FAILED' }
-    Write-Step 'claim_failed' @{ code = $reason }
-    throw "The cloud did not accept the code: $reason"
+# 3. Claim: the code is read once and its file removed; a continued run uses the claim it has.
+if ($alreadyClaimed) {
+    $branchFile = Join-Path $claimDir 'branch.json'
+    $branchName = if (Test-Path -LiteralPath $branchFile -PathType Leaf) { [string]([IO.File]::ReadAllText($branchFile) | ConvertFrom-Json).name } else { '' }
+    $claimed = [pscustomobject]@{ branch_name = $branchName; desk = (Test-Path -LiteralPath (Join-Path $claimDir 'desk.json') -PathType Leaf) }
+    Write-Step 'claimed' @{ branch_name = [string]$claimed.branch_name; desk = [bool]$claimed.desk; kept = $true }
+} else {
+    Assert-OrdinaryPath $CodeFile
+    $codeItem = Get-Item -LiteralPath $CodeFile -Force
+    if ($codeItem.PSIsContainer -or $codeItem.Length -gt 64) { throw 'Unexpected code file.' }
+    $code = [IO.File]::ReadAllText($CodeFile).Trim()
+    [IO.File]::Delete($CodeFile)
+    $claim = Invoke-Node @((Join-Path $appRoot 'infra\windows\point-install-claim.mjs'), $CloudOrigin, $claimDir, ($key + '.pub')) 'claim' $code 60 -AllowFailure
+    $code = $null
+    if ($claim.ExitCode -ne 0) {
+        $reason = if ($claim.Error -match '^[A-Z_]{4,20}$') { $claim.Error } else { 'FAILED' }
+        Write-Step 'claim_failed' @{ code = $reason }
+        throw "The cloud did not accept the code: $reason"
+    }
+    $claimed = $claim.Output | ConvertFrom-Json
+    Write-Step 'claimed' @{ branch_name = [string]$claimed.branch_name; desk = [bool]$claimed.desk }
 }
-$claimed = $claim.Output | ConvertFrom-Json
-Write-Step 'claimed' @{ branch_name = [string]$claimed.branch_name; desk = [bool]$claimed.desk }
 
-# 4. Service files.
-$written = (Invoke-Node @((Join-Path $appRoot 'infra\windows\point-services.mjs'), 'write', $toolsRoot, $claimDir, $SourceCommit) 'services-write').Output | ConvertFrom-Json
+# 4. Service files; a continued run keeps the files an earlier run wrote (the identity may be
+# renewed already) and writes the missing ones.
+$writeArguments = @((Join-Path $appRoot 'infra\windows\point-services.mjs'), 'write', $toolsRoot, $claimDir, $SourceCommit)
+if ($resume) { $writeArguments += '--resume' }
+$written = (Invoke-Node $writeArguments 'services-write').Output | ConvertFrom-Json
 foreach ($file in $written.files) {
     Assert-OrdinaryPath $file.path
     $access = if ($file.access -ceq 'identity') { 'identity' } else { [string]$file.access }
@@ -421,9 +485,9 @@ Write-Step 'files' @{ count = @($written.files).Count }
 # 5. Services registered; Edge on the server environment.
 foreach ($service in $written.services) {
     Assert-OrdinaryPath $service.image
-    [IO.File]::Copy($wrapperSource, $service.image, $false)
+    if (-not (Test-Path -LiteralPath $service.image -PathType Leaf)) { [IO.File]::Copy($wrapperSource, $service.image, $false) }
     Set-Acl -LiteralPath $service.image -AclObject (New-Acl 'read' $false)
-    $null = Invoke-Native $service.image 'install' ('register-' + $service.id)
+    if (-not (Get-Service -Name $service.id -ErrorAction SilentlyContinue)) { $null = Invoke-Native $service.image 'install' ('register-' + $service.id) }
 }
 Restart-Service -Name PickChickEdge
 (Get-Service PickChickEdge).WaitForStatus('Running', [TimeSpan]::FromSeconds(40))
@@ -443,8 +507,11 @@ foreach ($name in $written.start_order) {
 }
 Write-Step 'started'
 
-# 8. LAN gateway: desks link by code, kitchen screens are added later.
-$lan = Install-LanGateway ([string]$claimed.branch_name)
+# 8. LAN gateway: desks link by code, kitchen screens are added later. A continued run keeps a
+# gateway this phase finished and makes a half-made one again.
+$lan = $null
+if ($resume) { $lan = Resume-LanGateway }
+if (-not $lan) { $lan = Install-LanGateway ([string]$claimed.branch_name) }
 Write-Step 'lan_gateway' @{ address = $lan.Address }
 
 # 9. Kitchen after the first menu.

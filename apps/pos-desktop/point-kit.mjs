@@ -347,10 +347,11 @@ export function parseWhoami(text) {
  * The elevated bootstrap: every value is checked here and enters the script as a quoted literal.
  * `staging` holds the downloaded files and `code.txt`; `sid` is the Windows user of this desk.
  */
-export function bootstrapScript({ kit, staging, branchId, origin, sid }) {
+export function bootstrapScript({ kit, staging, branchId, origin, sid, resume = false }) {
   if (
     !COMMIT.test(kit?.sourceCommit ?? '') ||
-    !UUID.test(branchId ?? '') ||
+    // A continued install has no code and no point: the core and the claim are on this computer.
+    !(resume ? branchId === null : UUID.test(branchId ?? '')) ||
     !ORIGIN.test(origin ?? '') ||
     !SID.test(sid ?? '') ||
     typeof staging !== 'string' ||
@@ -370,7 +371,7 @@ export function bootstrapScript({ kit, staging, branchId, origin, sid }) {
   const plan = [
     `Staging=${psQuote(staging)}`,
     `Commit=${psQuote(kit.sourceCommit)}`,
-    `Branch=${psQuote(branchId)}`,
+    `Branch=${psQuote(branchId ?? '')}`,
     `Origin=${psQuote(origin)}`,
     `Sid=${psQuote(sid)}`,
     ...Object.entries(files).flatMap(([key, f]) => [
@@ -427,7 +428,7 @@ try {
       Set-Acl -LiteralPath $d -AclObject (New-KitAcl ($d -eq $out) $true)
     } else { $null = [IO.Directory]::CreateDirectory($d, (New-KitAcl ($d -eq $out) $true)) }
   }
-  Write-Status 'elevated'
+  Write-Status 'elevated' @{ commit = $short }
   if (Test-Path -LiteralPath $kit) { Remove-Item -LiteralPath $kit -Recurse -Force }
   $null = [IO.Directory]::CreateDirectory($kit, (New-KitAcl $false $true))
   foreach ($key in @('Runtime', 'Scripts', 'Node', 'Postgres', 'WinSw', 'VcRedist')) {
@@ -452,15 +453,21 @@ try {
     Write-Status 'step' @{ phase = 'vc-runtime'; step = 'installed' }
   }
   if (-not (Test-Path -LiteralPath (Join-Path $edgeRecord 'completed.json'))) {
+    if (-not $P.Branch) { throw 'RESUME_NO_CORE' }
     Invoke-Phase 'install-point-server' @('-BranchId', $P.Branch, '-SourceCommit', $P.Commit, '-RuntimeArchive', (Join-Path $kit $P.Runtime), '-RuntimeSha256', $P.RuntimeSha, '-NodeArchive', (Join-Path $kit $P.Node), '-PostgresArchive', (Join-Path $kit $P.Postgres), '-WinSwExecutable', (Join-Path $kit $P.WinSw))
   }
   Write-Status 'core_ready'
   if (-not (Test-Path -LiteralPath (Join-Path $edgeRecord 'services.json'))) {
-    $codeFile = Join-Path $kit 'code.txt'
+    # A continued install has no code: the services phase goes on from its own claim.
+    $phase = @('-SourceCommit', $P.Commit, '-CloudOrigin', $P.Origin, '-MenuWaitMinutes', '0')
     $staged = Join-Path $P.Staging 'code.txt'
-    [IO.File]::Copy($staged, $codeFile, $false)
-    [IO.File]::Delete($staged)
-    Invoke-Phase 'install-point-services' @('-SourceCommit', $P.Commit, '-CloudOrigin', $P.Origin, '-CodeFile', $codeFile, '-MenuWaitMinutes', '0')
+    if (Test-Path -LiteralPath $staged) {
+      $codeFile = Join-Path $kit 'code.txt'
+      [IO.File]::Copy($staged, $codeFile, $false)
+      [IO.File]::Delete($staged)
+      $phase += @('-CodeFile', $codeFile)
+    }
+    Invoke-Phase 'install-point-services' $phase
   }
   Write-Status 'services_ready'
   $deskClaim = Join-Path $edgeRecord 'claim\\desk.json'
@@ -564,8 +571,30 @@ export const POINT_KIT_MESSAGES = Object.freeze({
     'Не удалось установить базу данных и сервер точки. Журнал сохранён: C:\\ProgramData\\PickChickPointKit. Напишите в поддержку PickChick.',
   INSTALL_POINT_SERVICES_FAILED:
     'Сервер установлен, но не удалось запустить его службы. Журнал сохранён: C:\\ProgramData\\PickChickPointKit. Напишите в поддержку PickChick.',
+  RESUME_NO_CORE:
+    'Установку на этом компьютере продолжить нельзя. Получите в бэк-офисе новый код и начните заново.',
   FAILED: 'Установка остановилась. Файлы сохранены для проверки; напишите в поддержку PickChick.',
 });
+
+/**
+ * An install of this kit (`commit`, 7 letters) that stopped after the cloud took its code: the
+ * register offers «Продолжить установку» without a code (03.12.2026: three manual finishes on
+ * the monoblock). Read from status.jsonl, which the desk may read.
+ */
+export function resumableInstall(text, commit) {
+  const lines = parseStatus(text);
+  const started = lines.findLastIndex((line) => line.state === 'elevated');
+  if (started < 0 || lines[started].commit !== commit) return false;
+  const claimed = lines.some(
+    (line) =>
+      line.state === 'step' && line.phase === 'install-point-services' && line.step === 'claimed',
+  );
+  const last = lines
+    .slice(started)
+    .filter((line) => line.state !== 'step')
+    .at(-1);
+  return claimed && last?.state === 'failed';
+}
 
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -629,8 +658,9 @@ export function createPointInstall({
       });
     }
     const sid = parseWhoami(await whoami());
-    const script = bootstrapScript({ kit, staging, branchId, origin, sid });
-    await writeCode(win32.join(staging, 'code.txt'), code);
+    const resume = code === null;
+    const script = bootstrapScript({ kit, staging, branchId, origin, sid, resume });
+    if (!resume) await writeCode(win32.join(staging, 'code.txt'), code);
     const started = now();
     set('permission');
     if ((await elevate(elevationArguments(encodeCommand(script)))) !== 0)
@@ -669,28 +699,41 @@ export function createPointInstall({
     await remove(DESK_FILE).catch(() => {});
     set('linked');
   }
+  function begin(code, branchId) {
+    if (running) return false;
+    running = true;
+    run(code, branchId)
+      .catch((error) => {
+        const raw = typeof error?.message === 'string' ? error.message : '';
+        const reason = POINT_KIT_MESSAGES[raw]
+          ? raw
+          : raw === 'CLAIM_RATE_LIMITED'
+            ? 'POINT_KIT_OFFLINE'
+            : 'FAILED';
+        // The bootstrap's own code (A-Z and _ only) goes on screen for support.
+        const shown = reason === 'FAILED' && /^[A-Z_]{3,40}$/.test(raw) ? ` Код: ${raw}.` : '';
+        set('failed', { code: reason, message: POINT_KIT_MESSAGES[reason] + shown });
+      })
+      .finally(async () => {
+        running = false;
+        await remove(win32.join(staging, 'code.txt')).catch(() => {});
+      });
+    return true;
+  }
   return {
     status: () => ({ ...state }),
-    start(code, branchId) {
+    start: (code, branchId) => begin(code, branchId),
+    /** «Продолжить установку»: the same kit, no code, the server goes on from its claim. */
+    resume: () => begin(null, null),
+    /** True when an install of this kit stopped after its claim (resumableInstall). */
+    async resumable() {
       if (running) return false;
-      running = true;
-      run(code, branchId)
-        .catch((error) => {
-          const raw = typeof error?.message === 'string' ? error.message : '';
-          const reason = POINT_KIT_MESSAGES[raw]
-            ? raw
-            : raw === 'CLAIM_RATE_LIMITED'
-              ? 'POINT_KIT_OFFLINE'
-              : 'FAILED';
-          // The bootstrap's own code (A-Z and _ only) goes on screen for support.
-          const shown = reason === 'FAILED' && /^[A-Z_]{3,40}$/.test(raw) ? ` Код: ${raw}.` : '';
-          set('failed', { code: reason, message: POINT_KIT_MESSAGES[reason] + shown });
-        })
-        .finally(async () => {
-          running = false;
-          await remove(win32.join(staging, 'code.txt')).catch(() => {});
-        });
-      return true;
+      try {
+        const kit = await readKitManifest({ readBytes, directory: kitDirectory });
+        return resumableInstall(await readText(STATUS_FILE), kit.sourceCommit.slice(0, 7));
+      } catch {
+        return false;
+      }
     },
   };
 }
