@@ -31,6 +31,7 @@ import {
   MenuDishLinksConfirmCommand,
 } from './menu-dishes.js';
 import { StoreDocumentSaveCommand, StoreDocumentStateCommand } from './store-documents.js';
+import { StoreSalesActPostCommand } from './store-sales-acts.js';
 
 /**
  * Stock P1 of the back office (lane bo-ui, owner decision 05.11; design-bo-ui.md sections 2, 3,
@@ -196,6 +197,8 @@ export const P1Command = z.discriminatedUnion('type', [
   // «Склад как в iiko» (store-documents.ts, cloud 090): BACKOFFICE_CALCULATOR_ENABLED.
   StoreDocumentSaveCommand,
   StoreDocumentStateCommand,
+  // «Акт реализации» posted to the stock (store-sales-acts.ts): BACKOFFICE_CALCULATOR_ENABLED.
+  StoreSalesActPostCommand,
 ]);
 /** P1 commands of the automatic consumption (BACKOFFICE_STOCK_AUTOCONSUME_ENABLED). */
 export const AUTOCONSUME_COMMANDS: readonly string[] = Object.freeze([
@@ -232,6 +235,8 @@ export const P1_COMMAND_PERMISSIONS: Readonly<
   // A document dated before today (new or old) also needs store_docs.write_past.
   store_document_save: 'store_docs.write',
   store_document_state: 'store_docs.write',
+  // A day before today also needs store_docs.write_past (store-sales-acts.ts).
+  store_sales_act_post: 'store_docs.write',
 });
 /** The back-office option each P1 command needs besides its own feature checks. */
 export const P1_COMMAND_FLAGS: Readonly<
@@ -269,6 +274,7 @@ export const P1_COMMAND_FLAGS: Readonly<
   menu_dish_draft_link: ['calculatorEnabled'],
   store_document_save: ['calculatorEnabled'],
   store_document_state: ['calculatorEnabled'],
+  store_sales_act_post: ['calculatorEnabled'],
 });
 export type P1CommandInput = z.infer<typeof P1Command>;
 /** POST .../commands body of a P1 command (the same envelope as Request in model.ts). */

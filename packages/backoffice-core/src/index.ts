@@ -44,7 +44,8 @@ import {
   storeDocumentsReady,
   storeDocumentsWritable,
 } from './store-documents.js';
-import { nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
+import { postSalesActs, salesActsBefore, salesActsReady } from './store-sales-acts.js';
+import { almatyDay, nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
 import {
   isMenuQuery,
   menuDishCommand,
@@ -145,6 +146,7 @@ export * from './nomenclature.js';
 export * from './menu-dishes.js';
 export * from './realization.js';
 export * from './store-documents.js';
+export * from './store-sales-acts.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -1440,6 +1442,22 @@ export class Backoffice {
           result = done.result;
           before = done.before;
           entity = done.entity;
+        } else if (c.type === 'store_sales_act_post') {
+          // «Акт реализации» posted to the stock (store-sales-acts.ts, owner 03.12.2026): 084, 086
+          // and 090 with the write rights; a day before today needs store_docs.write_past, a day
+          // after today is refused. The nightly worker posts the same act as the system.
+          if (!(await salesActsReady(db))) throw new ErrorCode('NOT_READY');
+          const now = new Date();
+          if (
+            c.day < almatyDay(now) &&
+            !can(actor.effective, 'store_docs.write_past', this.options.calculatorEnabled === true)
+          )
+            throw new ErrorCode('FORBIDDEN', 'STORE_PAST_DATE');
+          before = await salesActsBefore(db, branch, c.day);
+          const done = await postSalesActs(db, branch, c.day, now, actor.id);
+          result = done;
+          // The audit names the act of the main store (v1 routes every line there).
+          entity = done.documents[0]?.id ?? null;
         } else if (c.type === 'discount_save' || c.type === 'discount_state') {
           // Discount editor (discounts.ts): the flag and the cloud075 rights; never published.
           if (!(await discountsAvailable(db, this.options))) throw new ErrorCode('NOT_READY');
