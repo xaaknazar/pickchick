@@ -11,7 +11,6 @@
 `nomenclature-owner.mjs grants write`. Тесты: PostgreSQL `store-sales-acts.test.mjs`. Кнопка в
 кабинете - отдельная задача. [backoffice-store-documents.md](operations/backoffice-store-documents.md).
 
-
 ## 3 декабря: вход в бэк-офис держится (код готов, не выпущено)
 
 Владелец 03.12: сессия кабинета pickchick.kz/backoffice быстро заканчивалась. Причины: 1 час без
