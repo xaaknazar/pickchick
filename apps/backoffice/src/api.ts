@@ -83,6 +83,35 @@ export function expensesPath(path: string, method: 'GET' | 'POST' | 'PUT' = 'GET
     ).test(pathname)
   );
 }
+/** «Склад» (stage 3, 03.12): the keys of GET .../ops/nomenclature?store=…, each at most once. */
+const STORE_KEYS = ['store', 'at', 'from', 'to', 'type', 'store_id', 'id'];
+function storeQuery(q: URLSearchParams) {
+  const keys = [...q.keys()];
+  const day = (k: string) => /^\d{4}-\d{2}-\d{2}$/.test(q.get(k) ?? '');
+  const only = (...allowed: string[]) => keys.every((k) => allowed.includes(k));
+  if (!STORE_KEYS.every((k) => q.getAll(k).length <= 1)) return false;
+  switch (q.get('store')) {
+    case 'stores':
+      return only('store');
+    case 'balances':
+      return (
+        only('store', 'at') &&
+        (q.get('at') === null || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(q.get('at') ?? ''))
+      );
+    case 'documents':
+      return (
+        only('store', 'from', 'to', 'type', 'store_id') &&
+        day('from') &&
+        day('to') &&
+        (q.get('type') === null || /^[a-z_]{1,40}$/.test(q.get('type') ?? '')) &&
+        (q.get('store_id') === null || new RegExp(`^${UUID}$`).test(q.get('store_id') ?? ''))
+      );
+    case 'document':
+      return only('store', 'id') && new RegExp(`^${UUID}$`).test(q.get('id') ?? '');
+    default:
+      return false;
+  }
+}
 export function allowedPath(path: string): boolean {
   if (/^branches(?:\/[a-f0-9-]{36}(?:\/(?:draft|draft\/seed|publish|assets))?)?$/.test(path))
     return true;
@@ -241,8 +270,15 @@ export function allowedPath(path: string): boolean {
       // «Акт реализации» (stage 3, 02.12): realization=<day> alone.
       (q.get('realization') === null ||
         (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
+      // «Склад» (stage 3, 03.12): store=stores|balances|documents|document with its own keys.
+      (q.get('store') === null || storeQuery(q)) &&
       [...q.keys()].every(
-        (k) => k === 'id' || k === 'date' || k === 'menu' || k === 'realization',
+        (k) =>
+          k === 'id' ||
+          k === 'date' ||
+          k === 'menu' ||
+          k === 'realization' ||
+          (q.get('store') !== null && STORE_KEYS.includes(k)),
       ) &&
       q.getAll('id').length <= 1 &&
       q.getAll('date').length <= 1 &&
@@ -738,6 +774,13 @@ const reasons: Record<string, string> = {
   CHART_EMPTY: 'Техкарта не заполнена: нужен хотя бы один ингредиент с брутто больше нуля.',
   CHART_PAST_DATE:
     'Техкарту в прошлом или уже действующую меняет только управляющий. Создайте новую версию с сегодняшнего дня.',
+  // «Склад» как в iiko (03.12.2026, store_document_save / store_document_state).
+  STORE_PAST_DATE: 'Документ с датой до сегодняшнего дня меняет только управляющий.',
+  STORE_UNKNOWN: 'Склад не найден или удалён. Обновите страницу и выберите склад.',
+  ITEM_UNKNOWN:
+    'Позиция удалена или не складская: услуги на складе не учитываются. Выберите другую позицию.',
+  AUTO_DOCUMENT: 'Акт реализации формируется автоматически и не правится вручную.',
+  DOCUMENT_DELETED: 'Документ удалён. Сначала верните его в черновик.',
   KIOSK_BRANCH_VERSION: 'Настройку уже изменили. Список обновлён - проверьте и повторите.',
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:

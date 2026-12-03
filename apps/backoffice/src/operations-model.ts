@@ -141,6 +141,10 @@ export function commandPermission(command: Data): string {
     case 'assembly_chart_save':
     case 'assembly_chart_delete':
       return 'charts.write';
+    // «Склад» (stage 3, 03.12.2026): a date before today also needs store_docs.write_past.
+    case 'store_document_save':
+    case 'store_document_state':
+      return 'store_docs.write';
     case 'revoke_device':
       return 'devices.write';
     case 'cancel_order':
@@ -308,6 +312,10 @@ export const RIGHTS_TEXT: Record<string, string> = {
   'charts.write': 'Техкарты с сегодняшнего дня ведут управляющий и бухгалтер-калькулятор.',
   'charts.write_past':
     'Техкарту в прошлом или уже действующую меняет только управляющий. Создайте новую версию с сегодняшнего дня.',
+  'store_docs.write':
+    'Складские документы ведут управляющий, начальник смены и бухгалтер-калькулятор.',
+  'store_docs.write_past':
+    'Документ с датой до сегодняшнего дня создаёт и меняет только управляющий.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the
@@ -680,6 +688,7 @@ export class OperationsModel {
       | 'costing'
       // «Номенклатура и техкарты» (01.12): 'nomenclature' (nomenclature-model.ts).
       // «Меню и блюда» (02.12): 'nomenclature' with menu=dishes (menu-dishes-model.ts).
+      // «Склад» (03.12): 'nomenclature' with store=… (store-documents-model.ts).
       | 'nomenclature',
     query: Record<string, string> = {},
   ) {
