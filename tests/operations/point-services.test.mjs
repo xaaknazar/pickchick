@@ -2,6 +2,7 @@
 // it writes is the one the workers and the ladder tools accept, nothing secret leaves the helper.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { win32 } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../../packages/platform/dist/index.js';
 import {
@@ -116,6 +117,13 @@ test('services: six, in start order, with the bindings later tools look for', ()
   }
   assert.ok(xml('PickChickPosSync').includes('<depend>PickChickSyncTunnel</depend>'));
   assert.ok(xml('PickChickPosSync').includes(l.posIdentity.replace(/\\/g, '\\')));
+  // Every parent of a LocalService identity is readable to it; only the operator folders are not
+  // (03.12.2026 monoblock: PickChickPosSync stopped on a private PosSync root).
+  const access = new Map(l.directories.map((d) => [d.path, d.access]));
+  for (const identity of [l.identity, l.posIdentity]) {
+    for (let dir = win32.dirname(identity); access.has(dir); dir = win32.dirname(dir))
+      assert.notEqual(access.get(dir), 'private', dir);
+  }
   assert.deepEqual(
     p.services.filter((s) => s.listen).map((s) => [s.id, s.listen]),
     [

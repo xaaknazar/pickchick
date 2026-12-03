@@ -84,7 +84,9 @@ export function pointLayout(sourceCommit) {
       { path: win32.join(device, 'service'), access: 'read' },
       { path: win32.join(device, 'logs'), access: 'modify' },
       { path: win32.join(PROGRAM, 'DeviceAccess'), access: 'read' },
-      { path: pos, access: 'private' },
+      // LocalService walks the parents of its identity (native-pos-sync-permissions.ps1), as the
+      // ladder's install-native-pos-sync.ps1 left it: the root readable, operator private.
+      { path: pos, access: 'read' },
       { path: win32.join(pos, 'operator'), access: 'private' },
       { path: win32.join(pos, 'service'), access: 'read' },
       { path: win32.join(pos, 'logs'), access: 'modify' },

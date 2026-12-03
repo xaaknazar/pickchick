@@ -97,6 +97,9 @@ function Invoke-Native([string]$Exe, [string]$ArgumentText, [string]$Step, [stri
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.RedirectStandardInput = $true
+    # Node writes UTF-8; the console code page (866) turned the point name into mojibake.
+    $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
     $start.EnvironmentVariables.Clear()
     foreach ($key in @('SystemRoot', 'WINDIR', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'SystemDrive', 'ProgramFiles')) {
         $value = [Environment]::GetEnvironmentVariable($key)
