@@ -6,9 +6,11 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ReadableStream } from 'node:stream/web';
 import test from 'node:test';
 import { setImmediate } from 'node:timers';
 import { pathToFileURL } from 'node:url';
+import { TextEncoder } from 'node:util';
 import { desktopFile } from './support.mjs';
 
 const kitModule = await import(pathToFileURL(desktopFile('point-kit.mjs')).href);
@@ -20,6 +22,8 @@ const {
   bootstrapScript,
   createPointInstall,
   downloadVerified,
+  downloadText,
+  DOWNLOAD_ATTEMPTS,
   elevationArguments,
   encodeCommand,
   kitFiles,
@@ -196,14 +200,19 @@ test('download: kept when already checked, refused on a wrong hash or an oversiz
       downloadVerified({ fetch, file: { ...file, name: 'c.zip', maxBytes: 3 }, directory }),
       /POINT_KIT_INVALID/,
     );
+    let pauses = 0;
     await assert.rejects(
       downloadVerified({
         fetch: async () => new Response('', { status: 404 }),
         file: { ...file, name: 'd.zip' },
         directory,
+        sleep: async () => {
+          pauses++;
+        },
       }),
       /POINT_KIT_OFFLINE/,
     );
+    assert.equal(pauses, DOWNLOAD_ATTEMPTS - 1, 'a failing link is tried again before OFFLINE');
     // A file of this build is copied and checked the same way; an absent one is "missing".
     const local = join(directory, 'source.zip');
     await writeFile(local, body);
@@ -234,6 +243,120 @@ test('download: kept when already checked, refused on a wrong hash or an oversiz
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('download: Electron net.fetch answers with an empty url, and that is not offline', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'point-kit-'));
+  try {
+    const body = 'kit file';
+    const file = { name: 'a.zip', url: 'https://x/a.zip', sha256: sha(body), maxBytes: 100 };
+    // new Response() has url '' exactly like Electron 44 net.fetch (checked on 44.2.0).
+    const path = await downloadVerified({ fetch: async () => new Response(body), file, directory });
+    assert.equal(await readFile(path, 'utf8'), body);
+    const plain = Object.defineProperty(new Response(body), 'url', { value: 'http://x/a.zip' });
+    await assert.rejects(
+      downloadVerified({
+        fetch: async () => plain,
+        file: { ...file, name: 'b.zip' },
+        directory,
+        sleep: async () => {},
+      }),
+      /POINT_KIT_OFFLINE/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('download: a dropped link resumes from the same byte with Range', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'point-kit-'));
+  try {
+    const body = 'abcdefghijklmnopqrstuvwxyz'.repeat(40);
+    const file = { name: 'pg.zip', url: 'https://x/pg.zip', sha256: sha(body), maxBytes: 10_000 };
+    const ranges = [];
+    let calls = 0;
+    const fetch = async (_url, init) => {
+      calls++;
+      const range = init?.headers?.Range;
+      ranges.push(range ?? null);
+      if (calls === 1) {
+        // 300 bytes, then the Wi-Fi drops.
+        let pulls = 0;
+        const stream = new ReadableStream({
+          pull(controller) {
+            if (pulls++ === 0) controller.enqueue(new TextEncoder().encode(body.slice(0, 300)));
+            else controller.error(new Error('reset'));
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      if (calls === 2) throw new TypeError('fetch failed');
+      const from = Number(/^bytes=(\d+)-$/.exec(range)[1]);
+      return new Response(body.slice(from), {
+        status: 206,
+        headers: { 'content-range': `bytes ${from}-${body.length - 1}/${body.length}` },
+      });
+    };
+    const seen = [];
+    const path = await downloadVerified({
+      fetch,
+      file,
+      directory,
+      sleep: async () => {},
+      progress: (p) => seen.push(p),
+    });
+    assert.equal(await readFile(path, 'utf8'), body);
+    assert.deepEqual(ranges, [null, 'bytes=300-', 'bytes=300-']);
+    assert.deepEqual(
+      seen.filter((p) => p.retry).map((p) => [p.retry, p.bytes]),
+      [
+        [1, 300],
+        [2, 300],
+      ],
+    );
+    // A server that ignores Range sends the whole file again: the part starts over.
+    const again = { ...file, name: 'pg2.zip' };
+    await writeFile(join(directory, 'pg2.zip.part'), body.slice(0, 100));
+    const whole = await downloadVerified({
+      fetch: async () => new Response(body, { status: 200 }),
+      file: again,
+      directory,
+    });
+    assert.equal(await readFile(whole, 'utf8'), body);
+    // A resumed part that does not add up is fetched once more from the start.
+    const bad = { ...file, name: 'pg3.zip' };
+    await writeFile(join(directory, 'pg3.zip.part'), 'X'.repeat(100));
+    const starts = [];
+    const fixed = await downloadVerified({
+      fetch: async (_url, init) => {
+        const range = init?.headers?.Range;
+        starts.push(range ?? null);
+        if (!range) return new Response(body, { status: 200 });
+        return new Response(body.slice(100), {
+          status: 206,
+          headers: { 'content-range': `bytes 100-${body.length - 1}/${body.length}` },
+        });
+      },
+      file: bad,
+      directory,
+    });
+    assert.equal(await readFile(fixed, 'utf8'), body);
+    assert.deepEqual(starts, ['bytes=100-', null]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('download: the register line shows the file, megabytes and a resumed link', () => {
+  assert.equal(downloadText({ file: 3, files: 5 }), 'Готовим файлы сервера… 3 из 5');
+  assert.equal(
+    downloadText({ file: 4, files: 5, mb: 120 }),
+    'Готовим файлы сервера… 4 из 5, 120 МБ',
+  );
+  assert.equal(
+    downloadText({ file: 4, files: 5, mb: 120, retry: 2 }),
+    'Готовим файлы сервера… 4 из 5, 120 МБ. Связь прервалась, докачиваем с того же места…',
+  );
 });
 
 /** A whole install with fakes: the bootstrap's status lines appear as the clock moves. */

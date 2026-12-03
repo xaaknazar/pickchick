@@ -134,12 +134,29 @@ async function hashFile(path) {
   return hash.digest('hex');
 }
 
+/** How a download of the publishers' files rides out a weak link (Wi-Fi at a point, owner 03.12). */
+export const DOWNLOAD_ATTEMPTS = 12;
+export const DOWNLOAD_IDLE_MS = 60 * 1000;
+const DOWNLOAD_BACKOFF_MS = Object.freeze([2000, 5000, 10000, 20000, 30000]);
+
 /**
  * One file into `directory`: kept when it is already there with its SHA-256, else copied from
  * `file.path` or downloaded from `file.url` to a `.part` file, checked and renamed.
- * `progress(bytes)` reports the bytes of this file so far.
+ * `progress({ bytes, retry })` reports the bytes of this file so far and the attempt that failed.
+ *
+ * A download resumes: the `.part` file stays across failed attempts and across a new press of the
+ * button, and the next attempt asks for the rest with `Range`. A dropped or stalled link (no byte
+ * for DOWNLOAD_IDLE_MS) is retried with a growing pause, DOWNLOAD_ATTEMPTS times in all, before
+ * POINT_KIT_OFFLINE. A disk that refuses the file is POINT_KIT_DISK, not a network fault. A
+ * resumed file with a wrong SHA-256 is fetched once more from the start before POINT_KIT_INVALID.
  */
-export async function downloadVerified({ fetch: fetchImpl, file, directory, progress = () => {} }) {
+export async function downloadVerified({
+  fetch: fetchImpl,
+  file,
+  directory,
+  progress = () => {},
+  sleep = sleepMs,
+}) {
   const target = join(directory, file.name);
   try {
     if ((await hashFile(target)) === file.sha256) return target;
@@ -147,48 +164,145 @@ export async function downloadVerified({ fetch: fetchImpl, file, directory, prog
     // Not there yet.
   }
   const partial = target + '.part';
-  await fs.promises.rm(partial, { force: true });
-  // A file of this build that cannot be read is missing from the build, not a network fault.
-  const unreadable = file.path ? 'POINT_KIT_MISSING' : 'POINT_KIT_OFFLINE';
-  let chunks;
-  if (file.path) {
+  if (file.path) return copyVerified({ file, target, partial });
+  let fresh = false;
+  for (let attempt = 1; ; attempt++) {
+    let failure;
     try {
-      await fs.promises.access(file.path, fs.constants.R_OK);
-    } catch {
-      throw new Error('POINT_KIT_MISSING');
+      if (fresh) await fs.promises.rm(partial, { force: true });
+      await fetchRest({ fetchImpl, file, partial, progress });
+      const hash = await hashFile(partial);
+      if (hash === file.sha256) {
+        await fs.promises.rename(partial, target);
+        return target;
+      }
+      await fs.promises.rm(partial, { force: true });
+      // A resumed file that does not add up is fetched once more from its first byte.
+      if (fresh) throw new Error('POINT_KIT_INVALID');
+      fresh = true;
+      continue;
+    } catch (error) {
+      if (error.message === 'POINT_KIT_INVALID' || error.message === 'POINT_KIT_DISK') {
+        if (error.message === 'POINT_KIT_INVALID') await fs.promises.rm(partial, { force: true });
+        throw error;
+      }
+      failure = error;
     }
-    chunks = fs.createReadStream(file.path);
-  } else {
+    if (attempt >= DOWNLOAD_ATTEMPTS) throw new Error('POINT_KIT_OFFLINE', { cause: failure });
+    progress({ bytes: await partSize(partial), retry: attempt });
+    await sleep(DOWNLOAD_BACKOFF_MS[Math.min(attempt, DOWNLOAD_BACKOFF_MS.length) - 1]);
+  }
+}
+
+async function partSize(path) {
+  try {
+    return (await fs.promises.stat(path)).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** One attempt: the rest of `file.url` after the bytes `partial` already has. */
+async function fetchRest({ fetchImpl, file, partial, progress }) {
+  let have = await partSize(partial);
+  if (have > file.maxBytes) {
+    await fs.promises.rm(partial, { force: true });
+    have = 0;
+  }
+  const abort = new AbortController();
+  let idle = setTimeout(() => abort.abort(), DOWNLOAD_IDLE_MS);
+  const touch = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => abort.abort(), DOWNLOAD_IDLE_MS);
+  };
+  try {
     let response;
     try {
       response = await fetchImpl(file.url, {
         redirect: 'follow',
         cache: 'no-store',
-        signal: AbortSignal.timeout(45 * 60 * 1000),
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(45 * 60 * 1000)]),
+        ...(have > 0 ? { headers: { Range: `bytes=${have}-` } } : {}),
       });
     } catch {
       throw new Error('POINT_KIT_OFFLINE');
     }
-    if (response.status !== 200 || !response.body || !response.url.startsWith('https://'))
+    // Electron's net.fetch answers with an empty `url` (checked on 44.2.0, 03.12.2026); the pinned
+    // URL is https and the SHA-256 decides, so only a known non-https final URL is refused.
+    if (response.url && !response.url.startsWith('https://')) throw new Error('POINT_KIT_OFFLINE');
+    // 416: the part already holds the whole file; the hash decides.
+    if (have > 0 && response.status === 416) return;
+    const resumed =
+      have > 0 &&
+      response.status === 206 &&
+      new RegExp(`^bytes ${have}-\\d+/\\d+$`).test(response.headers.get('content-range') ?? '');
+    if ((!resumed && response.status !== 200) || !response.body)
       throw new Error('POINT_KIT_OFFLINE');
-    chunks = response.body;
+    if (!resumed) have = 0;
+    let out;
+    try {
+      out = await fs.promises.open(partial, resumed ? 'a' : 'w');
+    } catch {
+      throw new Error('POINT_KIT_DISK');
+    }
+    let bytes = have;
+    try {
+      const reader = response.body[Symbol.asyncIterator]();
+      for (;;) {
+        let next;
+        try {
+          next = await reader.next();
+        } catch {
+          throw new Error('POINT_KIT_OFFLINE');
+        }
+        if (next.done) break;
+        const chunk = next.value;
+        touch();
+        bytes += chunk.length;
+        if (bytes > file.maxBytes) throw new Error('POINT_KIT_INVALID');
+        try {
+          await out.write(chunk);
+        } catch {
+          throw new Error('POINT_KIT_DISK');
+        }
+        progress({ bytes });
+      }
+      try {
+        await out.sync();
+      } catch {
+        throw new Error('POINT_KIT_DISK');
+      }
+    } finally {
+      await out.close().catch(() => {});
+    }
+  } finally {
+    clearTimeout(idle);
+  }
+}
+
+/** A file of this build: copied and checked; one that cannot be read is missing from the build. */
+async function copyVerified({ file, target, partial }) {
+  await fs.promises.rm(partial, { force: true });
+  try {
+    await fs.promises.access(file.path, fs.constants.R_OK);
+  } catch {
+    throw new Error('POINT_KIT_MISSING');
   }
   const hash = createHash('sha256');
   const out = await fs.promises.open(partial, 'wx');
   let bytes = 0;
   try {
-    for await (const chunk of chunks) {
+    for await (const chunk of fs.createReadStream(file.path)) {
       bytes += chunk.length;
       if (bytes > file.maxBytes) throw new Error('POINT_KIT_INVALID');
       hash.update(chunk);
       await out.write(chunk);
-      progress(bytes);
     }
     await out.sync();
   } catch (error) {
     await out.close();
     await fs.promises.rm(partial, { force: true });
-    throw error.message === 'POINT_KIT_INVALID' ? error : new Error(unreadable);
+    throw error.message === 'POINT_KIT_INVALID' ? error : new Error('POINT_KIT_MISSING');
   }
   await out.close();
   if (hash.digest('hex') !== file.sha256) {
@@ -386,6 +500,7 @@ export function parseDeskFile(text) {
 export const POINT_KIT_STEPS = Object.freeze({
   manifest: 'Проверяем файлы сервера…',
   download: 'Готовим файлы сервера…',
+  retry: 'Связь прервалась, докачиваем с того же места…',
   permission: 'Windows просит разрешение: нажмите «Да».',
   elevated: 'Проверяем файлы…',
   checked: 'Устанавливаем базу данных и сервер точки. Это займёт несколько минут.',
@@ -399,6 +514,8 @@ export const POINT_KIT_MESSAGES = Object.freeze({
     'Не удалось скачать файлы сервера. Проверьте интернет и нажмите кнопку ещё раз.',
   POINT_KIT_MISSING: 'В этой версии кассы нет файлов сервера. Обновите кассу и начните заново.',
   POINT_KIT_INVALID: 'Файлы сервера не прошли проверку. Нажмите кнопку ещё раз.',
+  POINT_KIT_DISK:
+    'Не удалось записать файлы сервера на диск. Проверьте, что свободно не меньше 3 ГБ и антивирус не блокирует PickChick, затем нажмите кнопку ещё раз.',
   POINT_KIT_USER:
     'Не удалось определить пользователя Windows. Войдите в Windows обычным пользователем-администратором.',
   PERMISSION:
@@ -411,6 +528,13 @@ export const POINT_KIT_MESSAGES = Object.freeze({
 });
 
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The register's line for the download step: file N of M, megabytes so far, a resumed link. */
+export function downloadText({ file, files, mb, retry }) {
+  const base = `${POINT_KIT_STEPS.download} ${file} из ${files}`;
+  const size = Number.isInteger(mb) && mb > 0 ? `, ${mb} МБ` : '';
+  return retry ? `${base}${size}. ${POINT_KIT_STEPS.retry}` : base + size;
+}
 
 /**
  * The install as main runs it. `link(code)` links this desk to its own server (linkDesk with
@@ -450,7 +574,19 @@ export function createPointInstall({
     const files = kitFiles(kit, kitDirectory);
     for (const [index, file] of files.entries()) {
       set('download', { file: index + 1, files: files.length });
-      await download({ fetch: fetchImpl, file, directory: staging });
+      await download({
+        fetch: fetchImpl,
+        file,
+        directory: staging,
+        sleep,
+        progress: ({ bytes, retry }) =>
+          set('download', {
+            file: index + 1,
+            files: files.length,
+            mb: Math.floor(bytes / (1024 * 1024)),
+            ...(retry ? { retry } : {}),
+          }),
+      });
     }
     const sid = parseWhoami(await whoami());
     const script = bootstrapScript({ kit, staging, branchId, origin, sid });

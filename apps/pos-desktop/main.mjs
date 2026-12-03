@@ -35,7 +35,7 @@ import {
   normalizeInstallCode,
   PointInstallError,
 } from './point-install.mjs';
-import { createPointInstall, POINT_KIT_STEPS } from './point-kit.mjs';
+import { createPointInstall, downloadText, POINT_KIT_STEPS } from './point-kit.mjs';
 import { createPrinter } from './printer.mjs';
 import {
   APP_URL,
@@ -599,7 +599,7 @@ else {
                 progress.phase === 'failed'
                   ? progress.message
                   : progress.phase === 'download'
-                    ? `${POINT_KIT_STEPS.download} ${progress.file} из ${progress.files}`
+                    ? downloadText(progress)
                     : (POINT_KIT_STEPS[progress.phase] ?? ''),
             },
           };
