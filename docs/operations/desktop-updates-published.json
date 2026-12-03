@@ -1,6 +1,6 @@
 {
   "feed": "https://api.pickchick.kz/desktop-updates/",
-  "release": "kitchen-0.4.12-pos-0.6.5",
+  "release": "kitchen-0.4.12-pos-0.6.8",
   "programs": {
     "kitchen": {
       "version": "0.4.12",
@@ -8,9 +8,9 @@
       "build": "a2191963c16e8afe14ccca4c2ae20d1ef15d2d61"
     },
     "pos": {
-      "version": "0.6.5",
-      "sha256": "443afa0949737a04e914209155d52bba1815e037a492f1452bcd53e8d239e995",
-      "build": "45e4ee854cbeca9ab77803319bc93f4be3b347a3"
+      "version": "0.6.8",
+      "sha256": "a5491711f838192c204e905950db9d01e9f022f487ba1484647b4140e9f96a17",
+      "build": "154c87b5e79db0995d3f2507a2db2832890c6b17"
     }
   }
 }
