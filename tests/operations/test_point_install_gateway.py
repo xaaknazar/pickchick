@@ -62,7 +62,7 @@ class LegalPageAddressTests(unittest.TestCase):
         digest = hashlib.sha256(b'page').hexdigest()
         with mock.patch.object(g.r.urllib.request, 'urlopen', urlopen):
             for name in ('legal/terms.html', 'legal/privacy.html', 'legal/offer.html', 'operations/index.html'):
-                g.r.verify_public_asset((name, digest))
+                g.verify_public_asset((name, digest))
         self.assertEqual(seen, ['/legal/terms', '/legal/privacy', '/legal/offer', '/kiosk'])
 
 

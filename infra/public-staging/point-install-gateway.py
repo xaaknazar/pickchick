@@ -68,9 +68,33 @@ def neighbors(before):
               {k: v for k, v in before.items() if k != r.GATEWAY}, 'Neighbor changed')
 
 
+LEGAL_PAGES = ('legal/terms.html', 'legal/privacy.html', 'legal/offer.html')
+
+
+def verify_public_asset(item):
+    """r.verify_public_asset (pinned elsewhere, kept as is) knows only terms/privacy without
+    .html; the gateway serves the offer page (since 22.11) only as /legal/offer too. Same hash check."""
+    name, expected = item
+    if name not in LEGAL_PAGES:
+        return r.verify_public_asset(item)
+    path = '/' + name.removesuffix('.html')
+    request = r.urllib.request.Request(r.ORIGIN + path)
+    try:
+        with r.urllib.request.urlopen(request, timeout=15) as response:
+            status = response.status
+            actual = r.hashlib.sha256()
+            while chunk := response.read(1024 * 1024):
+                actual.update(chunk)
+    except r.urllib.error.HTTPError as error:
+        raise RuntimeError('Existing public HTTP asset unavailable: ' + path +
+                           ' (status ' + str(error.code) + ')') from None
+    r.require(status == 200 and actual.hexdigest() == expected,
+              'Existing public HTTP asset changed: ' + path + ' (status ' + str(status) + ')')
+
+
 def verify(manifest, baseline):
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(r.verify_public_asset, manifest['files'].items()))
+        list(pool.map(verify_public_asset, manifest['files'].items()))
     for path, expected in baseline.items():
         response = r.http(path)
         r.require((response[0], response[1]) == expected, 'Existing endpoint changed: '+path)

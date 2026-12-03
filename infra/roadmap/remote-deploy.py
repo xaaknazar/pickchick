@@ -189,8 +189,7 @@ def verify_public_asset(item):
     """Hash complete public files, including videos, without buffering their contents."""
     name, expected = item
     path = '/kiosk' if name == 'operations/index.html' else '/' + name.removeprefix('operations/')
-    # The gateway serves the legal pages only without .html (route @pilot_legal), offer since 22.11.
-    if name in ('legal/terms.html', 'legal/privacy.html', 'legal/offer.html'):
+    if name in ('legal/terms.html', 'legal/privacy.html'):
         path = '/' + name.removesuffix('.html')
     request = urllib.request.Request(ORIGIN + path)
     try:
