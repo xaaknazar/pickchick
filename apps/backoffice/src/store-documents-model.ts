@@ -708,3 +708,119 @@ export function commandReason(
   };
   return `Склад: ${verb[action]}, ${what}`;
 }
+
+// ------------------------------------------------------------------ act of realization ----
+
+/**
+ * «Сформировать акт реализации» (owner 03.12.2026): store_sales_act_post writes off the sales of
+ * one Almaty day by the tech cards now, as the nightly run does (iiko). Today is allowed (the act
+ * so far; the night run posts it again), a future day is not, a day before today needs
+ * store_docs.write_past.
+ */
+export const salesActCommand = (value: string) => ({ type: 'store_sales_act_post', day: value });
+/** The problem of a chosen day in words, 'past' for a day closed to this person, or null. */
+export function salesDayProblem(value: string, today: string, canPast: boolean): string | null {
+  if (!day(value) || Number.isNaN(Date.parse(value))) return 'Выберите день.';
+  if (value > today) return 'Будущий день выбрать нельзя: продаж ещё нет.';
+  if (value < today && !canPast) return 'past';
+  return null;
+}
+export const salesActReason = (value: string) => `Склад: акт реализации за ${dmy(value)}`;
+/** «1 позиция», «3 позиции», «12 позиций». */
+export function positionsText(n: number): string {
+  const d = n % 10,
+    h = n % 100;
+  const word =
+    d === 1 && h !== 11
+      ? 'позиция'
+      : d >= 2 && d <= 4 && (h < 12 || h > 14)
+        ? 'позиции'
+        : 'позиций';
+  return `${n} ${word}`;
+}
+export const SALES_WARNING_LABELS: Record<string, string> = {
+  no_link: 'нет связи с меню',
+  no_chart: 'нет техкарты',
+  item_missing: 'позиция удалена',
+};
+export const SALES_ITEM_WARNING_LABELS: Record<string, string> = {
+  NESTED_NO_CHART: 'у заготовки нет техкарты',
+  CYCLE: 'техкарта входит сама в себя',
+  DEPARTMENT_UNKNOWN: 'не найден склад цеха',
+  ITEM_MISSING: 'позиция удалена',
+  NOT_STOCK_ITEM: 'не складская позиция',
+};
+export type SalesActDocument = {
+  id: string;
+  number: string;
+  store_id: string;
+  status: DocumentState;
+  lines: number;
+  action: string;
+};
+export type SalesActResult = {
+  day: string;
+  documents: SalesActDocument[];
+  warnings: { code: string; name: string; quantity: string }[];
+  item_warnings: { code: string; name: string }[];
+  /** Lines of the posted acts. */
+  positions: number;
+};
+/** A quantity of the result («1.5» or 1.5) as the cabinet writes it («1,5»), «?» otherwise. */
+const quantityOf = (v: unknown) => {
+  const s = typeof v === 'number' && Number.isFinite(v) ? String(v) : v;
+  return signed(s) ? amountText(s) : '?';
+};
+/**
+ * The result of store_sales_act_post, checked: the command answer may carry it as `result`
+ * (the envelope of the gateway) or be it. Null when it is not the day asked or not an act.
+ */
+export function salesActResult(value: unknown, asked: string): SalesActResult | null {
+  const v = isObject(value) && isObject(value.result) ? value.result : value;
+  if (!isObject(v) || v.day !== asked || !Array.isArray(v.documents)) return null;
+  const documents: SalesActDocument[] = [];
+  for (const d of v.documents as unknown[]) {
+    if (!isObject(d) || !uuid(d.id) || !uuid(d.store_id) || !isState(d.status)) return null;
+    const lines = Array.isArray(d.lines) ? d.lines.length : d.lines;
+    if (typeof lines !== 'number' || !Number.isSafeInteger(lines) || lines < 0) return null;
+    documents.push({
+      id: d.id,
+      number: d.number === undefined || d.number === null ? '' : String(d.number),
+      store_id: d.store_id,
+      status: d.status,
+      lines,
+      action: typeof d.action === 'string' ? d.action : '',
+    });
+  }
+  const list = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).filter(isObject) : []);
+  const warnings = list(v.warnings).map((w) => {
+    const name = typeof w.name === 'string' && w.name ? w.name : 'позиция без названия';
+    const product =
+      typeof w.product_name === 'string' && w.product_name && w.product_name !== name
+        ? ` (${w.product_name})`
+        : '';
+    return { code: String(w.code ?? ''), name: name + product, quantity: quantityOf(w.quantity) };
+  });
+  const item_warnings = list(v.item_warnings).map((w) => ({
+    code: String(w.code ?? ''),
+    name: typeof w.name === 'string' && w.name ? w.name : 'позиция удалена',
+  }));
+  return {
+    day: asked,
+    documents,
+    warnings,
+    item_warnings,
+    positions: documents.filter((d) => d.status === 'processed').reduce((s, d) => s + d.lines, 0),
+  };
+}
+/** «Не списано: Бургер × 2 (нет техкарты)». */
+export const salesWarningText = (w: { code: string; name: string; quantity: string }) =>
+  `Не списано: ${w.name} × ${w.quantity} (${SALES_WARNING_LABELS[w.code] ?? 'причина не указана'})`;
+/** The headline of a done act. */
+export function salesActHeadline(r: SalesActResult): string {
+  if (!r.documents.some((d) => d.status === 'processed'))
+    return r.documents.length
+      ? `Акт за ${dmy(r.day)}: продаж для списания нет, прежний акт удалён.`
+      : `Акт за ${dmy(r.day)}: продаж для списания нет.`;
+  return `Акт за ${dmy(r.day)} проведён: ${positionsText(r.positions)}`;
+}

@@ -612,6 +612,7 @@ const assets = new Map([
     // «Склад» (stage 3, 03.12, shown only with store_documents).
     'store-documents',
     'store-documents-model',
+    'store-opening-import',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,

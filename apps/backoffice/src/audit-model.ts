@@ -31,6 +31,7 @@ const EXACT: Record<string, [string, string]> = {
   // «Склад» как в iiko (03.12.2026): stock documents on the nomenclature.
   store_document_save: ['Склад', 'Складской документ: создание, правка или проведение'],
   store_document_state: ['Склад', 'Складской документ: проведение, распроведение или удаление'],
+  store_sales_act_post: ['Склад', 'Акт реализации за день: сформирован вручную'],
   menu_link_save: ['Склад', 'Связь позиции меню со складом'],
   menu_links_approve: ['Склад', 'Утверждение связей меню со складом'],
   stock_settings: ['Склад', 'Режим списания по продажам'],

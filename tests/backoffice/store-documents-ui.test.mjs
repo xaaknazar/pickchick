@@ -34,7 +34,16 @@ import {
   newDraft,
   pastBlocked,
   periodProblem,
+  positionsText,
   priceMinor,
+  SALES_ITEM_WARNING_LABELS,
+  SALES_WARNING_LABELS,
+  salesActCommand,
+  salesActHeadline,
+  salesActReason,
+  salesActResult,
+  salesDayProblem,
+  salesWarningText,
   saveCommand,
   stateCommand,
   storeChoices,
@@ -125,7 +134,7 @@ test('ops/nomenclature?store=… in the cabinet and the operator proxy', async (
     new URL('../../apps/backoffice/server.mjs', import.meta.url),
     'utf8',
   );
-  for (const module of ['store-documents', 'store-documents-model'])
+  for (const module of ['store-documents', 'store-documents-model', 'store-opening-import'])
     assert.match(server, new RegExp(`'${module}',`), module + ' is served');
 });
 
@@ -587,4 +596,126 @@ test('buttons by status, read only act of realization and the past', () => {
     commandReason({ document_type: 'inventory', date_at: '2026-12-03T09:05' }, null, 'save'),
     'Склад: сохранение, Инвентаризация от 03.12.2026 09:05',
   );
+});
+
+test('«Сформировать акт реализации»: the day, the command and its result in words', () => {
+  const today = '2026-12-03';
+  assert.equal(salesDayProblem('2026-12-02', today, true), null);
+  assert.equal(salesDayProblem('2026-12-03', today, false), null, 'today: the act so far');
+  assert.equal(salesDayProblem('2026-12-02', today, false), 'past');
+  assert.match(salesDayProblem('2026-12-04', today, true), /Будущий день/);
+  assert.match(salesDayProblem('', today, true), /Выберите день/);
+  assert.deepEqual(salesActCommand('2026-12-02'), {
+    type: 'store_sales_act_post',
+    day: '2026-12-02',
+  });
+  assert.equal(salesActReason('2026-12-02'), 'Склад: акт реализации за 02.12.2026');
+  assert.equal(commandPermission({ type: 'store_sales_act_post' }), 'store_docs.write');
+  assert.equal(auditAction('store_sales_act_post').section, 'Склад');
+  for (const reason of ['SALES_DAY_FUTURE', 'STORE_NO_DEFAULT', 'SALES_ACT_TOO_LARGE'])
+    assert.ok(reasonMessage(reason), reason);
+  assert.deepEqual([1, 2, 4, 5, 11, 12, 21, 22, 25, 111].map(positionsText), [
+    '1 позиция',
+    '2 позиции',
+    '4 позиции',
+    '5 позиций',
+    '11 позиций',
+    '12 позиций',
+    '21 позиция',
+    '22 позиции',
+    '25 позиций',
+    '111 позиций',
+  ]);
+
+  const act = randomUUID(),
+    gone = randomUUID();
+  const answer = {
+    day: '2026-12-02',
+    date_at: '2026-12-02T23:59',
+    documents: [
+      {
+        id: act,
+        number: 4,
+        store_id: KITCHEN,
+        status: 'processed',
+        revision: 2,
+        lines: 12,
+        action: 'updated',
+      },
+      {
+        id: gone,
+        number: '1',
+        store_id: BAR,
+        status: 'deleted',
+        revision: 3,
+        lines: 0,
+        action: 'deleted',
+      },
+    ],
+    warnings: [
+      { code: 'no_link', name: 'Синтетический бургер', quantity: '2', kind: 'product' },
+      {
+        code: 'no_chart',
+        name: 'Сырный соус',
+        product_name: 'Синтетический бургер',
+        quantity: 1.5,
+      },
+      { code: 'item_missing', name: '', quantity: '1.000000000' },
+      { code: 'other', name: 'X', quantity: 'много' },
+    ],
+    item_warnings: [{ code: 'NESTED_NO_CHART', item_id: FILLET, name: 'С* Заготовка' }],
+    truncated: false,
+    totals: { positions: 4, sold_quantity: '6', not_written_off: '5.5', lines: 12 },
+  };
+  // The gateway envelope or the bare result: the same.
+  const r = salesActResult({ status: 'applied', result: answer }, '2026-12-02');
+  assert.deepEqual(salesActResult(answer, '2026-12-02'), r);
+  assert.equal(r.positions, 12);
+  assert.deepEqual(
+    r.documents.map((d) => [d.number, d.status, d.lines, d.action]),
+    [
+      ['4', 'processed', 12, 'updated'],
+      ['1', 'deleted', 0, 'deleted'],
+    ],
+  );
+  assert.equal(salesActHeadline(r), 'Акт за 02.12.2026 проведён: 12 позиций');
+  assert.deepEqual(r.warnings.map(salesWarningText), [
+    'Не списано: Синтетический бургер × 2 (нет связи с меню)',
+    'Не списано: Сырный соус (Синтетический бургер) × 1,5 (нет техкарты)',
+    'Не списано: позиция без названия × 1 (позиция удалена)',
+    'Не списано: X × ? (причина не указана)',
+  ]);
+  assert.deepEqual(r.item_warnings, [{ code: 'NESTED_NO_CHART', name: 'С* Заготовка' }]);
+  assert.equal(SALES_WARNING_LABELS.no_link, 'нет связи с меню');
+  assert.equal(SALES_WARNING_LABELS.no_chart, 'нет техкарты');
+  assert.equal(SALES_WARNING_LABELS.item_missing, 'позиция удалена');
+  // Lines as an array count the same.
+  assert.equal(
+    salesActResult(
+      { ...answer, documents: [{ ...answer.documents[0], lines: [{}, {}, {}] }] },
+      '2026-12-02',
+    ).positions,
+    3,
+  );
+  // A day without sales.
+  const none = salesActResult({ day: '2026-12-02', documents: [], warnings: [] }, '2026-12-02');
+  assert.equal(salesActHeadline(none), 'Акт за 02.12.2026: продаж для списания нет.');
+  const deleted = salesActResult({ ...answer, documents: [answer.documents[1]] }, '2026-12-02');
+  assert.match(salesActHeadline(deleted), /прежний акт удалён/);
+  // Not the day asked, not an act.
+  assert.equal(salesActResult(answer, '2026-12-01'), null);
+  assert.equal(salesActResult({ result: { day: '2026-12-02' } }, '2026-12-02'), null);
+  assert.equal(
+    salesActResult({ ...answer, documents: [{ ...answer.documents[0], id: 'x' }] }, '2026-12-02'),
+    null,
+  );
+  assert.equal(salesActResult(null, '2026-12-02'), null);
+  for (const t of [
+    ...Object.values(SALES_WARNING_LABELS),
+    ...Object.values(SALES_ITEM_WARNING_LABELS),
+    salesActHeadline(r),
+  ]) {
+    assert.doesNotMatch(t, /[—–]/);
+    assert.doesNotMatch(t.toLowerCase(), /тест/);
+  }
 });
