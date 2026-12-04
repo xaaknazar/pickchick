@@ -274,12 +274,16 @@ export function allowedPath(path: string): boolean {
         (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
       // «Склад» (stage 3, 03.12): store=stores|balances|documents|document with its own keys.
       (q.get('store') === null || storeQuery(q)) &&
+      // «Справочники кассы» (stage 4, 04.12): register=settings alone.
+      (q.get('register') === null ||
+        (q.get('register') === 'settings' && [...q.keys()].length === 1)) &&
       [...q.keys()].every(
         (k) =>
           k === 'id' ||
           k === 'date' ||
           k === 'menu' ||
           k === 'realization' ||
+          k === 'register' ||
           (q.get('store') !== null && STORE_KEYS.includes(k)),
       ) &&
       q.getAll('id').length <= 1 &&
@@ -791,6 +795,13 @@ const reasons: Record<string, string> = {
     'У точки не выбран основной склад. Акт реализации списывает на основной склад: сообщите владельцу.',
   SALES_ACT_TOO_LARGE:
     'Продаж за день слишком много для одного акта (больше 2000 строк). Сообщите владельцу.',
+  // «Справочники кассы» (04.12.2026, register_settings_publish).
+  REGISTER_SETTINGS_INVALID:
+    'Справочники не прошли проверку на сервере: проверьте названия и повторите.',
+  REGISTER_REASON_BUILTIN_MISSING:
+    'Встроенные причины удаления можно скрыть, но не удалить. Обновите страницу и повторите.',
+  REGISTER_NO_ACTIVE_REASON:
+    'Оставьте на кассе хотя бы одну причину удаления: иначе кассир не сможет оформить возврат.',
   KIOSK_BRANCH_VERSION: 'Настройку уже изменили. Список обновлён - проверьте и повторите.',
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:

@@ -159,6 +159,8 @@ export function navigationIcon(name: string) {
       'M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8zM7 6.5v2M17 6.5v2M7 15.5v2M17 15.5v2',
     // «Номенклатура и техкарты» (01.12): a card with its lines.
     nomenclature: 'M5 3h10l4 4v14H5zM15 3v4h4M8 11h8M8 15h8M8 19h5',
+    // «Справочники кассы» (04.12): a cash desk with its list.
+    register: 'M4 12h16v8H4zM7 12V4h10v8M10 7h4M10 9.5h4M8 16h2M14 16h2',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
