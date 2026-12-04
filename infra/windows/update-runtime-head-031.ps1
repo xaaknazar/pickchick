@@ -98,7 +98,7 @@ function Assert-PointInstallPredecessor($Completed,$Services,[string]$Predecesso
  # instead of the ladder chain: completed.json of the core phase (sourceCommit = the installed
  # runtime, schema) and services.json of the services phase. Its runtime has no predecessor of
  # its own, so no predecessorCommit, databasePreserved or environmentChanged is asked for.
- if($null -eq $Completed -or $Completed.sourceCommit -cne $Predecessor -or $Completed.schema -isnot [int] -or $Completed.schema -ne 30){throw 'Completed schema030 point install of the exact predecessor required.'}
+ if($null -eq $Completed -or $Completed.sourceCommit -cne $Predecessor -or ($Completed.schema -isnot [int] -and $Completed.schema -isnot [long]) -or $Completed.schema -ne 30){throw 'Completed schema030 point install of the exact predecessor required.'}
  if($null -eq $Services -or $Services.sourceCommit -cne $Predecessor -or $Services.phase -cne 'services'){throw 'Completed services phase of the point install required.'}
  foreach($name in @('PickChickDeviceAccessWorker','PickChickMenuSyncWorker','PickChickFulfillmentWorker','PickChickPosSync')){if(@($Services.services) -cnotcontains $name){throw 'Completed services phase of the point install required.'}}
 }
