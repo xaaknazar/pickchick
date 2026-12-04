@@ -93,6 +93,8 @@ export const BackofficeErrorReasonSchema = z.enum([
   'SALES_DAY_FUTURE',
   'STORE_NO_DEFAULT',
   'SALES_ACT_TOO_LARGE',
+  // «Склады списания по типам мест приготовления» (store-place-rules.ts, 04.12.2026).
+  'PLACE_UNKNOWN',
   // «Добавить кассу» (DeviceAccessError in device-registry.ts, owner 02.12.2026).
   'EDGE_UPDATE_REQUIRED',
   // No active point server for a desk code or a kitchen password reset.

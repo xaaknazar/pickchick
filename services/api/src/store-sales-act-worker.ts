@@ -11,7 +11,9 @@ import { backofficeOptions, runStoreSalesActs } from '@pickchick/backoffice-core
  * exits without touching the database. Every tick (15 min, `--once` for one tick) posts, for every
  * branch with a main store (bo_stores.is_default), the last closed Asia/Almaty day (closed at
  * 04:00 of the next day) and re-posts the two days before it (late cashier sync), as the system
- * (actor NULL). A re-post that changes nothing writes nothing. Without the 084/086/090 rights it
+ * (actor NULL); with cloud 091 the same pass writes the automatic write-offs of the day (staff
+ * meal, marketing, dish removal) and routes the goods by the cooking place of the sold dish.
+ * A re-post that changes nothing writes nothing. Without the 084/086/090 rights it
  * logs `not_ready` on every tick and writes nothing.
  * Logs carry counts only: no order, no name, no amount.
  */
