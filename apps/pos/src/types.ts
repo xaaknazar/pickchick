@@ -888,6 +888,13 @@ export type PosConfig = {
    * the desk then keeps its built-in names, the six reasons and the preset cash buttons.
    */
   register_settings: PosRegisterSettings | null;
+  /**
+   * «Итоговое изъятие» (edge 033): the cash left in this desk at the close of its last shift
+   * (closing balance, else counted cash), or null before its first close. Present only on an edge
+   * that takes a final withdrawal: the key itself tells the desk to offer the step at close and
+   * to pre-fill «Сумма в кассе на начало». An older edge omits it.
+   */
+  last_closing_balance_minor?: string | null;
 };
 export type PosRegisterSettings = {
   version: number;
@@ -1030,6 +1037,12 @@ export function posConfig(value: unknown): PosConfig {
     desk_number: deskNumber(c.desk_number),
     kaspi_terminal_link: c.kaspi_terminal_link === true,
     register_settings: registerSettings(c.register_settings),
+    ...('last_closing_balance_minor' in c
+      ? {
+          last_closing_balance_minor:
+            c.last_closing_balance_minor === null ? null : minor(c.last_closing_balance_minor),
+        }
+      : {}),
   };
 }
 /** RegisterCashTypeCodeSchema / PosRemovalReasonCodeSchema (contracts register-settings.ts). */
@@ -1629,6 +1642,10 @@ export type ShiftReport = {
   fiscal: { pending: number; recorded: number; not_required: number };
   orders: { count: number; voided_count: number };
   report_at: string;
+  /** «Итоговое изъятие» (edge 033): only on a closed sales shift whose cashier took it. */
+  final_withdrawal_minor?: string;
+  /** «Остаток на конец смены» = counted - withdrawal; present with the withdrawal only. */
+  closing_balance_minor?: string;
 };
 /** Kaspi terminal money of a report: what the desk recorded, to compare with the terminal. */
 export const terminalNetMinor = (report: Pick<ShiftReport, 'methods'>) =>
@@ -1688,6 +1705,12 @@ export function shiftReport(value: unknown): ShiftReport {
     },
     orders: { count: count(o.count), voided_count: count(o.voided_count) },
     report_at: date(r.report_at),
+    ...(r.final_withdrawal_minor !== undefined || r.closing_balance_minor !== undefined
+      ? {
+          final_withdrawal_minor: minor(r.final_withdrawal_minor),
+          closing_balance_minor: minor(r.closing_balance_minor),
+        }
+      : {}),
   };
   const big = BigInt;
   const closed = report.state === 'closed';
@@ -1713,7 +1736,12 @@ export function shiftReport(value: unknown): ShiftReport {
           big(report.terminal_reported_minor) - terminalNetMinor(report)) ||
     new Set(methods.map((m) => m.method)).size !== methods.length ||
     new Set(channels.map((c) => c.sales_channel)).size !== channels.length ||
-    report.orders.voided_count > report.orders.count
+    report.orders.voided_count > report.orders.count ||
+    (report.final_withdrawal_minor !== undefined &&
+      (report.counted_cash_minor === null ||
+        big(report.final_withdrawal_minor) > big(report.counted_cash_minor) ||
+        big(report.closing_balance_minor!) !==
+          big(report.counted_cash_minor) - big(report.final_withdrawal_minor)))
   )
     throw new Error('INVALID_RESPONSE');
   return report;

@@ -38,7 +38,13 @@ import {
   rangeLabel,
   stepRange,
 } from '../../apps/pos/dist/v2/day-range.js';
-import { ordersDay, receiptRow, reportLines } from '../../apps/pos/dist/v2/ops-view.js';
+import {
+  openingCashTenge,
+  ordersDay,
+  receiptRow,
+  reportLines,
+  reportRows,
+} from '../../apps/pos/dist/v2/ops-view.js';
 import {
   DESK_MODE_KEY,
   DESK_NUMBER_KEY,
@@ -1177,6 +1183,15 @@ function saleEdge({
       fiscal,
       orders: { count: sales.length, voided_count: voided },
       report_at: new Date().toISOString(),
+      // Edge 033: the final withdrawal and what stays, only when the close carried one.
+      ...(closed?.withdrawal == null
+        ? {}
+        : {
+            final_withdrawal_minor: closed.withdrawal,
+            closing_balance_minor: (
+              BigInt(closed.counted_cash_minor) - BigInt(closed.withdrawal)
+            ).toString(),
+          }),
     };
   };
   const closeShift = (body) => {
@@ -1200,9 +1215,11 @@ function saleEdge({
       discrepancy_minor: (BigInt(body.counted_cash_minor) - expected).toString(),
       closing_reason: body.reason,
       terminal_reported: body.terminal_reported_minor ?? null,
+      withdrawal: body.final_withdrawal_minor ?? null,
     };
-    const { terminal_reported: _reported, ...shift } = state.closed;
+    const { terminal_reported: _reported, withdrawal: _withdrawal, ...shift } = state.closed;
     void _reported;
+    void _withdrawal;
     return shift;
   };
   return { ...f, api, edge: state };
@@ -2782,6 +2799,20 @@ test('journal keeps only well-formed void, refund, receipt and close commands', 
       }),
       false,
     ],
+    // Edge 033: the final withdrawal, 0..counted, only as whole tiyn.
+    ...[
+      ['100', true],
+      ['0', true],
+      ['101', false],
+      ['-1', false],
+      ['1.5', false],
+    ].map(([final_withdrawal_minor, ok]) => [
+      entry('shift_close', `cash-shifts/${edge.shift.shift_id}/close`, {
+        ...closeBody,
+        final_withdrawal_minor,
+      }),
+      ok,
+    ]),
     [
       entry('shift_close', `cash-shifts/${edge.shift.shift_id}/close`, {
         ...closeBody,
@@ -3899,10 +3930,175 @@ test('screens: a discrepancy at closing needs a typed reason', async () => {
   assert.equal(ops.templateValues(legacyShift, 'shift').opsCloseTitle, '5 · Причина');
 });
 
+test('«Итоговое изъятие» (edge 033): pos/config and Z parsing, the close body, the opening pre-fill', async () => {
+  // pos/config: the key only when the edge offers the step; null before the first close.
+  const plain = parsePosConfig(posConfigFor());
+  assert.equal('last_closing_balance_minor' in plain, false);
+  assert.equal(openingCashTenge(plain), null);
+  assert.equal(openingCashTenge(null), null);
+  const first = parsePosConfig(posConfigFor({ last_closing_balance_minor: null }));
+  assert.equal(first.last_closing_balance_minor, null);
+  assert.equal(openingCashTenge(first), null, 'no close yet: the screen keeps its amount');
+  const after = parsePosConfig(posConfigFor({ last_closing_balance_minor: '1995050' }));
+  assert.equal(after.last_closing_balance_minor, '1995050');
+  assert.equal(openingCashTenge(after), 19950.5);
+  assert.equal(Math.round(openingCashTenge(after) * 100), 1995050, 'sent back exactly');
+  for (const bad of ['-1', '1.5', 100])
+    assert.throws(() => parsePosConfig(posConfigFor({ last_closing_balance_minor: bad })));
+
+  // The close sends the withdrawal only when given, 0..counted.
+  const edge = saleEdge();
+  edge.edge.config = posConfigFor({ last_closing_balance_minor: '500000' });
+  const model = await saleCashier(edge);
+  const shiftId = edge.shift.shift_id;
+  await model.closeSaleShift(shiftId, {
+    counted_cash_minor: '500000',
+    final_withdrawal_minor: '500001',
+    reason: 'Закрытие смены',
+  });
+  assert.equal(model.state.error.message, 'INVALID_REQUEST');
+  assert.equal(edge.edge.ops.length, 0);
+  await model.closeSaleShift(shiftId, {
+    counted_cash_minor: '500000',
+    final_withdrawal_minor: '480050',
+    reason: 'Закрытие смены',
+  });
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(lastOp(edge).body, {
+    expected_version: 1,
+    counted_cash_minor: '500000',
+    reason: 'Закрытие смены',
+    final_withdrawal_minor: '480050',
+  });
+  await model.zReport(shiftId);
+  const z = model.state.zReport;
+  assert.deepEqual(
+    [z.counted_cash_minor, z.final_withdrawal_minor, z.closing_balance_minor],
+    ['500000', '480050', '19950'],
+  );
+  assert.deepEqual(reportRows(z).slice(-2), [
+    ['Итоговое изъятие', '480050'],
+    ['Остаток на конец смены', '19950'],
+  ]);
+  // The paper Z carries the same rows; the printer accepts the ticket.
+  const ticket = reportTicket(z, 'Тестовая точка', '2026-12-04T10:00:00.000Z');
+  assert.deepEqual(
+    ticket.totals.slice(-3).map((t) => [t.label, t.amount_minor]),
+    [
+      ['Пересчитано', '500000'],
+      ['Итоговое изъятие', '480050'],
+      ['Остаток на конец смены', '19950'],
+    ],
+  );
+  assert.doesNotThrow(() => parseTicket(JSON.parse(JSON.stringify(ticket))));
+  // A Z whose withdrawal does not add up, or with one key only, is never shown or printed.
+  const without = (...keys) =>
+    Object.fromEntries(Object.entries(z).filter(([key]) => !keys.includes(key)));
+  for (const broken of [
+    { ...z, closing_balance_minor: '19951' },
+    { ...z, final_withdrawal_minor: '500001', closing_balance_minor: '0' },
+    without('closing_balance_minor'),
+    without('final_withdrawal_minor'),
+  ])
+    assert.throws(() => parseReport(broken), /INVALID_RESPONSE/);
+  const old = without('final_withdrawal_minor', 'closing_balance_minor');
+  assert.deepEqual(reportRows(parseReport(old)).at(-1), ['Пересчитано', '500000']);
+});
+
+test('screens: closing with «Итоговое изъятие» - all the counted cash by default, the rest shown, never more than counted', async () => {
+  const edge = saleEdge();
+  edge.actor.role = 'shift_manager';
+  edge.credential.role = 'shift_manager';
+  const config = posConfigFor({ last_closing_balance_minor: null });
+  config.methods.find((m) => m.code === 'kaspi_terminal').enabled = false;
+  edge.edge.config = config;
+  const model = await saleCashier(edge);
+  const { view, ops, said } = opsScreens(model, { pinCredential: async () => edge.credential });
+  await reviewed(model, edge);
+  await model.sell({ method: 'cash', tendered_minor: '700000' });
+  model.newDraft();
+  await ops.templateValues(legacyShift, 'shift').startClose();
+  let values = ops.templateValues(legacyShift, 'shift');
+  assert.deepEqual(
+    values.opsCloseSteps.map((s) => s.label),
+    ['Сводка', 'Наличные', 'Итоговое изъятие', 'Чеки Webkassa', 'Причина', 'PIN'],
+  );
+  await values.opsCloseNext();
+  await tap(ops.templateValues(legacyShift, 'shift').opsCloseKeys, ['1', '1', '9', '9', '0']);
+  await ops.templateValues(legacyShift, 'shift').opsCloseNext();
+  values = ops.templateValues(legacyShift, 'shift');
+  assert.equal(values.opsCloseTitle, '3 · Итоговое изъятие');
+  assert.deepEqual(
+    values.opsCloseRows.map((r) => [r.label, r.value]),
+    [['Пересчитано в ящике', '11 990 ₸']],
+  );
+  // Like iiko: everything counted is taken, nothing stays.
+  assert.deepEqual(
+    [values.opsCloseAmountTitle, values.opsCloseAmount, values.opsCloseDiff],
+    ['Забираете из кассы', '11 990 ₸', 'Остаток в кассе 0 ₸'],
+  );
+  // The first digit replaces the pre-filled amount; the rest is shown live.
+  await tap(values.opsCloseKeys, ['2', '0', '0', '0', '0']);
+  values = ops.templateValues(legacyShift, 'shift');
+  assert.deepEqual(
+    [values.opsCloseAmount, values.opsCloseDiff],
+    ['20 000 ₸', 'Изъятие больше, чем в ящике'],
+  );
+  await values.opsCloseNext();
+  assert.equal(said.at(-1), 'Изъятие больше, чем пересчитано в ящике');
+  assert.equal(ops.templateValues(legacyShift, 'shift').opsCloseTitle, '3 · Итоговое изъятие');
+  await tap(ops.templateValues(legacyShift, 'shift').opsCloseKeys, ['C', '1', '1', '0', '0', '0']);
+  values = ops.templateValues(legacyShift, 'shift');
+  assert.deepEqual(
+    [values.opsCloseAmount, values.opsCloseDiff],
+    ['11 000 ₸', 'Остаток в кассе 990 ₸'],
+  );
+  // Back to the counted cash and forward again: the typed withdrawal is kept.
+  await values.opsCloseBack();
+  assert.equal(ops.templateValues(legacyShift, 'shift').opsCloseTitle, '2 · Пересчитайте наличные');
+  await ops.templateValues(legacyShift, 'shift').opsCloseNext();
+  assert.equal(ops.templateValues(legacyShift, 'shift').opsCloseAmount, '11 000 ₸');
+  await ops.templateValues(legacyShift, 'shift').opsCloseNext();
+  assert.equal(ops.templateValues(legacyShift, 'shift').opsCloseTitle, '5 · Чеки Webkassa');
+  await ops.templateValues(legacyShift, 'shift').opsCloseNext();
+  assert.equal(ops.templateValues(legacyShift, 'shift').opsCloseTitle, '6 · Причина');
+  await ops.templateValues(legacyShift, 'shift').opsCloseNext();
+  values = ops.templateValues(legacyShift, 'shift');
+  assert.equal(values.opsCloseTitle, '7 · PIN начальника смены');
+  assert.deepEqual(
+    values.opsCloseRows.map((r) => [r.label, r.value]),
+    [
+      ['В ящике', '11 990 ₸'],
+      ['Итоговое изъятие', '11 000 ₸'],
+      ['Остаток в кассе', '990 ₸'],
+      ['Не оформлено чеков', '1'],
+    ],
+  );
+  await values.opsCloseNext();
+  await pinTap(view, MANAGER_PIN);
+  assert.deepEqual(lastOp(edge).body, {
+    expected_version: 1,
+    counted_cash_minor: '1199000',
+    reason: 'Закрытие смены',
+    approval: { approval_id: [...edge.edge.approvals.keys()].at(-1), token: 'c'.repeat(64) },
+    final_withdrawal_minor: '1100000',
+  });
+  values = ops.templateValues(legacyShift, 'shift');
+  assert.equal(values.opsReportZ, true);
+  assert.deepEqual(values.opsReportRows.map((r) => [r.label, r.value]).slice(-3), [
+    ['Пересчитано', '11 990 ₸'],
+    ['Итоговое изъятие', '11 000 ₸'],
+    ['Остаток на конец смены', '990 ₸'],
+  ]);
+  for (const text of texts(values)) assert.ok(!/[–—]|[Тт]ест/.test(text), text);
+});
+
 test('screens: every part B text is Russian copy with the plain hyphen only', async () => {
   const edge = saleEdge();
   edge.actor.role = 'shift_manager';
   edge.credential.role = 'shift_manager';
+  // Edge 033: the close offers «Итоговое изъятие» too, so its texts are checked as well.
+  edge.edge.config = posConfigFor({ last_closing_balance_minor: '0' });
   const model = await saleCashier(edge);
   const { ops, view } = opsScreens(model);
   await reviewed(model, edge);
@@ -3923,7 +4119,7 @@ test('screens: every part B text is Russian copy with the plain hyphen only', as
   collect();
   ops.setState({ report: null });
   await ops.startClose();
-  for (let step = 1; step <= 6; step++) {
+  for (let step = 1; step <= 7; step++) {
     ops.setState({ close: { ...ops.state.close, step } });
     collect();
   }

@@ -229,6 +229,8 @@ const CLOSE_KEYS = [
   'reason',
   'terminal_reported_minor',
   'approval',
+  // «Итоговое изъятие» (edge 033): sent only by a sales shift close on an edge that takes it.
+  'final_withdrawal_minor',
 ];
 const approvalKey = (code: string) => code === 'APPROVAL_REQUIRED' || code === 'APPROVAL_INVALID';
 /** A paid-mode channel is offered when it and (for an aggregator) its method are switched on. */
@@ -970,6 +972,12 @@ export class PosController {
       parse.minor(body.counted_cash_minor);
       parse.text(body.reason);
       if (body.terminal_reported_minor !== undefined) parse.minor(body.terminal_reported_minor);
+      if (
+        body.final_withdrawal_minor !== undefined &&
+        BigInt(parse.minor(body.final_withdrawal_minor)) >
+          BigInt(parse.minor(body.counted_cash_minor))
+      )
+        throw new Error();
       if (body.approval !== undefined) parseProof(body.approval);
     } else if (p.kind === 'sale') {
       this.parseSaleBody(path, body);
@@ -3160,10 +3168,17 @@ export class PosController {
    * Closes a sales shift (contracts section 5.1): today's body plus the Kaspi terminal total
    * and, while receipts are pending, a shift_close_pending_fiscal approval for {shift, pending
    * total}. The pending list is read again right before, so the approval matches what is left.
+   * final_withdrawal_minor («Итоговое изъятие», edge 033): the cash taken out at the close,
+   * 0..counted; sent only when given, and given only when pos/config offers the step.
    */
   async closeSaleShift(
     shiftId: string,
-    input: { counted_cash_minor: string; terminal_reported_minor?: string; reason: string },
+    input: {
+      counted_cash_minor: string;
+      terminal_reported_minor?: string;
+      final_withdrawal_minor?: string;
+      reason: string;
+    },
   ) {
     await this.run(async () => {
       if (!this.saleMode) throw new Error('SERVICE_MODE_DISABLED');
@@ -3172,6 +3187,11 @@ export class PosController {
         throw new Error('CONFLICT');
       parse.minor(input.counted_cash_minor);
       if (input.terminal_reported_minor !== undefined) parse.minor(input.terminal_reported_minor);
+      if (input.final_withdrawal_minor !== undefined) {
+        parse.minor(input.final_withdrawal_minor);
+        if (BigInt(input.final_withdrawal_minor) > BigInt(input.counted_cash_minor))
+          throw new Error('INVALID_REQUEST');
+      }
       const reason = input.reason.trim();
       if (!reason || reason.length > 300) throw new Error('INVALID_REQUEST');
       const pending = parse.fiscalPending(
@@ -3197,6 +3217,9 @@ export class PosController {
           ? {}
           : { terminal_reported_minor: input.terminal_reported_minor }),
         ...(approval ? { approval } : {}),
+        ...(input.final_withdrawal_minor === undefined
+          ? {}
+          : { final_withdrawal_minor: input.final_withdrawal_minor }),
       });
     });
   }
