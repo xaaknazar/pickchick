@@ -272,6 +272,12 @@ root в консоли хостинга.
 - `C:\ProgramData\PickChick\EdgeTools\edge-0186902\` - инструменты текущей версии и `private\`
   (`foundation-state.json` формата `pickchick-native-state-v1` с `complete=true`,
   `foundation-credentials.json`, `edge-owner.env`), `foundation-stage1.json`.
+- `C:\ProgramData\PickChick\EdgeBackup\private\backup-db.json` - пароль входа копий
+  `pickchick_edge_backup` (вход создаётся вместе с базой) с доступом инструмента копий (владелец
+  Администраторы, только SYSTEM и Администраторы). Задачу копий установка не ставит: ей нужен
+  второй диск или раздел, `install-edge-backup.ps1 -Mode Install` подхватывает этот вход. До 04.12.2026
+  файла не было, и установка копий отказывала («Existing backup role without its private
+  credential»); на таких точках - `-Mode Uninstall -RemoveDatabaseRole`, затем `Install`.
 - Запись установки `C:\ProgramData\PickChick\EdgeTools\point-install-<sha7>\completed.json`
   (`schema`, `sourceCommit`, исходные XML служб `original-<i>.xml`) вместо цепочки записей ступеней.
   Правило для следующих инструментов обновления (031 и дальше): предшественником принимается либо

@@ -63,6 +63,30 @@ function Write-PrivateText([string]$Path, [string]$Text, [switch]$Replace) {
     try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
 }
 
+<# The backup login is born with the database (point-server-install-db.mjs), so its password is
+   also left where install-edge-backup.ps1 looks for it, with that tool's own access: owner
+   Administrators, only SYSTEM and Administrators, no inheritance. Without it the later backup
+   install refused the existing login (04.12.2026, test monoblock: no copies on a fresh point). #>
+function New-BackupToolAcl([switch]$Directory) {
+    $acl = if ($Directory) { [Security.AccessControl.DirectorySecurity]::new() } else { [Security.AccessControl.FileSecurity]::new() }
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    $inherit = if ($Directory) { 'ContainerInherit,ObjectInherit' } else { 'None' }
+    foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', $inherit, 'None', 'Allow'))
+    }
+    return $acl
+}
+function Write-BackupCredential([string]$StateRoot, [string]$Password) {
+    foreach ($path in @($StateRoot, (Join-Path $StateRoot 'private'))) {
+        if (Test-Path -LiteralPath $path) { throw 'A backup folder already exists. No existing data is changed.' }
+        [IO.Directory]::CreateDirectory($path, (New-BackupToolAcl -Directory)) | Out-Null
+    }
+    $file = Join-Path $StateRoot 'private\backup-db.json'
+    Write-PrivateText $file ((([ordered]@{ format = 'pickchick-edge-backup-credential-v1'; role = 'pickchick_edge_backup'; password = $Password }) | ConvertTo-Json) + "`n")
+    Set-Acl -LiteralPath $file -AclObject (New-BackupToolAcl)
+}
+
 function Quote-WindowsArgument([string]$Value) {
     if ($Value.Contains([char]0) -or $Value.Contains("`n") -or $Value.Contains("`r")) { throw 'Invalid process argument.' }
     $escaped = [regex]::Replace($Value, '(\\*)"', '$1$1\"')
@@ -163,7 +187,8 @@ $runtimeEnv = Join-Path $edgeDataRoot 'config\edge.env'
 $ownerEnv = Join-Path $privateRoot 'edge-owner.env'
 $script:secrets = @()
 
-$footprint = @($edgeRoot, $postgresRoot, $edgeDataRoot, $toolsParent, $postgresDataRoot)
+$backupStateRoot = Join-Path $dataRoot 'EdgeBackup'
+$footprint = @($edgeRoot, $postgresRoot, $edgeDataRoot, $toolsParent, $postgresDataRoot, $backupStateRoot)
 foreach ($path in $footprint) { $null = Assert-LocalNtfsPath $path }
 # A run of this installer that stopped half way (03.12.2026: PostgreSQL without the Visual C++
 # runtime) leaves protected partial files and maybe the two services it registers. That computer
@@ -335,6 +360,7 @@ log_parameter_max_length_on_error = 0
     # 5. Database at head: roles, migrations and service privileges in one helper.
     $installed = Invoke-Step $script:nodeExe @((Join-Path $script:toolsRoot 'infra\windows\point-server-install-db.mjs'), 'install', $script:toolsRoot, $branch, $pgData) 'database-install' 600 | ConvertFrom-Json
     if (-not $installed.installed -or $installed.migrations -ne $HeadSchema -or $installed.systemIdentifier -notmatch '^\d{10,20}$') { throw 'Database installation result differs.' }
+    Write-BackupCredential $backupStateRoot $serviceSecrets.pickchick_edge_backup
 
     # 6. Edge on the runtime of this release.
     $envCommon = "APP_ENV=local`nEDGE_BRANCH_ID=$branch`nEDGE_PORT=3101`nEDGE_FULFILLMENT_ENABLED=false`n"
