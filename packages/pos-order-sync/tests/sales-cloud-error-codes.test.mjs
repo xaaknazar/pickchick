@@ -132,6 +132,7 @@ test('ErrorSchema lists every POS code of PosErrorCodeSchema and the KDS handove
     'DISCOUNT_MIN_ORDER',
     'DISCOUNT_AMOUNT_INVALID',
     'DISCOUNT_NOT_COMBINABLE',
+    'DISCOUNT_WHOLE_ORDER',
   ]);
   const listed = ErrorSchema.shape.code.options;
   for (const code of [...POS_CODES, ...KDS_CODES]) {

@@ -20245,6 +20245,7 @@
               "DISCOUNT_MIN_ORDER",
               "DISCOUNT_AMOUNT_INVALID",
               "DISCOUNT_NOT_COMBINABLE",
+              "DISCOUNT_WHOLE_ORDER",
               "SHIFT_CLOSED",
               "HANDOVER_MARKS_REQUIRED",
               "KIOSK_TERMINAL_TAKEN",

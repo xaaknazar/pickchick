@@ -185,6 +185,8 @@ export const saleErrorMessage = (error: unknown, context: SaleErrorContext = {})
     DISCOUNT_MIN_ORDER: 'Сумма заказа меньше минимальной для этой скидки',
     DISCOUNT_AMOUNT_INVALID: 'Сумма скидки больше суммы блюд, на которые она действует',
     DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
+    DISCOUNT_WHOLE_ORDER:
+      'Скидки не могут покрыть весь заказ - бесплатный заказ оформите как «Питание персонала» или «Маркетинг»',
     DISCOUNT_AMOUNT_REQUIRED: 'Введите сумму скидки в целых тенге',
     DISCOUNT_LIMIT: 'На заказ - не больше пяти скидок',
     // Checks the cashier screen makes before anything is sent.

@@ -407,6 +407,7 @@ export const PosErrorCodeSchema = z.enum([
   'DISCOUNT_MIN_ORDER',
   'DISCOUNT_AMOUNT_INVALID',
   'DISCOUNT_NOT_COMBINABLE',
+  'DISCOUNT_WHOLE_ORDER',
 ]);
 export type PosErrorCode = z.infer<typeof PosErrorCodeSchema>;
 const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze({
@@ -436,6 +437,8 @@ const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze
   DISCOUNT_MIN_ORDER: 'Сумма заказа меньше минимальной для этой скидки',
   DISCOUNT_AMOUNT_INVALID: 'Сумма скидки больше суммы блюд, на которые она действует',
   DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
+  DISCOUNT_WHOLE_ORDER:
+    'Скидки не могут покрыть весь заказ - бесплатный заказ оформите как «Питание персонала» или «Маркетинг»',
 });
 const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = Object.freeze({
   yandex_eda: 'Нет в меню Яндекс Еды',

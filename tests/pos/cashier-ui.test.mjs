@@ -6047,6 +6047,8 @@ test('discounts: the error codes of the edge have Russian cashier texts', () => 
     DISCOUNT_MIN_ORDER: 'Сумма заказа меньше минимальной для этой скидки',
     DISCOUNT_AMOUNT_INVALID: 'Сумма скидки больше суммы блюд, на которые она действует',
     DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
+    DISCOUNT_WHOLE_ORDER:
+      'Скидки не могут покрыть весь заказ - бесплатный заказ оформите как «Питание персонала» или «Маркетинг»',
   };
   for (const [code, text] of Object.entries(texts)) {
     assert.equal(saleErrorMessage(new ApiError(code, 409)), text);

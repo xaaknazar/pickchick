@@ -131,6 +131,11 @@ export const PosDiscountErrorSchema = z.enum([
   'DISCOUNT_AMOUNT_INVALID',
   /** Two or more discounts and one of them is not combinable. */
   'DISCOUNT_NOT_COMBINABLE',
+  /**
+   * The discounts would leave nothing to pay. A free order is «Питание персонала» or «Маркетинг»
+   * (без выручки); a sale of 0 ₸ has no tender and no fiscal receipt.
+   */
+  'DISCOUNT_WHOLE_ORDER',
   /** A chosen discount requires the manager PIN and the approval is missing or does not match. */
   'APPROVAL_REQUIRED',
 ]);

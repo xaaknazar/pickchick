@@ -40,7 +40,8 @@ export class OrderError extends Error {
       | 'DISCOUNT_NOT_APPLICABLE'
       | 'DISCOUNT_MIN_ORDER'
       | 'DISCOUNT_AMOUNT_INVALID'
-      | 'DISCOUNT_NOT_COMBINABLE',
+      | 'DISCOUNT_NOT_COMBINABLE'
+      | 'DISCOUNT_WHOLE_ORDER',
   ) {
     super(code);
   }
@@ -82,4 +83,5 @@ export const orderErrorStatus = {
   DISCOUNT_MIN_ORDER: 409,
   DISCOUNT_AMOUNT_INVALID: 400,
   DISCOUNT_NOT_COMBINABLE: 409,
+  DISCOUNT_WHOLE_ORDER: 409,
 } as const;

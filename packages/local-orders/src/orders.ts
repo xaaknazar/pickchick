@@ -201,6 +201,8 @@ export async function createQuote(
           discountApprovalSubject(chosen, pricing.subtotal_minor),
         );
       pricing = { ...pricing, ...priceDiscounts(menu, pricing, chosen, choices) };
+      // Nothing left to pay is not a sale: no tender, no fiscal receipt (DISCOUNT_WHOLE_ORDER).
+      if (BigInt(pricing.total_minor) === 0n) throw new OrderError('DISCOUNT_WHOLE_ORDER');
     }
     const quote = QuoteSchema.parse({
       quote_id: quoteId,

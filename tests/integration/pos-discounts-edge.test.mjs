@@ -381,6 +381,12 @@ test('checkout/quotes: a quote without discounts is as before; steps 1-8 with ev
       [{ discount_id: D.open.id, amount_minor: '250100' }],
       'DISCOUNT_AMOUNT_INVALID',
     );
+    // Step 9: nothing left to pay is not a sale (a free order is staff meal or marketing).
+    await refuse(
+      [[0, 1]],
+      [{ discount_id: D.open.id, amount_minor: '250000' }],
+      'DISCOUNT_WHOLE_ORDER',
+    );
     await refuse(
       [[0, 1]],
       [{ discount_id: D.order10.id, amount_minor: '10000' }],

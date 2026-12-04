@@ -258,6 +258,7 @@ export const ErrorSchema = z.strictObject({
     'DISCOUNT_MIN_ORDER',
     'DISCOUNT_AMOUNT_INVALID',
     'DISCOUNT_NOT_COMBINABLE',
+    'DISCOUNT_WHOLE_ORDER',
     'SHIFT_CLOSED',
     // Kitchen edge only (cutover KDS-4, CR kds-6): handoff of a delivery order without the three
     // courier marks. Only kitchen clients with the KDS layout send marks; cloud routes never
