@@ -34,7 +34,7 @@ const code = (expected) => (error) => error instanceof EdgeBackupError && error.
 const rows = (count) =>
   pinned.slice(0, count).map(({ version, checksum, scope }) => ({ version, checksum, scope }));
 
-test('only the reviewed edge schemas 020-031 are backed up; anything else is refused', () => {
+test('only the reviewed edge schemas 020-032 are backed up; anything else is refused', () => {
   assert.deepEqual(EDGE_BACKUP_SCHEMAS, {
     schema020: 20,
     schema021: 21,
@@ -48,6 +48,7 @@ test('only the reviewed edge schemas 020-031 are backed up; anything else is ref
     schema029: 29,
     schema030: 30,
     schema031: 31,
+    schema032: 32,
   });
   for (const [name, length] of Object.entries(EDGE_BACKUP_SCHEMAS))
     assert.equal(verifiedSchema(rows(length), pinned), name);
@@ -687,6 +688,21 @@ test('schema031 (register settings, owner 04.12.2026) is reviewed by the exact b
   assert.equal(verifiedSchema(rows(30), pinned), 'schema030');
   assert.throws(
     () => verifiedSchema(rows(30).concat([{ ...pinned[30], checksum: 'e'.repeat(64) }]), pinned),
+    code('UNREVIEWED_SCHEMA'),
+  );
+});
+
+test('schema032 (POS discounts, owner 04.12.2026) is reviewed by the exact bytes of the edge 032 migration', async () => {
+  const name = '032_edge_pos_discounts.sql';
+  const bytes = await readFile(new URL('../../db/edge/migrations/' + name, import.meta.url));
+  const checksum = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(checksum, '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d');
+  assert.deepEqual(pinned[31], { version: name, checksum, scope: 'edge' });
+  assert.equal(verifiedSchema(rows(32), pinned), 'schema032');
+  // A point still on 031 before the 032 step is backed up by the same tool.
+  assert.equal(verifiedSchema(rows(31), pinned), 'schema031');
+  assert.throws(
+    () => verifiedSchema(rows(31).concat([{ ...pinned[31], checksum: 'e'.repeat(64) }]), pinned),
     code('UNREVIEWED_SCHEMA'),
   );
 });

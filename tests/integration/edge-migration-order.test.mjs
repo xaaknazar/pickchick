@@ -198,6 +198,8 @@ const CUTOVER_EDGE = {
   // Register settings («Справочники кассы», owner 04.12.2026), applied only after 030.
   '031_edge_register_settings.sql':
     '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6',
+  // POS discounts («Скидки на кассе», owner 04.12.2026): settings schema 2, applied only after 031.
+  '032_edge_pos_discounts.sql': '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {

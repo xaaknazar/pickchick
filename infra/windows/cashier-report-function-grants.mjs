@@ -28,9 +28,9 @@ import { fileURLToPath } from 'node:url';
  *   append_cashier_order_report (it writes kitchen reservations that may belong to POS orders).
  *
  * The functions stay invoker: each still runs with the caller's own table rights. One transaction
- * under an advisory lock; the ledger must equal a reviewed prefix of length 016..031: rows 001..028
- * of native-edge-backup-ledger.json next to this tool, then the reviewed Kaspi 029, pairing 030 and
- * register settings 031 rows pinned here (the cutover ledger ends at 028; the test cashier runs 029,
+ * under an advisory lock; the ledger must equal a reviewed prefix of length 016..032: rows 001..028
+ * of native-edge-backup-ledger.json next to this tool, then the reviewed Kaspi 029, pairing 030,
+ * register settings 031 and POS discounts 032 rows pinned here (the cutover ledger ends at 028; the test cashier runs 029,
  * then 030); one branch (EDGE_BRANCH_ID when set); restricted existing roles;
  * the full privilege map of every role must differ by exactly the added (or removed) EXECUTE
  * entries. A replay changes nothing. `revoke` removes only these entries (rollback). Output: role
@@ -58,10 +58,10 @@ export const OWNER_FUNCTIONS = Object.freeze([
   'edge_restore_fence(boolean)',
   'fulfillment_display_allocate(uuid)',
 ]);
-/** Ledger lengths: 016 adds the report functions, 026 the sales helpers; 031 is the reviewed end. */
+/** Ledger lengths: 016 adds the report functions, 026 the sales helpers; 032 is the reviewed end. */
 export const FIRST_SCHEMA = 16;
 export const SALES_SCHEMA = 26;
-export const LAST_SCHEMA = 31;
+export const LAST_SCHEMA = 32;
 /** The shipped cutover ledger ends at 028: a pinned file holds at least that many rows. */
 export const PINNED_MIN = 28;
 /**
@@ -97,7 +97,18 @@ export const REGISTER_SETTINGS_SCHEMA_ROW = Object.freeze({
   version: '031_edge_register_settings.sql',
   checksum: '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6',
 });
-const REVIEWED_RANGE = 'Reviewed schema016 to schema031 required';
+/**
+ * 032 (POS discounts, «Скидки на кассе», owner 04.12.2026), reviewed by its exact bytes: only the
+ * schema_version CHECK of register_settings_snapshots widens to 1 or 2. No function, trigger,
+ * relation or grant, so 032 needs exactly the 028 plan. Any other 032 is refused until it is
+ * reviewed here.
+ */
+export const POS_DISCOUNTS_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '032_edge_pos_discounts.sql',
+  checksum: '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d',
+});
+const REVIEWED_RANGE = 'Reviewed schema016 to schema032 required';
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 const identifier = (name) => {
   if (!NAME.test(name ?? '')) throw Error('Invalid identifier');
@@ -172,14 +183,15 @@ export async function cashierReportFunctionGrants(
     const ledger = (
       await client.query('SELECT scope,version,checksum FROM schema_migrations ORDER BY version')
     ).rows;
-    // Reviewed rows: 001..028 from the pinned file, then the reviewed Kaspi 029, pairing 030 and
-    // register settings 031 rows of this tool (rows the pinned file may carry in their place are
-    // not trusted).
+    // Reviewed rows: 001..028 from the pinned file, then the reviewed Kaspi 029, pairing 030,
+    // register settings 031 and POS discounts 032 rows of this tool (rows the pinned file may carry
+    // in their place are not trusted).
     const reviewedRows = [
       ...pinned.slice(0, PINNED_MIN),
       KASPI_SCHEMA_ROW,
       POS_PAIRING_SCHEMA_ROW,
       REGISTER_SETTINGS_SCHEMA_ROW,
+      POS_DISCOUNTS_SCHEMA_ROW,
     ];
     const row = ({ scope, version, checksum }) => JSON.stringify({ scope, version, checksum });
     const reviewed =

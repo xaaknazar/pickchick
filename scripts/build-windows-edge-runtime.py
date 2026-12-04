@@ -106,6 +106,10 @@ ADMIN_FILES = (
     # Its guarded edge 030 -> 031 step for a running point (update-runtime-head-031.ps1 follows);
     # it reads the reviewed ledger next to it and imports the two grant modules above.
     'infra/windows/register-settings-upgrade-db.mjs',
+    # POS discounts (edge 032, owner 04.12.2026): the guarded edge 031 -> 032 step for a running point
+    # (update-runtime-head-032.ps1 follows); it reads the reviewed ledger next to it and imports
+    # menu-sync-worker-grants.mjs only.
+    'infra/windows/pos-discounts-upgrade-db.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.
