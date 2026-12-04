@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { PosPaymentMethodSchema, PosRefundReasonSchema } from './cutover-enums.js';
 import { PosFiscalPolicySchema, PosRemovalReasonCodeSchema } from './pos-sales.js';
+import {
+  POS_DISCOUNTS_PER_VERSION,
+  PosDiscountSchema,
+  RegisterDiscountSchema,
+} from './pos-discounts.js';
 
 /**
  * Register settings («Справочники кассы», stage 4 of the iiko map, owner 04.12): payment types,
@@ -62,48 +67,92 @@ export const RegisterCashTypeSchema = z.strictObject({
   sort,
 });
 
+const registerSettingsFields = {
+  settings_id: uuid,
+  branch_id: uuid,
+  version,
+  published_at: z.iso.datetime(),
+  /** Exactly the eight methods, each once. */
+  payment_types: z.array(RegisterPaymentTypeSchema).length(PosPaymentMethodSchema.options.length),
+  removal_reasons: z.array(RegisterRemovalReasonSchema).min(1).max(50),
+  cash_types: z.array(RegisterCashTypeSchema).max(50),
+};
+type SettingsRules = {
+  payment_types: { code: string }[];
+  removal_reasons: { code: string; active: boolean }[];
+  cash_types: { code: string }[];
+};
+const settingsIssues = (s: SettingsRules): string[] => [
+  ...(new Set(s.payment_types.map((p) => p.code)).size === s.payment_types.length
+    ? []
+    : ['Each payment method appears once']),
+  ...(new Set(s.removal_reasons.map((r) => r.code)).size === s.removal_reasons.length
+    ? []
+    : ['Removal reason codes are unique']),
+  ...(REGISTER_BUILTIN_REASON_CODES.every((code) => s.removal_reasons.some((r) => r.code === code))
+    ? []
+    : ['Every built-in removal reason is present']),
+  ...(s.removal_reasons.some((r) => r.active) ? [] : ['At least one removal reason is active']),
+  ...(new Set(s.cash_types.map((c) => c.code)).size === s.cash_types.length
+    ? []
+    : ['Cash type codes are unique']),
+];
+
 export const RegisterSettingsSchema = z
   .strictObject({
     schema_version: z.literal(REGISTER_SETTINGS_SCHEMA_VERSION),
-    settings_id: uuid,
-    branch_id: uuid,
-    version,
-    published_at: z.iso.datetime(),
-    /** Exactly the eight methods, each once. */
-    payment_types: z.array(RegisterPaymentTypeSchema).length(PosPaymentMethodSchema.options.length),
-    removal_reasons: z.array(RegisterRemovalReasonSchema).min(1).max(50),
-    cash_types: z.array(RegisterCashTypeSchema).max(50),
+    ...registerSettingsFields,
   })
-  .refine(
-    (s) => new Set(s.payment_types.map((p) => p.code)).size === s.payment_types.length,
-    'Each payment method appears once',
-  )
-  .refine(
-    (s) => new Set(s.removal_reasons.map((r) => r.code)).size === s.removal_reasons.length,
-    'Removal reason codes are unique',
-  )
-  .refine(
-    (s) =>
-      REGISTER_BUILTIN_REASON_CODES.every((code) => s.removal_reasons.some((r) => r.code === code)),
-    'Every built-in removal reason is present',
-  )
-  .refine((s) => s.removal_reasons.some((r) => r.active), 'At least one removal reason is active')
-  .refine(
-    (s) => new Set(s.cash_types.map((c) => c.code)).size === s.cash_types.length,
-    'Cash type codes are unique',
+  .superRefine((s, ctx) =>
+    settingsIssues(s).forEach((message) => ctx.addIssue({ code: 'custom', message })),
   );
+
+/**
+ * Schema 2 (cloud 093 / edge 032, «Скидки на кассе»): schema 1 plus the live discounts of the
+ * branch. The cloud sends it only to an edge whose pull lists 2 in `accepts`; an edge without
+ * `accepts` (031) gets the same version as schema 1 (discounts left out, its own checksum).
+ */
+export const REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS = 2;
+export const RegisterSettingsV2Schema = z
+  .strictObject({
+    schema_version: z.literal(REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS),
+    ...registerSettingsFields,
+    discounts: z.array(RegisterDiscountSchema).max(POS_DISCOUNTS_PER_VERSION),
+  })
+  .superRefine((s, ctx) => {
+    settingsIssues(s).forEach((message) => ctx.addIssue({ code: 'custom', message }));
+    if (new Set(s.discounts.map((d) => d.id)).size !== s.discounts.length)
+      ctx.addIssue({ code: 'custom', message: 'Discount ids are unique' });
+    if (new Set(s.discounts.map((d) => d.name.toLowerCase())).size !== s.discounts.length)
+      ctx.addIssue({ code: 'custom', message: 'Discount names are unique' });
+  });
 
 /** checksum: SHA-256 of the canonical JSON of `settings` (menu-sync protocol v1 canonicalisation). */
 export const RegisterSettingsDeliverySchema = z.strictObject({
   settings: RegisterSettingsSchema,
   checksum,
 });
+/** What a schema-2 edge (032) parses: either form, the cloud picks by `accepts`. */
+export const RegisterSettingsAnyDeliverySchema = z.strictObject({
+  settings: z.union([RegisterSettingsSchema, RegisterSettingsV2Schema]),
+  checksum,
+});
 export const RegisterSettingsPullRequestSchema = z.strictObject({
   /** Settings version the edge serves now, or null before the first one. */
   active: z.strictObject({ settings_id: uuid, version }).nullable(),
+  /** Schema versions this edge applies (032: [1, 2]); absent = [1] (031). */
+  accepts: z
+    .array(z.union([z.literal(1), z.literal(2)]))
+    .min(1)
+    .max(2)
+    .refine((a) => new Set(a).size === a.length && a.includes(1))
+    .optional(),
 });
 export const RegisterSettingsPullResponseSchema = z.strictObject({
   delivery: RegisterSettingsDeliverySchema.nullable(),
+});
+export const RegisterSettingsAnyPullResponseSchema = z.strictObject({
+  delivery: RegisterSettingsAnyDeliverySchema.nullable(),
 });
 
 /** Reasons this edge emits. The cloud accepts any upper-case code from a newer edge. */
@@ -153,12 +202,15 @@ export const PosRegisterSettingsSchema = z.strictObject({
       direction: z.enum(['in', 'out']),
     }),
   ),
+  /** Edge 032 with a schema-2 version: the live discounts (POS 0.6.15 ignores the key). */
+  discounts: z.array(PosDiscountSchema).max(POS_DISCOUNTS_PER_VERSION).optional(),
 });
 
 export type RegisterPaymentType = z.infer<typeof RegisterPaymentTypeSchema>;
 export type RegisterRemovalReason = z.infer<typeof RegisterRemovalReasonSchema>;
 export type RegisterCashType = z.infer<typeof RegisterCashTypeSchema>;
 export type RegisterSettings = z.infer<typeof RegisterSettingsSchema>;
+export type RegisterSettingsV2 = z.infer<typeof RegisterSettingsV2Schema>;
 export type RegisterSettingsDelivery = z.infer<typeof RegisterSettingsDeliverySchema>;
 export type RegisterSettingsPullRequest = z.infer<typeof RegisterSettingsPullRequestSchema>;
 export type RegisterSettingsReceipt = z.infer<typeof RegisterSettingsReceiptSchema>;

@@ -441,6 +441,11 @@ import {
   PosSaleSchema,
 } from './pos-sales.js';
 import { PosRegisterSettingsSchema, RegisterCashTypeCodeSchema } from './register-settings.js';
+import {
+  AppliedDiscountSchema,
+  POS_DISCOUNTS_PER_ORDER,
+  PosDiscountChoicesSchema,
+} from './pos-discounts.js';
 export const QuoteModifierSchema = ModifierSelectionSchema.extend({
   group_name: LocalizedTextSchema,
   name: LocalizedTextSchema,
@@ -473,25 +478,51 @@ export const QuoteLineSchema = z.strictObject({
   quantity: z.number().int().min(1).max(99),
   unit_price_minor: MoneyMinorSchema,
   total_minor: MoneyMinorSchema,
+  /**
+   * «Скидки на кассе» (pos-discounts.ts): the part of this line's discounts, whole tenge; present
+   * only when above zero (a quote without discounts stays byte for byte as before).
+   * total_minor stays the gross unit price × quantity.
+   */
+  discount_minor: z
+    .string()
+    .regex(/^[1-9][0-9]{0,14}00$/)
+    .optional(),
 });
-export const QuoteSchema = z.strictObject({
-  details: PosOrderDetailsSchema.optional(),
-  // Cutover: aggregator quote of a pos_sale (absent = hall; hall quotes stay byte-identical).
-  sales_channel: AggregatorChannelSchema.optional(),
-  quote_id: UuidSchema,
-  branch_id: UuidSchema,
-  release_id: UuidSchema,
-  menu_version: z.number().int().positive().max(2147483647),
-  service_mode: z.enum(['dine_in', 'takeaway']),
-  channel: z.literal('pos'),
-  lines: z.array(QuoteLineSchema).min(1).max(50),
-  currency: z.literal('KZT'),
-  subtotal_minor: MoneyMinorSchema,
-  discount_minor: z.literal('0'),
-  total_minor: MoneyMinorSchema,
-  created_at: z.iso.datetime(),
-  expires_at: z.iso.datetime(),
-});
+export const QuoteSchema = z
+  .strictObject({
+    details: PosOrderDetailsSchema.optional(),
+    // Cutover: aggregator quote of a pos_sale (absent = hall; hall quotes stay byte-identical).
+    sales_channel: AggregatorChannelSchema.optional(),
+    quote_id: UuidSchema,
+    branch_id: UuidSchema,
+    release_id: UuidSchema,
+    menu_version: z.number().int().positive().max(2147483647),
+    service_mode: z.enum(['dine_in', 'takeaway']),
+    channel: z.literal('pos'),
+    lines: z.array(QuoteLineSchema).min(1).max(50),
+    currency: z.literal('KZT'),
+    subtotal_minor: MoneyMinorSchema,
+    /** Sum of the line discounts ('0' without discounts, as before). */
+    discount_minor: MoneyMinorSchema,
+    total_minor: MoneyMinorSchema,
+    created_at: z.iso.datetime(),
+    expires_at: z.iso.datetime(),
+    /** The applied discounts, in the cashier's order; absent when none. */
+    discounts: z.array(AppliedDiscountSchema).min(1).max(POS_DISCOUNTS_PER_ORDER).optional(),
+  })
+  .superRefine((q, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
+    const lineDiscounts = q.lines.reduce((sum, l) => sum + BigInt(l.discount_minor ?? '0'), 0n);
+    const applied = (q.discounts ?? []).reduce((sum, d) => sum + BigInt(d.amount_minor), 0n);
+    if (BigInt(q.discount_minor) !== lineDiscounts || lineDiscounts !== applied)
+      issue('Discount totals disagree');
+    if (BigInt(q.subtotal_minor) - BigInt(q.discount_minor) !== BigInt(q.total_minor))
+      issue('Total is not subtotal minus discount');
+    if (q.lines.some((l) => BigInt(l.discount_minor ?? '0') > BigInt(l.total_minor)))
+      issue('A line discount exceeds its line');
+    if ((q.discounts !== undefined) !== (q.discount_minor !== '0'))
+      issue('Discounts are listed exactly when there is a discount');
+  });
 export const CreateLocalOrderSchema = z.strictObject({
   quote_id: UuidSchema,
   kitchen_admission: z.literal('unpaid').optional(),
@@ -649,6 +680,10 @@ export const LocalOrderListSchema = z.strictObject({
 /** POST checkout/quotes in pos_sale: CartSchema + sales_channel ('hall' = field absent). */
 export const PosQuoteRequestSchema = CartSchema.extend({
   sales_channel: SalesChannelSchema.optional(),
+  /** «Скидки на кассе» (edge 032, pos_sale only): the discounts the cashier chose. */
+  discounts: PosDiscountChoicesSchema.optional(),
+  /** Manager approval of action 'discount' when a chosen discount requires_manager_pin. */
+  approval: PosApprovalProofSchema.optional(),
 });
 /** POST cash-shifts/{id}/close of a sales shift: Kaspi terminal total and, with pending
  * receipts, the shift_close_pending_fiscal approval. */
@@ -703,6 +738,7 @@ export * from './device-access.js';
 export * from './notifications.js';
 export * from './station-plans.js';
 export * from './register-settings.js';
+export * from './pos-discounts.js';
 export * from './kds.js';
 
 export * from './combo-rewards.js';

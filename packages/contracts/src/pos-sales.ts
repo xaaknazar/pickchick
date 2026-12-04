@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DiscountApprovalSubjectSchema } from './pos-discounts.js';
 import {
   ExternalOrderRefSchema,
   FiscalModeSchema,
@@ -281,6 +282,8 @@ export const ManagerApprovalSubjectSchema = z.union([
   z.strictObject({ order_id: uuid, amount_minor: money }),
   z.strictObject({ quote_id: uuid, amount_minor: money }),
   z.strictObject({ shift_id: uuid, amount_minor: money }),
+  /** Action 'discount' (edge 032): the chosen discounts and the subtotal the manager saw. */
+  DiscountApprovalSubjectSchema,
 ]);
 export const ManagerApprovalRequestSchema = z.strictObject({
   staff_id: uuid,

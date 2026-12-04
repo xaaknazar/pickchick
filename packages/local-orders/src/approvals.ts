@@ -41,7 +41,8 @@ export async function posSalesInstalled(client: DatabaseClient) {
 export type ApprovalSubject =
   | { order_id: string; amount_minor: string }
   | { quote_id: string; amount_minor: string }
-  | { shift_id: string; amount_minor: string };
+  | { shift_id: string; amount_minor: string }
+  | { discount_ids: string[]; amount_minor: string };
 export const approvalSubjectHash = (action: ManagerApprovalAction, subject: ApprovalSubject) =>
   hashJson({ action, subject });
 
