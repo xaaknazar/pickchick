@@ -26,7 +26,7 @@ export type Discount = {
   kind: DiscountKind;
   percent_bp: number | null;
   value_minor: string | null;
-  /** iiko «Название в пречеке»; null = the name. Absent from a server before cloud 093. */
+  /** iiko «Название в пречеке»; null = the name. Absent from a server before cloud 094. */
   receipt_name?: string | null;
   /** iiko «Применять, если сумма заказа не менее», whole tenge in tiyn; null = any order. */
   min_order_minor?: string | null;
@@ -441,7 +441,7 @@ export function percentBp(text: string): number | null {
   return bp >= 100 && bp <= 10000 ? bp : null;
 }
 /**
- * «1 500» -> '150000' tiyn: whole tenge (cloud 093 keeps amounts in whole tenge), more than 0 and
+ * «1 500» -> '150000' tiyn: whole tenge (cloud 094 keeps amounts in whole tenge), more than 0 and
  * at most 1 000 000 ₸; «1 500,00» is the same; kopecks or anything else -> null.
  */
 export function amountMinor(text: string): string | null {
@@ -526,7 +526,7 @@ export function formPayload(
       percent_bp: bp,
       value_minor: minor,
       // Sent only when set: the server takes null for an absent one (and a server before cloud
-      // 093, without these fields, still takes the discounts that do not use them).
+      // 094, without these fields, still takes the discounts that do not use them).
       ...(receipt ? { receipt_name: receipt } : {}),
       ...(minOrder ? { min_order_minor: minOrder } : {}),
       scope: { categories, products, channels },

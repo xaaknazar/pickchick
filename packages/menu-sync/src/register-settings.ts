@@ -540,7 +540,7 @@ export async function syncRegisterSettingsOnce(
     try {
       body = await pull(report);
     } catch (error) {
-      // A cloud before 093 knows no accepts and refuses the field (400): ask as a 031 edge does,
+      // A cloud before the discounts release (094) knows no accepts and refuses the field (400): ask as a 031 edge does,
       // it then delivers schema 1 only.
       if (!report.accepts || httpStatus(error) !== 400) throw error;
       body = await pull({ active: report.active });

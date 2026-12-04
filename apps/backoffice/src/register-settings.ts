@@ -66,7 +66,7 @@ type Editor = {
   conflict: boolean;
   saved: string;
 };
-/** The three blocks of the editor and the read-only «Скидки» of the version (cloud 093). */
+/** The three blocks of the editor and the read-only «Скидки» of the version (cloud 094). */
 type Tab = Block | 'discounts';
 const TAB_LABELS: Record<Tab, string> = { ...BLOCK_LABELS, discounts: DISCOUNTS_TAB };
 /** The delivery status of the point server comes again at most this often while the page is on. */

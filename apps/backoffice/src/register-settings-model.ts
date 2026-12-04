@@ -12,10 +12,10 @@
  * signs, codes ^[a-z][a-z0-9_]{1,47}$, the six built-in reasons always present, at least one
  * active reason, unique codes, at most 50 reasons and 50 cash types).
  *
- * «Скидки на кассе» (04.12, cloud 093, schema 2): the newest version may carry `payload.discounts`
+ * «Скидки на кассе» (04.12, cloud 094, schema 2): the newest version may carry `payload.discounts`
  * (RegisterDiscountSchema of contracts pos-discounts.ts), the active discounts of the point when
  * the version was made. The cabinet shows them read only (tab «Скидки») and never sends them: the
- * cloud puts them into each new version itself. A server before 093 has no key: no discounts.
+ * cloud puts them into each new version itself. A server before 094 has no key: no discounts.
  */
 import { channelsText, valueText } from './discounts-model.js';
 import { tenge } from './ui-fixes.js';
@@ -182,7 +182,7 @@ export type RegisterSettingsView = {
   /** No version yet: the payload is the starter set (as in iiko). */
   starter: boolean;
   payload: RegisterPayload;
-  /** payload.discounts of the newest version; [] for the starter set or a server before 093. */
+  /** payload.discounts of the newest version; [] for the starter set or a server before 094. */
   discounts: RegisterDiscount[];
   delivery: Delivery;
   /** BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED on the server; absent from older servers. */
@@ -299,7 +299,7 @@ function registerDiscount(v: unknown): RegisterDiscount {
 /** ?register=settings, checked (the eight payment methods once each, unique codes). */
 export function registerSettingsView(value: unknown, branch: string): RegisterSettingsView {
   if (!isObject(value)) invalid();
-  // Schema 2 (cloud 093) adds the discounts of the version.
+  // Schema 2 (cloud 094) adds the discounts of the version.
   if ('schema_version' in value && value.schema_version !== 1 && value.schema_version !== 2)
     invalid();
   if ('branch_id' in value && value.branch_id !== branch) invalid();
