@@ -12,11 +12,16 @@ import { readFile } from 'node:fs/promises';
 import { withSyncDatabases } from '../helpers/sync.mjs';
 import * as lane from '../../packages/backoffice-core/dist/index.js';
 import { GOLDEN_FILE, goldenOutputs } from './fixtures/backoffice-cloud-lane-golden.mjs';
+import { withoutPosDiscounts } from './fixtures/pos-discounts-golden.mjs';
 
 test('every P1 flag off: the outputs of the cloud lane build 43806cf4, key order included', () =>
   withSyncDatabases(async (c) => {
     const golden = JSON.parse(await readFile(GOLDEN_FILE, 'utf8'));
-    const ours = await goldenOutputs(lane, c, lane.backofficeP1Options({}));
+    // «Скидки на кассе» keys are checked and taken out (fixtures/pos-discounts-golden.mjs).
+    const ours = withoutPosDiscounts(
+      await goldenOutputs(lane, c, lane.backofficeP1Options({})),
+      true,
+    );
     for (const set of Object.keys(golden))
       for (const name of Object.keys(golden[set]))
         assert.deepStrictEqual(ours[set]?.[name], golden[set][name], `${set}: ${name}`);
