@@ -75,7 +75,8 @@ export async function backofficeOn(client, role) {
  * or pre-existing 078 tables.
  */
 export async function migrateAppSplash(client, directory) {
-  const files = (await readdir(directory)).filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n)).sort();
+  const files = (await readdir(directory)).filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n));
+  files.sort();
   guard(files.includes(MIGRATION), 'Migration file 078 is missing');
   const rows = (await client.query('SELECT version,checksum,scope FROM schema_migrations')).rows;
   const source = (name) => readFile(new URL(name, `file://${directory}/`), 'utf8');
