@@ -313,6 +313,12 @@ const registerPage = new RegisterSettingsPage({
 });
 const discountPage = new DiscountsPage({
   load: (id) => operations.discounts(id),
+  // «Скидки на кассе» (04.12): the «На кассе» lines from the register settings read.
+  tillAvailable: () => registerSettingsAvailable(operations.data),
+  till: async () => {
+    const out = await operations.opsView('nomenclature', registerSettingsQuery());
+    return registerSettingsView(out.value, out.branch);
+  },
   execute: async (command, reason) => {
     try {
       if (await operations.execute(command, reason)) return null;

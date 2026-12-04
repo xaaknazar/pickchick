@@ -594,6 +594,7 @@ const assets = new Map([
     // Lane bo-ui step 7 «Скидки» (shown only with capabilities.discounts).
     'discounts',
     'discounts-model',
+    'discounts-till-model',
     // Lane bo-ui2 step 2 «Закупки» (shown only with capabilities.supply).
     'supply',
     'supply-model',

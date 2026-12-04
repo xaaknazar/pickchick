@@ -107,6 +107,18 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
 
 Раздел «Справочники кассы»: вкладка только для чтения «Скидки» со списком скидок версии.
 
+Сделано (ветка `agent/disc-ui`): `apps/backoffice/src/discounts-model.ts`, `discounts.ts`,
+`discounts-till-model.ts` (строка «На кассе»), `register-settings-model.ts` и
+`register-settings.ts` (вкладка «Скидки»). Суммы в форме - целые тенге, в команду уходят тиынами;
+«Название в чеке» и «Минимальная сумма заказа» уходят в `discount_save` только заполненными
+(пустое = `null` облака). Чтение `?register=settings` без `payload.discounts` (облако до 093)
+означает «скидок в версии нет»: у включённых скидок «ждёт отправки». Пока у сервера нет раздела
+«Справочники кассы», строки «На кассе» нет и остаётся прежняя надпись «Скидки пока не применяются
+на кассе». Проверки: `tests/backoffice/discounts-ui.test.mjs`, `discounts-till-ui.test.mjs`,
+`discounts-till-browser.test.mjs` (+ `discounts_till_ui.py`, заглушка API облака 093).
+Ограничение: квитанция точки 031 (без `accepts`) тоже «applied», хотя скидок она не получает -
+строка «применена» верна только для точки 032.
+
 ## Точка (edge 032) и касса
 
 - 032: хранение схемы 2 (`register_settings_active` / журнал принимают `schema_version` 2 и

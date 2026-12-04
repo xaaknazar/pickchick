@@ -21,7 +21,8 @@
   padding-bottom: 14px;
   border-bottom: 1px solid #d5deea;
 }
-.inventory-tabs .selected {
+.inventory-tabs .selected,
+.inventory-tabs .button.selected:hover:not(:disabled) {
   background: #0047bb;
   color: white;
   border-color: #0047bb;
