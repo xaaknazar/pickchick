@@ -33,8 +33,11 @@ import {
   balancesView,
   documentView,
   documentsView,
+  placeRulesQuery,
+  placeRulesView,
   storeDocumentsAvailable,
   storeDocumentsEditable,
+  storePlaceRulesAvailable,
   storesView,
 } from './store-documents-model.js';
 import { menuDishes, menuDishesAvailable, menuDishesEditable } from './menu-dishes-model.js';
@@ -375,6 +378,12 @@ const storeDocumentsPage = new StoreDocumentsPage({
   lastResult: () => operations.lastResult,
   can: (permission) => operations.data !== null && permitted(operations.data, permission),
   rights: (permission) => rightsText(operations.data, permission),
+  // «Склады списания» (04.12.2026) with capabilities.store_place_rules.
+  placeRules: async () => {
+    const out = await operations.opsView('nomenclature', placeRulesQuery());
+    return placeRulesView(out.value, out.branch);
+  },
+  rulesAvailable: () => storePlaceRulesAvailable(operations.data),
 });
 // «Номенклатура и техкарты» (owner 01.12.2026), only with capabilities.nomenclature.
 const nomenclaturePage = new NomenclaturePage({
@@ -403,6 +412,8 @@ const nomenclaturePage = new NomenclaturePage({
   menu: () => (menuDishesAvailable(operations.data) ? menuDishesPage : null),
   realization: () => (menuDishesAvailable(operations.data) ? realizationPage : null),
   store: () => (storeDocumentsAvailable(operations.data) ? storeDocumentsPage : null),
+  placeStore: (place) =>
+    storeDocumentsAvailable(operations.data) ? storeDocumentsPage.placeStore(place) : null,
   // «Добавить в меню» (as in iiko): the draft of «Меню и цены» of the same branch, saved by its
   // own model (revision check, catalog right), then linked with capabilities.menu_dishes_edit.
   menuAdd: () =>

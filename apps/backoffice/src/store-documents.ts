@@ -1,6 +1,6 @@
 import { element as el, button, field, select } from './dom.js';
 import { ApiError, message } from './api.js';
-import { cards } from './ui-fixes.js';
+import { cards, labelledCards } from './ui-fixes.js';
 import { dialog } from './nomenclature-editor.js';
 import { dmy, type NomenclatureList } from './nomenclature-model.js';
 import {
@@ -34,14 +34,33 @@ import {
   pastBlocked,
   periodProblem,
   priceMinor,
+  PLACE_RULES_REASON,
   SALES_ITEM_WARNING_LABELS,
+  SOURCE_FILTER_LABELS,
+  autoNoteText,
+  bySource,
+  isAutoDocument,
+  lastAutoDay,
+  mainStore,
+  placeRows,
+  placeRulesCommand,
+  placeRulesCount,
+  placeRulesDirty,
+  placeRulesDraft,
+  placeRulesErrorText,
+  placeRulesProblem,
+  placeRulesWritable,
+  placeStoreOptions,
+  placeStoreText,
+  rulesText,
   salesActCommand,
+  salesActGroups,
   salesActHeadline,
   salesActReason,
   salesActResult,
   salesDayProblem,
+  salesDocumentText,
   salesWarningText,
-  positionsText,
   saveCommand,
   shiftDay,
   stateCommand,
@@ -54,6 +73,9 @@ import {
   type DocumentDraft,
   type DocumentList,
   type LineDraft,
+  type PlaceRules,
+  type PlaceRulesDraft,
+  type SourceFilter,
   type Store,
   type StoreDocument,
   type StoreDocumentType,
@@ -94,8 +116,22 @@ export type StoreDocumentsCallbacks = {
   lastResult: () => unknown;
   can: (permission: string) => boolean;
   rights: (permission: string) => string | null;
+  /**
+   * «Склады списания» (owner 04.12.2026, as in iiko): GET ?store=place_rules, while the server
+   * reports store_place_rules (rulesAvailable); written with store_place_rules_save and the right
+   * stock.settings.
+   */
+  placeRules?: () => Promise<PlaceRules>;
+  rulesAvailable?: () => boolean;
 };
-type View = 'documents' | 'balances';
+type View = 'documents' | 'balances' | 'rules';
+type RulesEditor = {
+  draft: PlaceRulesDraft;
+  busy: boolean;
+  error: string;
+  conflict: boolean;
+  saved: boolean;
+};
 type Editor = {
   /** The saved document, null while it is new or loading. */
   doc: StoreDocument | null;
@@ -169,6 +205,8 @@ export class StoreDocumentsPage {
   private storesLoading = false;
   private storesError = '';
   private filter = { from: shiftDay(today(), 6), to: today(), type: '', store_id: '' };
+  /** The quick filter of the journal (on the page: the server does not take it). */
+  private source: SourceFilter = '';
   private list: DocumentList | null = null;
   private listFor = '';
   private listError = '';
@@ -181,6 +219,11 @@ export class StoreDocumentsPage {
   private editor: Editor | null = null;
   private items: NomenclatureList | null = null;
   private body: HTMLElement | null = null;
+  private statusLine: HTMLElement | null = null;
+  private rules: PlaceRules | null = null;
+  private rulesFor = '';
+  private rulesError = '';
+  private rulesEditor: RulesEditor | null = null;
 
   constructor(private readonly callbacks: StoreDocumentsCallbacks) {}
 
@@ -197,6 +240,26 @@ export class StoreDocumentsPage {
     this.balancesError = '';
     this.balanceStore = '';
     this.editor = null;
+    this.source = '';
+    this.rules = null;
+    this.rulesFor = '';
+    this.rulesError = '';
+    this.rulesEditor = null;
+  }
+  /** A change of login or branch starts the page anew. */
+  private checkScope() {
+    const scope = this.callbacks.scope();
+    if (scope !== this.scopeKey) {
+      this.clear();
+      this.scopeKey = scope;
+    }
+  }
+  private rulesOn() {
+    return Boolean(this.callbacks.placeRules && this.callbacks.rulesAvailable?.());
+  }
+  /** «Склады списания» change with stock.settings, while the server writes off by them. */
+  private canRules() {
+    return placeRulesWritable(this.rules, this.callbacks.can);
   }
 
   /** May this person write stock documents at all (server flag and the role's right). */
@@ -212,6 +275,7 @@ export class StoreDocumentsPage {
     if (this.body?.isConnected) {
       this.body.replaceChildren();
       this.drawBody(this.body);
+      this.drawStatus();
     } else this.callbacks.changed();
   }
 
@@ -251,6 +315,34 @@ export class StoreDocumentsPage {
         if (this.listFor !== key) return;
         this.listFor = '';
         this.listError = 'Не удалось загрузить документы. Обновите страницу.';
+        this.redraw();
+      },
+    );
+  }
+  private loadRules() {
+    if (!this.rulesOn()) return;
+    const key = this.callbacks.scope();
+    if (this.rulesFor === key) return;
+    this.rulesFor = key;
+    this.rulesError = '';
+    this.callbacks.placeRules!().then(
+      (v) => {
+        if (this.rulesFor !== key) return;
+        this.rules = v;
+        // A saved table comes back as the draft; unsaved choices of the person stay.
+        if (!this.rulesEditor || !placeRulesDirty(v, this.rulesEditor.draft))
+          this.rulesEditor = {
+            draft: placeRulesDraft(v),
+            busy: false,
+            error: '',
+            conflict: false,
+            saved: this.rulesEditor?.saved ?? false,
+          };
+        this.redraw();
+      },
+      () => {
+        if (this.rulesFor !== key) return;
+        this.rulesError = 'Не удалось загрузить склады списания.';
         this.redraw();
       },
     );
@@ -329,25 +421,30 @@ export class StoreDocumentsPage {
   }
 
   render(host: HTMLElement, items: NomenclatureList | null) {
-    const scope = this.callbacks.scope();
-    if (scope !== this.scopeKey) {
-      this.clear();
-      this.scopeKey = scope;
-    }
+    this.checkScope();
     this.items = items;
     this.loadStores();
+    this.loadRules();
     const page = el('div', 'store-docs');
     page.dataset.testid = 'store-docs';
     host.append(page);
     if (this.editor) {
+      this.statusLine = null;
       this.renderEditor(page, this.editor);
       return;
     }
+    if (this.view === 'rules' && !this.rulesOn()) this.view = 'documents';
+    const status = el('p', 'op-note store-docs-status');
+    status.dataset.testid = 'sd-status-line';
+    this.statusLine = status;
+    page.append(status);
+    this.drawStatus();
     const tabs = el('nav', 'inventory-tabs');
     tabs.setAttribute('aria-label', 'Склад');
     for (const [key, label] of [
       ['documents', 'Документы'],
       ['balances', 'Остатки'],
+      ...(this.rulesOn() ? ([['rules', 'Склады списания']] as const) : []),
     ] as const) {
       const b = button(
         label,
@@ -363,6 +460,7 @@ export class StoreDocumentsPage {
     }
     page.append(tabs);
     if (this.view === 'documents') this.renderDocumentsHead(page);
+    else if (this.view === 'rules') this.renderRulesHead(page);
     else this.renderBalancesHead(page);
     const body = el('div', 'store-docs-body');
     this.body = body;
@@ -376,7 +474,47 @@ export class StoreDocumentsPage {
       return;
     }
     if (this.view === 'documents') this.drawDocuments(body);
+    else if (this.view === 'rules') this.drawRules(body);
     else this.drawBalances(body);
+  }
+
+  /**
+   * The line over the tabs (owner 04.12: convenient for the administrators): the main store, the
+   * rules of writeoff and the day of the last automatic act in the journal's period.
+   */
+  private drawStatus() {
+    const line = this.statusLine;
+    if (!line) return;
+    const parts: string[] = [];
+    const main = this.stores ? mainStore(this.rules, this.stores) : null;
+    if (main) parts.push(`Основной склад: ${main.name}`);
+    if (this.rules)
+      parts.push(
+        this.rules.ready
+          ? `Склады списания: ${placeRulesCount(this.rules) ? rulesText(placeRulesCount(this.rules)) : 'всё с основного'}`
+          : 'Склады списания: пока не включены',
+      );
+    if (this.list) {
+      const last = lastAutoDay(this.list.documents);
+      parts.push(
+        last ? `Последний автоматический акт: ${dmy(last)}` : 'Автоматических актов за период нет',
+      );
+    }
+    line.textContent = parts.join(' · ');
+    line.hidden = !parts.length;
+  }
+
+  /**
+   * For the item card of «Номенклатура»: the store the sales of a dish with this cooking place are
+   * written off from, or null while the rules are not loaded or not reported by the server.
+   */
+  placeStore(place: string | null): string | null {
+    this.checkScope();
+    if (!this.rulesOn()) return null;
+    this.loadStores();
+    this.loadRules();
+    if (!this.rules || !this.stores) return null;
+    return placeStoreText(this.rules, this.stores, place);
   }
 
   // -------------------------------------------------------------------------- journal ----
@@ -464,6 +602,20 @@ export class StoreDocumentsPage {
         },
         'sd-store-filter',
       ),
+      // Automatic documents of the day (акт реализации, акты списания) or the ones typed by hand.
+      select(
+        'Создан',
+        this.source,
+        (Object.keys(SOURCE_FILTER_LABELS) as SourceFilter[]).map((k) => ({
+          value: k,
+          label: SOURCE_FILTER_LABELS[k],
+        })),
+        (v) => {
+          this.source = v as SourceFilter;
+          this.redraw();
+        },
+        'sd-source',
+      ),
     );
     page.append(filters);
   }
@@ -489,6 +641,15 @@ export class StoreDocumentsPage {
         el('p', 'notice', 'Документов за период больше 500: показаны последние. Сузьте период.'),
       );
     const stores = this.stores;
+    const shown = bySource(v.documents, this.source);
+    const kind = (d: (typeof shown)[number]) => {
+      if (!isAutoDocument(d)) return DOCUMENT_TYPE_LABELS[d.document_type];
+      const cell = el('span', 'sd-kind');
+      const badge = el('span', 'op-badge', 'Автоматически');
+      badge.dataset.testid = 'sd-auto';
+      cell.append(DOCUMENT_TYPE_LABELS[d.document_type], ' ', badge);
+      return cell;
+    };
     body.append(
       table(
         [
@@ -500,14 +661,14 @@ export class StoreDocumentsPage {
           'Сумма',
           'Статус',
         ],
-        v.documents.map((d) => {
+        shown.map((d) => {
           const open = button(d.number, () => this.open(d.id), 'link-button', 'sd-open');
           open.dataset.id = d.id;
           open.setAttribute('aria-label', `Открыть: ${documentTitle(d)}`);
           return [
             open,
             momentText(d.date_at),
-            DOCUMENT_TYPE_LABELS[d.document_type],
+            kind(d),
             storeText(stores, d),
             d.document_type === 'writeoff' && d.account
               ? ACCOUNT_LABELS[d.account]
@@ -517,9 +678,221 @@ export class StoreDocumentsPage {
           ];
         }),
         'sd-documents',
-        'За этот период документов нет.',
+        this.source === 'auto'
+          ? 'За этот период автоматических документов нет.'
+          : this.source === 'manual'
+            ? 'За этот период ручных документов нет.'
+            : 'За этот период документов нет.',
       ),
     );
+  }
+
+  // ----------------------------------------------------------------- stores of writeoff ----
+
+  private renderRulesHead(page: HTMLElement) {
+    const head = el('div', 'inventory-toolbar');
+    head.append(el('div', '', 'Склады списания'));
+    page.append(head);
+    const note = el(
+      'p',
+      'op-note',
+      'Как в iiko: продажи блюда списываются со склада его места приготовления. Без правила - с основного склада.',
+    );
+    note.dataset.testid = 'sd-rules-explain';
+    page.append(note);
+  }
+
+  private drawRules(body: HTMLElement) {
+    this.loadRules();
+    if (this.rulesError) {
+      const n = alert(this.rulesError);
+      n.append(
+        ' ',
+        button(
+          'Загрузить заново',
+          () => {
+            this.rulesFor = '';
+            this.rulesError = '';
+            this.loadRules();
+            this.redraw();
+          },
+          'button',
+          'sd-rules-retry',
+        ),
+      );
+      body.append(n);
+      return;
+    }
+    const v = this.rules,
+      e = this.rulesEditor;
+    if (!v || !e || !this.stores) {
+      body.append(el('p', 'op-note', 'Загружаем склады списания...'));
+      return;
+    }
+    const stores = this.stores;
+    const write = this.canRules();
+    if (!v.ready) {
+      const n = el(
+        'p',
+        'notice',
+        'Склады списания пока не включены на сервере: все продажи списываются с основного склада.',
+      );
+      n.dataset.testid = 'sd-rules-not-ready';
+      body.append(n);
+    } else if (!write) {
+      const n = el(
+        'p',
+        'op-note',
+        'Склады списания меняет управляющий. Для вашей роли таблица только для просмотра.',
+      );
+      n.dataset.testid = 'sd-rules-readonly';
+      body.append(n);
+    }
+    if (e.error) {
+      const n = alert(e.error);
+      n.dataset.testid = 'sd-rules-error';
+      if (e.conflict)
+        n.append(
+          ' ',
+          button(
+            'Загрузить заново',
+            () => {
+              this.rulesEditor = null;
+              this.rulesFor = '';
+              this.loadRules();
+              this.redraw();
+            },
+            'button primary',
+            'sd-rules-reload',
+          ),
+        );
+      body.append(n);
+    }
+    const rows = placeRows(v);
+    const saved = el('p', 'notice', '');
+    saved.dataset.testid = 'sd-rules-saved';
+    saved.setAttribute('role', 'status');
+    saved.textContent =
+      'Склады списания сохранены. Они применятся к следующему акту реализации: ночью или по кнопке «Сформировать акт реализации».';
+    saved.hidden = !e.saved;
+    const dirtyNote = el('p', 'op-note', 'Есть несохранённые изменения.');
+    dirtyNote.dataset.testid = 'sd-rules-dirty';
+    const problem = el('p', 'notice error', '');
+    problem.dataset.testid = 'sd-rules-problem';
+    const save = button(
+      'Сохранить',
+      () => void this.saveRules(),
+      'button primary',
+      'sd-rules-save',
+    );
+    const reset = button(
+      'Отменить',
+      () => {
+        e.draft = placeRulesDraft(v);
+        e.error = '';
+        this.redraw();
+      },
+      'button subtle',
+      'sd-rules-reset',
+    );
+    const refresh = () => {
+      const dirty = placeRulesDirty(v, e.draft);
+      const p = placeRulesProblem(v, e.draft, stores);
+      dirtyNote.hidden = !dirty;
+      problem.textContent = p ?? '';
+      problem.hidden = p === null;
+      save.disabled = e.busy || !dirty || p !== null;
+      reset.disabled = e.busy || !dirty;
+      save.textContent = e.busy ? 'Сохраняем...' : 'Сохранить';
+    };
+    // Phone cards always: the table exists only behind store_place_rules.
+    const head = ['Тип места приготовления', 'Склад'];
+    body.append(
+      labelledCards(
+        table(
+          head,
+          rows.map(({ place }) => {
+            const name = el('span', '', place.name);
+            if (place.deleted) name.append(' ', el('span', 'op-badge bad', 'Удалён'));
+            const current = e.draft[place.id] ?? '';
+            let cell: Node;
+            if (write) {
+              const s = select(
+                `Склад: ${place.name}`,
+                current,
+                placeStoreOptions(v, stores, current),
+                (value) => {
+                  e.draft[place.id] = value;
+                  e.saved = false;
+                  e.error = '';
+                  saved.hidden = true;
+                  refresh();
+                },
+              );
+              const input = s.querySelector('select')!;
+              input.dataset.testid = 'sd-rule-store';
+              input.dataset.place = place.id;
+              input.disabled = e.busy;
+              // The label stays for screen readers; the column header names it on the screen.
+              s.querySelector('.field-label')?.classList.add('visually-hidden');
+              cell = s;
+            } else {
+              const t = el(
+                'span',
+                '',
+                placeStoreOptions(v, stores, current).find((o) => o.value === current)?.label ??
+                  '-',
+              );
+              t.dataset.testid = 'sd-rule-store-text';
+              t.dataset.place = place.id;
+              cell = t;
+            }
+            return [name, cell];
+          }),
+          'sd-rules',
+          'Типов мест приготовления пока нет: они приходят из номенклатуры iiko. Все продажи списываются с основного склада.',
+        ),
+        head,
+      ),
+    );
+    if (!write) return;
+    refresh();
+    const actions = el('div', 'nm-actions store-doc-actions');
+    actions.dataset.testid = 'sd-rules-actions';
+    actions.append(reset, save);
+    body.append(problem, dirtyNote, actions, saved);
+  }
+
+  private async saveRules() {
+    const v = this.rules,
+      e = this.rulesEditor;
+    if (!v || !e || e.busy || !this.canRules()) return;
+    if (placeRulesProblem(v, e.draft, this.stores ?? []) || !placeRulesDirty(v, e.draft)) return;
+    e.busy = true;
+    e.error = '';
+    e.conflict = false;
+    e.saved = false;
+    this.redraw();
+    const failed = await this.callbacks.execute(placeRulesCommand(v, e.draft), PLACE_RULES_REASON);
+    e.busy = false;
+    if (failed) {
+      e.error =
+        (failed instanceof ApiError
+          ? placeRulesErrorText({ code: failed.code, reason: failed.reason })
+          : null) ?? message(failed);
+      e.conflict = failed instanceof ApiError && failed.code === 'CONFLICT' && !failed.reason;
+      this.redraw();
+      return;
+    }
+    // The saved table comes again from the server; the draft is what it now holds.
+    e.saved = true;
+    this.rules = {
+      ...v,
+      rules: placeRulesCommand(v, e.draft).rules,
+    };
+    this.rulesFor = '';
+    this.loadRules();
+    this.redraw();
   }
 
   // ------------------------------------------------------------------------- balances ----
@@ -668,11 +1041,15 @@ export class StoreDocumentsPage {
     head.append(title);
     if (status) head.append(statusBadge(status));
     page.append(head);
-    if (d.document_type === 'sales' || doc?.source === 'auto') {
+    if (isAutoDocument({ document_type: d.document_type, source: doc?.source })) {
       const note = el(
         'p',
         'op-note',
-        `Создан автоматически по продажам дня${doc?.source_day ? ` ${dmy(doc.source_day)}` : ''} и техкартам блюд, как в iiko. Вручную он не правится: его пересчитывает ночной расчёт или кнопка «Сформировать акт реализации».`,
+        autoNoteText({
+          document_type: d.document_type,
+          account: d.account,
+          source_day: doc?.source_day ?? null,
+        }),
       );
       note.dataset.testid = 'sd-auto-note';
       page.append(note);
@@ -1177,7 +1554,7 @@ export class StoreDocumentsPage {
   private salesActDialog() {
     const box = dialog(
       'Сформировать акт реализации',
-      'Как в iiko: акт реализации списывает со склада проданное за день по техкартам блюд. Обычно он формируется автоматически ночью; здесь его можно сформировать сразу. Акт за сегодня ночью пересчитается по всем продажам дня.',
+      'Как в iiko: акт реализации списывает со склада проданное за день по техкартам блюд, со склада места приготовления блюда. Питание персонала, маркетинг и удаление блюд со списанием уходят в автоматические акты списания. Обычно документы формируются ночью; здесь их можно сформировать сразу. Документы за сегодня ночью пересчитаются по всем продажам дня.',
       'sd-sales-dialog',
     );
     const now = today();
@@ -1261,36 +1638,38 @@ export class StoreDocumentsPage {
     head.setAttribute('role', 'status');
     host.append(head);
     if (!r) return;
-    const stores = this.stores ?? [];
     if (r.documents.length) {
-      const list = el('ul', 'store-sales-documents');
+      // By store, as the documents lie in the journal: the act of realization, then the acts of
+      // writeoff by account.
+      const list = el('div', 'store-sales-documents');
       list.dataset.testid = 'sd-sales-documents';
-      for (const d of r.documents) {
-        const li = el('li');
-        const title = `${DOCUMENT_TYPE_LABELS.sales}${d.number ? ` № ${d.number}` : ''}, ${storeText(stores, { store_id: d.store_id, store_to_id: null })}`;
-        li.append(
-          el(
-            'span',
-            '',
-            d.status === 'processed'
-              ? `${title}: ${positionsText(d.lines)}`
-              : `${title}: удалён, продаж для списания нет`,
-          ),
-        );
-        if (d.status === 'processed') {
-          const open = button(
-            'Открыть',
-            () => {
-              box.close();
-              this.open(d.id);
-            },
-            'button subtle',
-            'sd-sales-open',
-          );
-          open.dataset.id = d.id;
-          li.append(' ', open);
+      for (const g of salesActGroups(r, this.stores ?? [])) {
+        const group = el('section', 'store-sales-group');
+        group.dataset.testid = 'sd-sales-group';
+        group.dataset.store = g.store_id;
+        group.append(el('h3', '', g.name));
+        const ul = el('ul');
+        for (const d of g.documents) {
+          const li = el('li');
+          li.dataset.testid = 'sd-sales-document';
+          li.append(el('span', '', salesDocumentText(d)));
+          if (d.status === 'processed') {
+            const open = button(
+              'Открыть',
+              () => {
+                box.close();
+                this.open(d.id);
+              },
+              'button subtle',
+              'sd-sales-open',
+            );
+            open.dataset.id = d.id;
+            li.append(' ', open);
+          }
+          ul.append(li);
         }
-        list.append(li);
+        group.append(ul);
+        list.append(group);
       }
       host.append(list);
     }

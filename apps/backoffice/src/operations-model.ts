@@ -98,7 +98,10 @@ export function commandPermission(command: Data): string {
       return 'menu_links.write';
     case 'menu_links_approve':
       return 'menu_links.approve';
+    // «Склады списания» (04.12.2026, store_place_rules_save): the store of the sales by cooking
+    // place, as in iiko.
     case 'stock_settings':
+    case 'store_place_rules_save':
       return 'stock.settings';
     case 'consumption_retry':
     case 'consumption_skip':
