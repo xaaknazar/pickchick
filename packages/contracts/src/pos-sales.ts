@@ -8,7 +8,6 @@ import {
   PosPaymentConfirmationSchema,
   PosPaymentMethodSchema,
   PosRefundKindSchema,
-  PosRefundReasonSchema,
   PosRevenueKindSchema,
   PosServiceModeSchema,
   SalesChannelSchema,
@@ -230,11 +229,17 @@ const refundTenders = z
     (tenders) => new Set(tenders.map((tender) => tender.tender_id)).size === tenders.length,
     'Duplicate tender',
   );
+/**
+ * Removal/refund reason code (register settings, stage 4): one of the six built-ins of
+ * PosRefundReasonSchema (cutover-enums) or a custom slug published from the back office. The edge accepts only
+ * codes active in its applied register settings (built-ins while none is applied).
+ */
+export const PosRemovalReasonCodeSchema = z.string().regex(/^[a-z][a-z0-9_]{1,47}$/);
 export const PosSaleRefundSchema = z.strictObject({
   refund_id: uuid,
   kind: PosRefundKindSchema,
   amount_minor: positiveMoney,
-  reason_code: PosRefundReasonSchema,
+  reason_code: PosRemovalReasonCodeSchema,
   approved_by_staff_id: uuid,
   created_at: datetime,
   tenders: refundTenders,
@@ -274,7 +279,7 @@ export const PosSaleSchema = z.strictObject({
 /** POST pos/sales/{orderId}/void: only before the kitchen starts (else ORDER_IN_PRODUCTION). */
 export const PosVoidRequestSchema = z.strictObject({
   expected_version: version,
-  reason_code: PosRefundReasonSchema,
+  reason_code: PosRemovalReasonCodeSchema,
   reason: reasonText,
   fiscal_sale_issued: z.boolean(),
   approval: PosApprovalProofSchema,
@@ -283,7 +288,7 @@ export const PosVoidRequestSchema = z.strictObject({
 export const PosRefundRequestSchema = z.strictObject({
   refund_id: uuid,
   tenders: refundTenders,
-  reason_code: PosRefundReasonSchema,
+  reason_code: PosRemovalReasonCodeSchema,
   reason: reasonText,
   approval: PosApprovalProofSchema,
 });
