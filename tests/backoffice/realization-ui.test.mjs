@@ -12,6 +12,7 @@ import {
   positionName,
   realizationAct,
   realizationCsv,
+  realizationPrintModel,
 } from '../../apps/backoffice/dist/realization-model.js';
 import { writeoffText } from '../../apps/backoffice/dist/nomenclature-model.js';
 
@@ -204,4 +205,29 @@ test('the card says the same write-off as the act: iiko departments filter', () 
     writeoffText(v({ departments: [], inverse: false }), none),
     'Списывать ингредиенты на всех точках',
   );
+});
+
+test('realizationPrintModel: printable A4 sheet has title, meta, unlinked, goods, positions, signatures', () => {
+  const act = realizationAct(answer(), branch, '2026-12-01');
+  const sheet = realizationPrintModel(act);
+  assert.equal(sheet.title, 'Акт реализации за 01.12.2026');
+  assert.ok(sheet.meta.some((m) => m.includes('Точка iiko: Синтетическая точка')));
+  assert.ok(sheet.meta.some((m) => m.includes('0,48 ₸ (неполная)')));
+  assert.equal(sheet.unlinked.length, 1);
+  assert.equal(sheet.goods.length, 1);
+  assert.deepEqual(sheet.goods[0], [
+    '1',
+    '00003',
+    'С* Синтетическая соль',
+    'товар',
+    '0,0048 кг',
+    '100 ₸',
+    '0,48 ₸',
+  ]);
+  assert.equal(sheet.goodsTotal, '0,48 ₸');
+  assert.equal(sheet.positions.length, 3);
+  assert.equal(sheet.warnings.length, 1);
+  assert.deepEqual(sheet.signatures, ['Управляющий', 'Бухгалтер-калькулятор']);
+  for (const s of [sheet.title, ...sheet.meta, ...sheet.warnings, ...sheet.signatures])
+    assert.doesNotMatch(s, /[—–]/);
 });
