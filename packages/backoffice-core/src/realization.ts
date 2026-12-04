@@ -6,6 +6,7 @@ import {
   cloudOrderLines,
   posOrderLines,
   type CatalogIndex,
+  type Fraction,
   type OrderLine,
 } from './consumption.js';
 import { MENU_DISH_CHANNELS, menuDishesReady, type MenuDishChannel } from './menu-dishes.js';
@@ -58,7 +59,6 @@ const M = 1_000_000n;
 /** Orders read per source and day; more is reported as truncated (a day has far fewer). */
 export const REALIZATION_ORDERS_MAX = 5000;
 
-type Fraction = { n: bigint; d: bigint };
 const gcd = (a: bigint, b: bigint): bigint => {
   let x = a < 0n ? -a : a;
   let y = b;
@@ -69,8 +69,12 @@ const reduce = (f: Fraction): Fraction => {
   const g = gcd(f.n, f.d);
   return { n: f.n / g, d: f.d / g };
 };
-const add = (a: Fraction, b: Fraction) => reduce({ n: a.n * b.d + b.n * a.d, d: a.d * b.d });
-const halfUp = (n: bigint, d: bigint) => (2n * n + d) / (2n * d);
+/** a + b, reduced. */
+export const addFraction = (a: Fraction, b: Fraction) =>
+  reduce({ n: a.n * b.d + b.n * a.d, d: a.d * b.d });
+const add = addFraction;
+/** n / d rounded half up (n ≥ 0, d > 0). */
+export const halfUp = (n: bigint, d: bigint) => (2n * n + d) / (2n * d);
 
 export type DepartmentSpec = { departments: string[]; inverse: boolean } | null;
 /**
@@ -97,6 +101,8 @@ export type RealizationItem = {
   num: string;
   unit: string | null;
   deleted: boolean;
+  /** iiko's cooking place type of a dish (084 refs kind cooking_place); routing of the act. */
+  cooking_place_id?: string | null;
 };
 export type RealizationChart = Chart & {
   writeoff_strategy: string;
@@ -114,6 +120,31 @@ export type SoldPosition = {
   item_id: string | null;
 };
 export type GoodsKind = 'goods' | 'direct' | 'no_chart';
+/**
+ * How the day's close of iiko posts a sold position: `sales` = the act of realization (revenue);
+ * the others are the automatic acts of write-off by account (6.06 staff meal, marketing, 5.07 a
+ * dish removed after the kitchen started). store-sales-acts.ts.
+ */
+export const SALES_CLASSES = ['sales', 'staff_meal', 'marketing', 'dish_removal'] as const;
+export type SalesClass = (typeof SALES_CLASSES)[number];
+/**
+ * One sold position of one class with the goods it writes off, exact (readRealization with
+ * `split`): the source of the auto documents of the day.
+ */
+export type RealizationSplit = {
+  class: SalesClass;
+  channel: MenuDishChannel;
+  catalog_key: string;
+  /** The dish of «Единое меню» that was sold (an option: the modifier's item). */
+  item_id: string;
+  name: string | null;
+  /**
+   * The cooking place type of the sold dish; for an option without its own, the place of the
+   * dish it was sold with. null = none (the main store).
+   */
+  place_id: string | null;
+  goods: { item_id: string; type: string; kind: GoodsKind; quantity: Fraction }[];
+};
 export type WarningCode = 'NESTED_NO_CHART' | 'CYCLE' | 'DEPARTMENT_UNKNOWN' | 'ITEM_MISSING';
 export type PositionStatus = 'ok' | 'no_link' | 'item_missing' | 'no_chart';
 
@@ -128,6 +159,8 @@ export function realize(input: {
   charts: RealizationChart[];
   prices: Map<string, bigint>;
   sold: SoldPosition[];
+  /** Also return what each position writes off, exact (`own`, parallel to positions). */
+  detail?: boolean;
 }) {
   const items = new Map(input.items.map((i) => [i.id, i]));
   const costing = costNomenclature(input.items, input.charts, input.prices, input.date);
@@ -137,15 +170,18 @@ export function realize(input: {
   const warnings = new Map<string, { code: WarningCode; item_id: string }>();
   const warn = (code: WarningCode, item: string) =>
     warnings.set(`${code}|${item}`, { code, item_id: item });
+  const owns: { id: string; kind: GoodsKind; quantity: Fraction }[][] = [];
 
   const positions = input.sold.map((p) => {
     // What this position writes off: item -> exact quantity (for its own cost).
     const own = new Map<string, Fraction>();
+    const ownKind = new Map<string, GoodsKind>();
     const writeOff = (id: string, kind: GoodsKind, q: Fraction) => {
       const g = goods.get(id) ?? { kind, quantity: { n: 0n, d: 1n } };
       g.quantity = add(g.quantity, q);
       goods.set(id, g);
       own.set(id, add(own.get(id) ?? { n: 0n, d: 1n }, q));
+      if (!ownKind.has(id)) ownKind.set(id, kind);
     };
     const expand = (id: string, q: Fraction, path: string[]): void => {
       const item = items.get(id);
@@ -179,6 +215,8 @@ export function realize(input: {
     else if (item.type !== 'GOODS' && !versionOn(byItem.get(item.id) ?? [], input.date))
       status = 'no_chart';
     else expand(item.id, { n: BigInt(p.quantity), d: 1n }, []);
+    if (input.detail)
+      owns.push([...own].map(([id, quantity]) => ({ id, kind: ownKind.get(id)!, quantity })));
     let cost: Fraction = { n: 0n, d: 1n };
     let complete = status === 'ok';
     for (const [id, q] of own) {
@@ -235,6 +273,7 @@ export function realize(input: {
       // Every sold position written off and every row priced.
       complete: priced && unlinked.length === 0 && warnings.size === 0,
     },
+    ...(input.detail ? { own: owns } : {}),
   };
 }
 const itemView = (i: RealizationItem | undefined, id: string) => ({
@@ -270,10 +309,34 @@ type Order = {
   cancelled: boolean;
   started: boolean;
   revenue: boolean;
+  /** cloud_pos_sales.revenue_kind: revenue, staff_meal or marketing (an app order: revenue). */
+  revenueKind: string;
 };
+/**
+ * The class of an order at the close of the day (iiko): a cancelled order the kitchen had started
+ * is 5.07 «Удаление блюд со списанием» whatever it was sold as; otherwise staff meals and
+ * marketing are their own accounts, the rest is the act of realization.
+ */
+const classOf = (o: Order): SalesClass =>
+  o.cancelled
+    ? 'dish_removal'
+    : o.revenueKind === 'staff_meal' || o.revenueKind === 'marketing'
+      ? o.revenueKind
+      : 'sales';
 
-/** GET .../ops/nomenclature?realization=<date> (module comment). */
-export async function readRealization(db: Db, branch: string, input: unknown, now: Date) {
+/**
+ * GET .../ops/nomenclature?realization=<date> (module comment). With `split` (the post of the
+ * day's auto documents, store-sales-acts.ts) the answer also carries `split`: every sold position
+ * per class with its dish, the dish's cooking place and the goods it writes off, exact; the report
+ * itself is the same.
+ */
+export async function readRealization(
+  db: Db,
+  branch: string,
+  input: unknown,
+  now: Date,
+  options: { split?: boolean } = {},
+): Promise<Realization & { split?: RealizationSplit[] }> {
   const { realization: date } = parse(RealizationQuery, input);
   if (!(await nomenclatureReady(db)) || !(await menuDishesReady(db)))
     throw new ErrorCode('NOT_READY');
@@ -363,6 +426,7 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
         cancelled: s.state === 'voided' || BigInt(s.refunded) >= BigInt(s.total_minor),
         started: STARTED.includes(s.kitchen_state ?? ''),
         revenue: s.revenue_kind === 'revenue',
+        revenueKind: s.revenue_kind,
       });
     }
   }
@@ -394,6 +458,7 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
       cancelled: o.cancelled,
       started: STARTED.includes(o.kitchen_state ?? ''),
       revenue: true,
+      revenueKind: 'revenue',
     });
   }
 
@@ -407,13 +472,18 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
     ).rows.map((l) => [`${l.catalog_key}|${l.channel}`, l.item_id]),
   );
   const sold = new Map<string, SoldPosition>();
+  // The same positions per class of the order (split): an option keeps the key of its product.
+  type SplitSold = SoldPosition & { class: SalesClass; parent_key: string | null };
+  const soldSplit = new Map<string, SplitSold>();
   const count = (
+    cls: SalesClass,
     channel: MenuDishChannel,
     key: string,
     kind: SoldPosition['kind'],
     name: string,
     product: string,
     quantity: number,
+    parent: string | null,
   ) => {
     const id = `${key}|${channel}`;
     const p = sold.get(id) ?? {
@@ -427,6 +497,20 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
     };
     p.quantity += quantity;
     sold.set(id, p);
+    if (!options.split) return;
+    const q = soldSplit.get(`${cls}|${id}`) ?? {
+      channel,
+      catalog_key: key,
+      kind,
+      name_ru: name,
+      product_name_ru: product,
+      quantity: 0,
+      item_id: links.get(id) ?? null,
+      class: cls,
+      parent_key: parent,
+    };
+    q.quantity += quantity;
+    soldSplit.set(`${cls}|${id}`, q);
   };
   const tally = { orders: 0, excluded: 0, without_revenue: 0, unknown_lines: 0 };
   for (const o of orders) {
@@ -438,6 +522,7 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
     if (!o.revenue) tally.without_revenue += 1;
     tally.unknown_lines += o.unknown;
     if (!o.catalog) continue;
+    const cls = classOf(o);
     for (const line of o.lines) {
       const product = o.catalog.products.get(line.product_id);
       if (!product) {
@@ -445,7 +530,16 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
         continue;
       }
       const kind = product.kind === 'item' ? 'product' : product.kind;
-      count(o.channel, product.id, kind, product.name.ru, product.name.ru, line.quantity);
+      count(
+        cls,
+        o.channel,
+        product.id,
+        kind,
+        product.name.ru,
+        product.name.ru,
+        line.quantity,
+        null,
+      );
       for (const s of line.selections) {
         const group = product.modifier_groups.find((g) => g.id === s.group_id);
         const option = group?.options.find((v) => v.id === s.option_id);
@@ -454,12 +548,14 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
           continue;
         }
         count(
+          cls,
           o.channel,
           `${product.id}:${group.id}:${option.id}`,
           'option',
           option.label.ru,
           product.name.ru,
           line.quantity * s.quantity,
+          product.id,
         );
       }
     }
@@ -468,7 +564,7 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
   // Step 3 and 4: the nomenclature of the organization on the day.
   const items = (
     await db.query<RealizationItem>(
-      `SELECT i.id,i.type,i.name,i.num,u.name unit,i.deleted FROM bo_nomenclature_items i
+      `SELECT i.id,i.type,i.name,i.num,u.name unit,i.deleted,i.cooking_place_id FROM bo_nomenclature_items i
        LEFT JOIN bo_nomenclature_refs u ON u.organization_id=i.organization_id AND u.kind='unit' AND u.id=i.unit_id
        WHERE i.organization_id=$1`,
       [org],
@@ -547,6 +643,47 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
     prices,
     sold: positions,
   });
+  let split: RealizationSplit[] | undefined;
+  if (options.split) {
+    const byId = new Map(items.map((i) => [i.id, i]));
+    const list = [...soldSplit.values()].sort(
+      (x, y) =>
+        SALES_CLASSES.indexOf(x.class) - SALES_CLASSES.indexOf(y.class) ||
+        x.channel.localeCompare(y.channel) ||
+        x.catalog_key.localeCompare(y.catalog_key),
+    );
+    const detail = realize({
+      date,
+      department: department?.id ?? null,
+      items,
+      charts,
+      prices,
+      sold: list,
+      detail: true,
+    });
+    split = [];
+    list.forEach((p, i) => {
+      if (detail.positions[i]!.status !== 'ok' || p.item_id === null) return;
+      const parent =
+        p.parent_key === null ? null : (links.get(`${p.parent_key}|${p.channel}`) ?? null);
+      split!.push({
+        class: p.class,
+        channel: p.channel,
+        catalog_key: p.catalog_key,
+        item_id: p.item_id,
+        name: byId.get(p.item_id)?.name ?? null,
+        place_id:
+          byId.get(p.item_id)?.cooking_place_id ??
+          (parent === null ? null : (byId.get(parent)?.cooking_place_id ?? null)),
+        goods: detail.own![i]!.map((g) => ({
+          item_id: g.id,
+          type: byId.get(g.id)?.type ?? '',
+          kind: g.kind,
+          quantity: g.quantity,
+        })),
+      });
+    });
+  }
   return {
     schema_version: 1 as const,
     branch_id: branch,
@@ -559,5 +696,18 @@ export async function readRealization(db: Db, branch: string, input: unknown, no
     orders: tally,
     channels: MENU_DISH_CHANNELS,
     ...act,
+    ...(split ? { split } : {}),
   };
 }
+type Realization = {
+  schema_version: 1;
+  branch_id: string;
+  view: 'nomenclature';
+  mode: 'realization';
+  as_of: string;
+  date: string;
+  department: { id: string; name: string } | null;
+  sources: { pos: boolean; truncated: boolean };
+  orders: { orders: number; excluded: number; without_revenue: number; unknown_lines: number };
+  channels: typeof MENU_DISH_CHANNELS;
+} & Omit<ReturnType<typeof realize>, 'own'>;

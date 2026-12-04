@@ -58,6 +58,11 @@ export type NomenclatureCallbacks = {
   /** «Склад» (stage 3, 03.12.2026), while the server reports store_documents. */
   store?: () => StoreDocumentsPage | null;
   /**
+   * «Склады списания» (04.12.2026): the store the sales of a dish with this cooking place are
+   * written off from, or null while the rules are unknown (not reported or not loaded yet).
+   */
+  placeStore?: (place: string | null) => string | null;
+  /**
    * «Добавить в меню» (as in iiko, where a dish is the menu position): the draft of «Меню и
    * цены» of this branch, or null while it is not loaded.
    */
@@ -522,6 +527,11 @@ export class NomenclaturePage {
       if (i.deleted)
         host.append(el('p', 'op-note', 'Удалённую позицию сначала восстановите, потом меняйте.'));
     }
+    // As in iiko: the sales of a dish go off the store of its cooking place («Склады списания»).
+    const placeStore =
+      i.type === 'DISH' || i.type === 'MODIFIER' || i.cooking_place_id
+        ? (this.callbacks.placeStore?.(i.cooking_place_id) ?? null)
+        : null;
     const facts: [string, string][] = [
       ['Тип', TYPE_LABELS[i.type]],
       ['Артикул', i.num || '-'],
@@ -531,6 +541,7 @@ export class NomenclaturePage {
       ['Категория', ref('category', i.category_id)],
       ['Бухгалтерская категория', ref('accounting_category', i.accounting_category_id)],
       ['Место приготовления', ref('cooking_place', i.cooking_place_id)],
+      ...(placeStore ? ([['Склад списания продаж', placeStore]] as [string, string][]) : []),
       ['Цена продажи', BigInt(i.sale_price_minor) > 0n ? tenge(i.sale_price_minor) : '-'],
       ['Вес единицы', i.unit_weight === '0' ? '-' : quantityText(i.unit_weight, 'кг')],
       [

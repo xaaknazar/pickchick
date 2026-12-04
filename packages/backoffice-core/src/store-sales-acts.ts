@@ -1,55 +1,70 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
+import type { Fraction } from './consumption.js';
 import { BackofficeError as ErrorCode } from './model.js';
 import { decimalText, scaled } from './nomenclature.js';
 import { almatyDay } from './nomenclature-edit.js';
 import { menuDishesReady } from './menu-dishes.js';
-import { readRealization } from './realization.js';
+import { addFraction, halfUp, readRealization, type SalesClass } from './realization.js';
 import type { BackofficeOptions } from './stops.js';
 import {
   STOCK_ITEM_TYPES,
   storeDocumentsReady,
   storeDocumentsWritable,
 } from './store-documents.js';
+import { placeRouting, placeRulesOf, placeRulesReady } from './store-place-rules.js';
 
 /**
- * «Акт реализации» posted to the stock (owner 02.12 and 03.12.2026: the stock repeats iiko; stage
- * 3, docs/operations/backoffice-store-documents.md «Акт реализации (автоматически)»). iiko writes
- * the act of realization of a day every night: the sales of the day expanded by the tech cards
- * into the goods, written off at the average cost of the store. Here the act of
- * realization.ts (readRealization, read only) of one Asia/Almaty day becomes posted `sales`
- * documents of cloud 090:
+ * The automatic documents of a day posted to the stock (owner 02.12-04.12.2026: the stock repeats
+ * iiko; stage 3, docs/operations/backoffice-store-documents.md «Акт реализации (автоматически)»
+ * and «Склады списания и автоматические акты списания»). iiko closes every day with:
  *
- * - one auto document (source auto, source_day = the day, created_by NULL) per store and day,
- *   date_at = 23:59:59 of that Almaty day, status processed; lines = the written-off goods merged
- *   per item (item_id, amount at 9 places; sum_minor and direction NULL). The cost is not stored:
- *   the replay of store-documents.ts writes them off at the average cost of that moment.
- * - store routing: iiko takes the store of a written-off line from the store settings of the
- *   department (by product group / cooking place). v1 routes every line to the main store of the
- *   branch (bo_stores.is_default). `SalesActRouting` is the one place where a later rule table
- *   (group or cooking place → store) plugs in.
- * - idempotent: re-posting a day replaces the lines of the existing auto document (revision + 1)
- *   when they changed, keeps it when they did not, creates it with the next `sales` number when
- *   there is none; an auto document whose day now writes off nothing is marked deleted (status
+ * - the «Акт реализации» of the revenue sales: the sold dishes expanded by the tech cards into the
+ *   goods, written off at the average cost of the store;
+ * - an automatic «Акт списания» per account for what was not sold for money: 6.06 «Питание
+ *   персонала» (staff_meal), «Маркетинг» (marketing) and 5.07 «Удаление блюд со списанием»
+ *   (dish_removal: an order cancelled after the kitchen started it);
+ * - each by store: the goods of a dish leave the store the department assigns to the dish's
+ *   cooking place type («Склады списания по типам мест приготовления», cloud 091,
+ *   store-place-rules.ts); no type, no rule = the main store (bo_stores.is_default).
+ *
+ * Here the act of realization.ts (readRealization with `split`, read only) of one Asia/Almaty day
+ * becomes posted auto documents of cloud 090/091:
+ *
+ * - per store: one `sales` document (revenue) and one `writeoff` per account whose class has
+ *   lines; source auto, source_day = the day, created_by NULL, date_at = 23:59:59 of that Almaty
+ *   day, status processed; lines = the written-off goods merged per item (item_id, amount at 9
+ *   places, one half-up rounding per document line; sum_minor and direction NULL). The cost is not
+ *   stored: the replay of store-documents.ts writes them off at the average cost of that moment.
+ *   Numbers: the `sales` counter for the act, the `writeoff` counter for the write-offs.
+ * - before 091 (no rule table, the CHECK of 090 allows only sales as auto) everything goes into the
+ *   `sales` act of the main store, as before.
+ * - idempotent: re-posting a day replaces the lines of an existing auto document (revision + 1)
+ *   when they changed, keeps it when they did not, creates it with the next number when there is
+ *   none; an auto document whose class and store now write off nothing is marked deleted (status
  *   deleted, processed_at NULL), never removed.
  * - sold positions realization could not write off (no link, no card, deleted dish) and the
- *   warnings of the expansion are returned, they never fail the post.
+ *   warnings of the expansion and of the routing are returned, they never fail the post.
  *
  * Everything runs in the caller's transaction under the advisory lock of the branch and day, so a
- * manager's press and the nightly worker never create the act twice (the unique index of 090
+ * manager's press and the nightly worker never create a document twice (the unique index of 091
  * would refuse it anyway). The command `store_sales_act_post` (index.ts) runs it under the P1
  * envelope; the worker (services/api/src/store-sales-act-worker.ts, runStoreSalesActs) re-posts
  * the last closed days as the system (actor NULL).
  */
 type Db = Pick<DatabaseClient, 'query'>;
+const Q = 1_000_000_000n;
 
-/** At most this many lines per act (cloud 090 line_no 1..2000). */
+/** At most this many lines per document (cloud 090 line_no 1..2000). */
 export const SALES_ACT_LINES_MAX = 2000;
 /** A day is closed at 04:00 Asia/Almaty of the next day (after the night's cashier sync). */
 export const SALES_ACT_CLOSE_HOUR = 4;
 /** The worker posts the last closed day and re-posts this many days before it. */
 export const SALES_ACT_CATCHUP_DAYS = 2;
+/** The accounts of the automatic write-offs of a day (cloud 091), in the order they are listed. */
+export const AUTO_WRITEOFF_ACCOUNTS = ['staff_meal', 'marketing', 'dish_removal'] as const;
+export type AutoWriteoffAccount = (typeof AUTO_WRITEOFF_ACCOUNTS)[number];
 
 const Day = z
   .string()
@@ -73,12 +88,21 @@ export type SalesActLine = {
   type: string;
   /** goods: a товар; direct: a DIRECT card; no_chart: a nested item without a card. */
   kind: string;
+  /** The sold dish whose card wrote this line off (its item of «Единое меню»). */
+  dish_id: string | null;
+  /**
+   * The cooking place type of the sold dish (an option without its own: of the dish it was sold
+   * with); null = none.
+   */
+  place_id: string | null;
 };
 /**
- * Which store a written-off line leaves (module comment). Returns null when no store can take it.
+ * Which store a written-off line leaves (module comment): a store id, null when no store can take
+ * it, or a store with a warning for the item warnings (a rule whose store is deleted).
  */
-export type SalesActRouting = (line: SalesActLine) => string | null;
-/** v1: every line leaves the main store of the branch (iiko «Склад Кухня» at the owner's point). */
+export type SalesActRoute = string | null | { store_id: string | null; warning: string };
+export type SalesActRouting = (line: SalesActLine) => SalesActRoute;
+/** Before 091: every line leaves the main store of the branch (iiko «Склад Кухня»). */
 export const defaultStoreRouting =
   (defaultStore: string | null): SalesActRouting =>
   () =>
@@ -88,6 +112,9 @@ export type SalesActDocument = {
   id: string;
   number: string;
   store_id: string;
+  /** sales = «Акт реализации»; writeoff = the automatic «Акт списания» of `account`. */
+  document_type: 'sales' | 'writeoff';
+  account: '' | AutoWriteoffAccount;
   status: 'processed' | 'deleted';
   revision: number;
   /** Lines of the document (a count). */
@@ -110,7 +137,11 @@ export type SalesActResult = {
     quantity: number;
     item_id: string | null;
   }[];
-  /** Expansion warnings of realization, and items that are no stock item (NOT_STOCK_ITEM). */
+  /**
+   * Expansion warnings of realization, items that are no stock item (NOT_STOCK_ITEM) and sold
+   * dishes whose cooking place rule names a deleted store (STORE_RULE_DELETED, the main store
+   * took them).
+   */
   item_warnings: { code: string; item_id: string; name: string | null }[];
   /** More orders in the day than realization reads (REALIZATION_ORDERS_MAX). */
   truncated: boolean;
@@ -121,14 +152,25 @@ type AutoDoc = {
   id: string;
   number: string;
   store_id: string;
+  document_type: 'sales' | 'writeoff';
+  account: '' | AutoWriteoffAccount;
   status: 'new' | 'processed' | 'deleted';
   revision: number;
 };
+const docOf = (cls: SalesClass) =>
+  cls === 'sales'
+    ? { document_type: 'sales' as const, account: '' as const }
+    : { document_type: 'writeoff' as const, account: cls };
+const keyOf = (store: string, type: string, account: string) => `${store}|${type}|${account}`;
+/** The documents of a store in the order of iiko's day close: the act, then the write-offs. */
+const rank = (type: string, account: string) =>
+  type === 'sales' ? 0 : 1 + AUTO_WRITEOFF_ACCOUNTS.indexOf(account as AutoWriteoffAccount);
 
 /**
- * Posts the act of realization of `day` (module comment) in the caller's transaction. `actor` is
- * the manager who pressed «Провести акт реализации», or null for the worker. The rights and the
- * readiness are the caller's; a day after today (Asia/Almaty) is refused here.
+ * Posts the automatic documents of `day` (module comment) in the caller's transaction. `actor` is
+ * the manager who pressed «Сформировать акт реализации», or null for the worker. `routing`
+ * replaces the routing of the branch (tests). The rights and the readiness are the caller's; a day
+ * after today (Asia/Almaty) is refused here.
  */
 export async function postSalesActs(
   db: Db,
@@ -152,7 +194,9 @@ export async function postSalesActs(
   if (!branchRow) throw new ErrorCode('NOT_FOUND');
   const org = branchRow.organization_id;
 
-  const act = await readRealization(db, branch, { realization: day }, now);
+  // 091: the classes get their own write-offs and the cooking places their stores.
+  const split = await placeRulesReady(db);
+  const act = await readRealization(db, branch, { realization: day }, now, { split: true });
   const main =
     (
       await db.query<{ id: string }>(
@@ -160,50 +204,80 @@ export async function postSalesActs(
         [branch],
       )
     ).rows[0]?.id ?? null;
-  const route = routing ?? defaultStoreRouting(main);
+  const route =
+    routing ??
+    (split ? placeRouting(await placeRulesOf(db, branch), main) : defaultStoreRouting(main));
 
-  // The written-off goods by store, merged per item (realization already merges per item; a
-  // routing table may still send two kinds of one item to one store).
+  // The written-off goods by document (store × class), exact, merged per item; one rounding per
+  // document line at the end.
   const itemWarnings: SalesActResult['item_warnings'] = act.warnings.map((w) => ({
     code: w.code,
     item_id: w.item_id,
     name: w.name,
   }));
-  const byStore = new Map<string, Map<string, bigint>>();
-  for (const g of act.goods) {
-    const amount = scaled(g.quantity, 9);
-    if (amount <= 0n) continue;
-    if (!STOCK_ITEM_TYPES.includes(g.type ?? '')) {
-      itemWarnings.push({ code: 'NOT_STOCK_ITEM', item_id: g.item_id, name: g.name });
-      continue;
+  const names = new Map(act.goods.map((g) => [g.item_id, g.name]));
+  const warned = new Set<string>();
+  const warnOnce = (code: string, item: string, name: string | null) => {
+    if (warned.has(`${code}|${item}`)) return;
+    warned.add(`${code}|${item}`);
+    itemWarnings.push({ code, item_id: item, name });
+  };
+  const exact = new Map<string, Map<string, Fraction>>();
+  for (const p of act.split ?? []) {
+    const { document_type, account } = docOf(split ? p.class : 'sales');
+    for (const g of p.goods) {
+      if (g.quantity.n <= 0n) continue;
+      if (!STOCK_ITEM_TYPES.includes(g.type)) {
+        warnOnce('NOT_STOCK_ITEM', g.item_id, names.get(g.item_id) ?? null);
+        continue;
+      }
+      const r = route({
+        item_id: g.item_id,
+        type: g.type,
+        kind: g.kind,
+        dish_id: p.item_id,
+        place_id: p.place_id,
+      });
+      const store = r !== null && typeof r === 'object' ? r.store_id : r;
+      if (r !== null && typeof r === 'object') warnOnce(r.warning, p.item_id, p.name);
+      if (store === null) throw new ErrorCode('NOT_READY', 'STORE_NO_DEFAULT');
+      const key = keyOf(store, document_type, account);
+      const lines = exact.get(key) ?? new Map<string, Fraction>();
+      lines.set(g.item_id, addFraction(lines.get(g.item_id) ?? { n: 0n, d: 1n }, g.quantity));
+      exact.set(key, lines);
     }
-    const store = route({ item_id: g.item_id, type: g.type ?? '', kind: g.kind });
-    if (store === null) throw new ErrorCode('NOT_READY', 'STORE_NO_DEFAULT');
-    const lines = byStore.get(store) ?? new Map<string, bigint>();
-    lines.set(g.item_id, (lines.get(g.item_id) ?? 0n) + amount);
-    byStore.set(store, lines);
   }
-  for (const lines of byStore.values())
-    if (lines.size > SALES_ACT_LINES_MAX)
+  const byDoc = new Map<string, Map<string, bigint>>();
+  for (const [key, lines] of exact) {
+    const rounded = new Map<string, bigint>();
+    for (const [item, q] of lines) {
+      const amount = halfUp(q.n * Q, q.d);
+      if (amount > 0n) rounded.set(item, amount);
+    }
+    if (rounded.size > SALES_ACT_LINES_MAX)
       throw new ErrorCode('INVALID_REQUEST', 'SALES_ACT_TOO_LARGE');
-  if (byStore.size > 0) {
+    if (rounded.size > 0) byDoc.set(key, rounded);
+  }
+  const routed = [...new Set([...byDoc.keys()].map((k) => k.split('|')[0]!))];
+  if (routed.length > 0) {
     const live = (
       await db.query<{ id: string }>(
         'SELECT id FROM bo_stores WHERE branch_id=$1 AND NOT deleted AND id=ANY($2::uuid[])',
-        [branch, [...byStore.keys()]],
+        [branch, routed],
       )
     ).rows;
-    if (live.length !== byStore.size) throw new ErrorCode('INVALID_REQUEST', 'STORE_UNKNOWN');
+    if (live.length !== routed.length) throw new ErrorCode('INVALID_REQUEST', 'STORE_UNKNOWN');
   }
 
   const existing = (
     await db.query<AutoDoc>(
-      `SELECT id,number,store_id,status,revision FROM bo_store_documents
-       WHERE branch_id=$1 AND source='auto' AND source_day=$2::date ORDER BY store_id FOR UPDATE`,
+      `SELECT id,number,store_id,document_type,account,status,revision FROM bo_store_documents
+       WHERE branch_id=$1 AND source='auto' AND source_day=$2::date
+       ORDER BY store_id,document_type,account FOR UPDATE`,
       [branch, day],
     )
   ).rows;
-  const old = new Map(existing.map((d) => [d.store_id, d]));
+  const old = new Map(existing.map((d) => [keyOf(d.store_id, d.document_type, d.account), d]));
   const oldLines = new Map<string, Map<string, bigint>>();
   if (existing.length > 0)
     for (const l of (
@@ -240,17 +314,28 @@ export async function postSalesActs(
   const END = `(($2::date + 1)::timestamp AT TIME ZONE 'Asia/Almaty') - interval '1 second'`;
 
   const documents: SalesActDocument[] = [];
-  const stores = [...new Set([...byStore.keys(), ...old.keys()])].sort();
-  for (const store of stores) {
-    const lines = byStore.get(store);
-    const doc = old.get(store);
+  const keys = [...new Set([...byDoc.keys(), ...old.keys()])]
+    .map((k) => {
+      const [store, type, account] = k.split('|') as [string, 'sales' | 'writeoff', string];
+      return { key: k, store, type, account: account as '' | AutoWriteoffAccount };
+    })
+    .sort(
+      (a, b) => a.store.localeCompare(b.store) || rank(a.type, a.account) - rank(b.type, b.account),
+    );
+  for (const { key, store, type, account } of keys) {
+    const lines = byDoc.get(key);
+    const doc = old.get(key);
+    const head = { store_id: store, document_type: type, account };
     if (!lines) {
-      // Nothing to write off from this store any more: the act is marked deleted.
+      // Nothing to write off from this store in this class any more: marked deleted.
       if (!doc) continue;
       if (doc.status === 'deleted') {
         documents.push({
-          ...doc,
+          id: doc.id,
+          number: doc.number,
+          ...head,
           status: 'deleted',
+          revision: doc.revision,
           lines: oldLines.get(doc.id)?.size ?? 0,
           action: 'unchanged',
         });
@@ -267,7 +352,7 @@ export async function postSalesActs(
       documents.push({
         id: doc.id,
         number: doc.number,
-        store_id: store,
+        ...head,
         status: 'deleted',
         revision: r.revision,
         lines: oldLines.get(doc.id)?.size ?? 0,
@@ -278,8 +363,11 @@ export async function postSalesActs(
     if (doc) {
       if (doc.status === 'processed' && same(oldLines.get(doc.id), lines)) {
         documents.push({
-          ...doc,
+          id: doc.id,
+          number: doc.number,
+          ...head,
           status: 'processed',
+          revision: doc.revision,
           lines: lines.size,
           action: 'unchanged',
         });
@@ -298,7 +386,7 @@ export async function postSalesActs(
       documents.push({
         id: doc.id,
         number: doc.number,
-        store_id: store,
+        ...head,
         status: 'processed',
         revision: r.revision,
         lines: lines.size,
@@ -306,28 +394,30 @@ export async function postSalesActs(
       });
       continue;
     }
+    // The act takes the next `sales` number, a write-off the next `writeoff` number (iiko numbers
+    // each document type on its own; the automatic write-offs share it with the manager's).
     const number = String(
       (
         await db.query<{ last_number: number }>(
-          `INSERT INTO bo_store_document_numbers(branch_id,document_type,last_number) VALUES($1,'sales',1)
+          `INSERT INTO bo_store_document_numbers(branch_id,document_type,last_number) VALUES($1,$2,1)
            ON CONFLICT(branch_id,document_type) DO UPDATE SET last_number=bo_store_document_numbers.last_number+1
            RETURNING last_number`,
-          [branch],
+          [branch, type],
         )
       ).rows[0]!.last_number,
     );
     const id = randomUUID();
     await db.query(
       `INSERT INTO bo_store_documents(id,branch_id,organization_id,document_type,number,date_at,status,
-         store_id,revision,source,source_day,created_by,updated_by,processed_at)
-       VALUES($1,$5,$6,'sales',$7,${END},'processed',$3,1,'auto',$2::date,NULL,$4,clock_timestamp())`,
-      [id, day, store, actor, branch, org, number],
+         store_id,account,revision,source,source_day,created_by,updated_by,processed_at)
+       VALUES($1,$5,$6,$8,$7,${END},'processed',$3,$9,1,'auto',$2::date,NULL,$4,clock_timestamp())`,
+      [id, day, store, actor, branch, org, number, type, account],
     );
     await writeLines(id, lines);
     documents.push({
       id,
       number,
-      store_id: store,
+      ...head,
       status: 'processed',
       revision: 1,
       lines: lines.size,
@@ -355,7 +445,7 @@ export async function postSalesActs(
       positions: act.totals.positions,
       sold_quantity: act.totals.sold_quantity,
       not_written_off: act.totals.unlinked_quantity,
-      lines: [...byStore.values()].reduce((n, l) => n + l.size, 0),
+      lines: [...byDoc.values()].reduce((n, l) => n + l.size, 0),
     },
   };
 }
@@ -367,8 +457,9 @@ export async function postSalesActs(
 export async function salesActsBefore(db: Db, branch: string, day: string) {
   const docs = (
     await db.query<AutoDoc>(
-      `SELECT id,number,store_id,status,revision FROM bo_store_documents
-       WHERE branch_id=$1 AND source='auto' AND source_day=$2::date ORDER BY store_id`,
+      `SELECT id,number,store_id,document_type,account,status,revision FROM bo_store_documents
+       WHERE branch_id=$1 AND source='auto' AND source_day=$2::date
+       ORDER BY store_id,document_type,account`,
       [branch, day],
     )
   ).rows;

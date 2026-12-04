@@ -19,7 +19,11 @@
  * the documents and the numbers, INSERT and DELETE of the lines (a saved document replaces its
  * lines). The stores are written by the owner tool only (store-documents-owner.mjs `stores`).
  *
- * The SQL is a reset of the 084, 086 and 090 relations only (revoke all, then the rights when
+ * «Склады списания по типам мест приготовления» (owner 04.12.2026, cloud 091, store-place-rules.ts):
+ * bo_store_place_rules, SELECT with `on` (the nightly documents route by it), also INSERT, UPDATE
+ * and DELETE with `write` (the manager's command store_place_rules_save).
+ *
+ * The SQL is a reset of the 084, 086, 090 and 091 relations only (revoke all, then the rights when
  * enabled); a relation that is not installed is skipped (to_regclass guards).
  */
 export const MIGRATION = '084_cloud_backoffice_nomenclature.sql';
@@ -38,6 +42,8 @@ export const BACKOFFICE_NOMENCLATURE_RELATIONS = Object.freeze([
   'bo_store_documents',
   'bo_store_document_lines',
   'bo_store_document_numbers',
+  // cloud 091
+  'bo_store_place_rules',
 ]);
 /** The write rights of `write` (084: NOMENCLATURE_WRITE_PRIVILEGES of the core; 086: menu-dishes.ts). */
 export const BACKOFFICE_NOMENCLATURE_WRITE = Object.freeze({
@@ -48,6 +54,7 @@ export const BACKOFFICE_NOMENCLATURE_WRITE = Object.freeze({
   bo_store_documents: Object.freeze(['INSERT', 'UPDATE']),
   bo_store_document_lines: Object.freeze(['INSERT', 'DELETE']),
   bo_store_document_numbers: Object.freeze(['INSERT', 'UPDATE']),
+  bo_store_place_rules: Object.freeze(['INSERT', 'UPDATE', 'DELETE']),
 });
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 

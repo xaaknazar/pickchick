@@ -45,6 +45,13 @@ import {
   storeDocumentsWritable,
 } from './store-documents.js';
 import { postSalesActs, salesActsBefore, salesActsReady } from './store-sales-acts.js';
+import {
+  isPlaceRulesQuery,
+  placeRulesReady,
+  placeRulesWritable,
+  readPlaceRules,
+  savePlaceRules,
+} from './store-place-rules.js';
 import { almatyDay, nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
 import {
   isMenuQuery,
@@ -147,6 +154,7 @@ export * from './menu-dishes.js';
 export * from './realization.js';
 export * from './store-documents.js';
 export * from './store-sales-acts.js';
+export * from './store-place-rules.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -671,6 +679,10 @@ export class Backoffice {
       // «Склад как в iiko» (03.12, cloud 090): read with 084 and 090, edit with the write rights.
       const storeDocs = this.options.calculatorEnabled === true && (await storeDocumentsReady(db));
       const storeDocsEdit = storeDocs && (await storeDocumentsWritable(db));
+      // «Склады списания по типам мест приготовления» (04.12, cloud 091): the rules are edited
+      // with the write rights of 090 and of the rule table.
+      const placeRules =
+        storeDocsEdit && (await placeRulesReady(db)) && (await placeRulesWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
@@ -703,6 +715,7 @@ export class Backoffice {
                   ...(storeDocsEdit
                     ? (['store_docs.write', 'store_docs.write_past'] as const)
                     : []),
+                  ...(placeRules ? (['stock.settings'] as const) : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
                 // step 5: the staff assignment, while it is available.
@@ -875,6 +888,8 @@ export class Backoffice {
           ...(storeDocs
             ? { store_documents: true, ...(storeDocsEdit ? { store_documents_edit: true } : {}) }
             : {}),
+          // 04.12: the stores of the cooking places and the automatic write-offs (cloud 091).
+          ...(placeRules ? { store_place_rules: true } : {}),
         },
       };
     });
@@ -927,6 +942,12 @@ export class Backoffice {
         }
         // «Акт реализации» (02.12, stage 3): `{realization: date}`, read only (realization.ts).
         if (isRealizationQuery(input)) return readRealization(db, branch, input, new Date());
+        // «Склады списания по типам мест приготовления» (04.12, cloud 091): `{store:
+        // 'place_rules'}` (store-place-rules.ts); `ready: false` before 091.
+        if (isPlaceRulesQuery(input)) {
+          if (!(await storeDocumentsReady(db))) throw new ErrorCode('NOT_READY');
+          return readPlaceRules(db, branch, input);
+        }
         // «Склад как в iiko» (03.12, stage 3, cloud 090): `{store: …}` (store-documents.ts).
         if (isStoreQuery(input)) return readStore(db, branch, input, new Date());
         return readNomenclature(db, branch, input, new Date());
@@ -1456,8 +1477,25 @@ export class Backoffice {
           before = await salesActsBefore(db, branch, c.day);
           const done = await postSalesActs(db, branch, c.day, now, actor.id);
           result = done;
-          // The audit names the act of the main store (v1 routes every line there).
-          entity = done.documents[0]?.id ?? null;
+          // The audit names the first act of realization of the day (else its first document).
+          entity =
+            done.documents.find((d) => d.document_type === 'sales')?.id ??
+            done.documents[0]?.id ??
+            null;
+        } else if (c.type === 'store_place_rules_save') {
+          // «Склады списания по типам мест приготовления» (store-place-rules.ts, owner 04.12.2026):
+          // 090 and 091 with their write rights; the right stock.settings (the manager).
+          if (
+            !(await storeDocumentsReady(db)) ||
+            !(await storeDocumentsWritable(db)) ||
+            !(await placeRulesReady(db)) ||
+            !(await placeRulesWritable(db))
+          )
+            throw new ErrorCode('NOT_READY');
+          const done = await savePlaceRules(db, branch, actor.id, c);
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
         } else if (c.type === 'discount_save' || c.type === 'discount_state') {
           // Discount editor (discounts.ts): the flag and the cloud075 rights; never published.
           if (!(await discountsAvailable(db, this.options))) throw new ErrorCode('NOT_READY');

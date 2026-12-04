@@ -179,6 +179,8 @@ test('акт реализации: posted per day, re-posted, deleted, rights an
         id: undefined,
         number: '1',
         store_id: KITCHEN,
+        document_type: 'sales',
+        account: '',
         status: 'processed',
         revision: 1,
         lines: act.lines,

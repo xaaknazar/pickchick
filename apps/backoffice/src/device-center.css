@@ -69,14 +69,23 @@
   margin: 8px 0 0;
   max-width: 40ch;
 }
+/* Owner 03.12.2026 «страница неровная»: row actions in an even two-column grid, same widths. */
 .device-table .op-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  align-items: flex-start;
+  align-items: stretch;
+  max-width: 360px;
+}
+.device-table .op-actions > .button {
+  width: 100%;
+  min-width: 0;
 }
 .device-table .op-actions > .muted {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
+}
+.device-table .op-actions > .button:last-of-type:nth-of-type(odd) {
+  grid-column: 1 / -1;
 }
 .device-table th:nth-child(1) {
   width: 23%;
@@ -215,6 +224,20 @@
   .device-heading {
     flex-direction: column;
     gap: 16px;
+  }
+  .device-heading > .op-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .device-heading > .op-actions > .button {
+    width: 100%;
+  }
+  .device-heading > .op-actions > .button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .device-table .op-actions {
+    max-width: none;
   }
   .device-filters {
     grid-template-columns: 1fr;

@@ -2,7 +2,9 @@
 // store_documents_ui.py): the tab inside «Номенклатура», the journal of documents, a new
 // приходная накладная posted, unposted, deleted and brought back, a conflict reloaded, the
 // past closed to a shift manager without store_docs.write_past, the act of realization read
-// only, the balances of a store and the phone width.
+// only, the balances of a store and the phone width. «Склады списания» (04.12.2026): the table
+// «тип места приготовления -> склад» saved by the manager (stock.settings), read only for the
+// shift manager, and an automatic act of writeoff of the day in the journal and the dialog.
 //
 // The built cabinet and its operator proxy (server.mjs) run against a stub of the API that
 // answers exactly the contract docs/operations/backoffice-store-documents.md (GET
@@ -161,6 +163,28 @@ function stubApi() {
     },
     [line(OIL, '2')],
   );
+  // An automatic act of writeoff of the day (staff meal), read only as the act of realization.
+  const autoWriteoff = doc(
+    {
+      document_type: 'writeoff',
+      date_at: `${yesterday}T23:59`,
+      store_id: SUPPLIES,
+      account: 'staff_meal',
+      source: 'auto',
+      source_day: yesterday,
+    },
+    [line(SAUCE, '0.4')],
+  );
+  // «Склады списания»: the cooking places of iiko and their stores (the bar to the bar).
+  const KITCHEN_PLACE = randomUUID(),
+    BAR_PLACE = randomUUID(),
+    HOT_PLACE = randomUUID();
+  const places = [
+    { id: KITCHEN_PLACE, name: 'Кухня', deleted: false },
+    { id: BAR_PLACE, name: 'Бар', deleted: false },
+    { id: HOT_PLACE, name: 'Гор цех', deleted: false },
+  ];
+  let placeRules = [{ place_id: BAR_PLACE, store_id: BAR }];
   // Someone else changes this one after the page opened it: the first read is one revision behind.
   const raced = doc(
     { document_type: 'writeoff', date_at: `${today}T08:00`, account: 'staff_meal', revision: 3 },
@@ -215,6 +239,8 @@ function stubApi() {
   function storeView(q) {
     const kind = q.get('store');
     if (kind === 'stores') return { stores };
+    if (kind === 'place_rules')
+      return { places, rules: placeRules, default_store_id: KITCHEN, ready: true };
     if (kind === 'balances') {
       const at = q.get('at') ?? almaty();
       return { at, stores, rows: balances(at) };
@@ -286,6 +312,19 @@ function stubApi() {
   function command(person, c) {
     const past = (m) => m.slice(0, 10) < today;
     const canPast = person === manager;
+    // «Склады списания»: stock.settings (the manager); null is no rule (the main store).
+    if (c.type === 'store_place_rules_save') {
+      if (person !== manager) return [403, fail('FORBIDDEN')];
+      if (!Array.isArray(c.rules)) return [400, fail('INVALID_REQUEST')];
+      for (const r of c.rules) {
+        if (!places.some((p) => p.id === r.place_id))
+          return [400, fail('INVALID_REQUEST', 'PLACE_UNKNOWN')];
+        if (r.store_id !== null && !stores.some((x) => x.id === r.store_id && !x.deleted))
+          return [400, fail('INVALID_REQUEST', 'STORE_UNKNOWN')];
+      }
+      placeRules = c.rules.filter((r) => r.store_id !== null);
+      return [200, { rules: placeRules }];
+    }
     // «Сформировать акт реализации» (store_sales_act_post): the act of the day by the tech cards.
     if (c.type === 'store_sales_act_post') {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(c.day ?? '')) return [400, fail('INVALID_REQUEST')];
@@ -294,6 +333,18 @@ function stubApi() {
       const lines = [line(FILLET, '1.5'), line(SAUCE, '0.25')];
       let d = [...docs.values()].find((x) => x.document_type === 'sales' && x.source_day === c.day);
       let action = 'updated';
+      // The dishes removed with writeoff go to their own act, on the bar (its cooking place).
+      const removal = doc(
+        {
+          document_type: 'writeoff',
+          date_at: `${c.day}T23:59`,
+          store_id: BAR,
+          account: 'dish_removal',
+          source: 'auto',
+          source_day: c.day,
+        },
+        [line(OIL, '0.1')],
+      );
       if (d) {
         d.lines = lines;
         d.revision += 1;
@@ -316,6 +367,17 @@ function stubApi() {
           date_at: `${c.day}T23:59`,
           documents: [
             {
+              id: removal.id,
+              number: removal.number,
+              store_id: BAR,
+              status: 'processed',
+              revision: 1,
+              lines: 1,
+              action: 'created',
+              document_type: 'writeoff',
+              account: 'dish_removal',
+            },
+            {
               id: d.id,
               number: d.number,
               store_id: d.store_id,
@@ -323,6 +385,8 @@ function stubApi() {
               revision: d.revision,
               lines: lines.length,
               action,
+              document_type: 'sales',
+              account: '',
             },
           ],
           warnings: [
@@ -418,7 +482,13 @@ function stubApi() {
     effective_role: person === manager ? 'manager' : 'shift_manager',
     permissions:
       person === manager
-        ? ['finance.read', 'reports.read', 'store_docs.write', 'store_docs.write_past']
+        ? [
+            'finance.read',
+            'reports.read',
+            'store_docs.write',
+            'store_docs.write_past',
+            'stock.settings',
+          ]
         : ['finance.read', 'reports.read', 'store_docs.write'],
     records: [],
     stock: [],
@@ -436,7 +506,12 @@ function stubApi() {
     documents: [],
     publications: [],
     metrics: {},
-    capabilities: { nomenclature: true, store_documents: true, store_documents_edit: true },
+    capabilities: {
+      nomenclature: true,
+      store_documents: true,
+      store_documents_edit: true,
+      store_place_rules: true,
+    },
   });
   const nomenclature = (date) => ({
     schema_version: 1,
@@ -509,7 +584,10 @@ function stubApi() {
     sales,
     oldWriteoff,
     raced,
+    autoWriteoff,
     stores,
+    places: { KITCHEN_PLACE, BAR_PLACE, HOT_PLACE },
+    rules: () => placeRules,
     items: { FILLET, OIL, SAUCE, SERVICE },
   };
 }
@@ -595,6 +673,7 @@ test('«Склад»: documents, balances and the editor at 1440 and 390 px', as
         sales: stub.sales.id,
         old_writeoff: stub.oldWriteoff.id,
         raced: stub.raced.id,
+        auto_writeoff: stub.autoWriteoff.id,
         opening_xlsx: openingXlsx,
         opening_csv: openingCsv,
         output: fileURLToPath(output),
@@ -656,6 +735,24 @@ test('«Склад»: documents, balances and the editor at 1440 and 390 px', as
     [['manager', { type: 'store_sales_act_post', day: stub.yesterday }]],
   );
   assert.match(acts[0].reason, /^Склад: акт реализации за \d{2}\.\d{2}\.\d{4}$/);
+  // The automatic act of writeoff was never written by hand.
+  assert.equal(stub.commands.filter((x) => x.command.id === stub.autoWriteoff.id).length, 0);
+  // «Склады списания»: one save by the manager, every place, null for the main store.
+  const rules = stub.commands.filter((x) => x.command.type === 'store_place_rules_save');
+  const [, BAR, SUPPLIES] = stub.stores.map((x) => x.id);
+  assert.deepEqual(
+    rules.map((x) => [x.person, x.reason]),
+    [['manager', 'Склад: склады списания по типам мест приготовления']],
+  );
+  assert.deepEqual(rules[0].command.rules, [
+    { place_id: stub.places.BAR_PLACE, store_id: null },
+    { place_id: stub.places.HOT_PLACE, store_id: BAR },
+    { place_id: stub.places.KITCHEN_PLACE, store_id: SUPPLIES },
+  ]);
+  assert.deepEqual(stub.rules(), [
+    { place_id: stub.places.HOT_PLACE, store_id: BAR },
+    { place_id: stub.places.KITCHEN_PLACE, store_id: SUPPLIES },
+  ]);
   // «Ввод остатков из iiko»: one draft приходная накладная of the two found rows, then posted.
   const opening = saves.filter((x) => x.command.counteragent === 'Ввод остатков iiko');
   assert.equal(opening.length, 2, 'created as a draft, then posted in the editor');

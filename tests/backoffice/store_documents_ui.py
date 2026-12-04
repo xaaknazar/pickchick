@@ -5,8 +5,11 @@ stubbed by the contract. The manager: the tab inside «Номенклатура�
 the act of realization read only, a new приходная накладная with a client check, posted, then
 unposted, deleted and brought back as a draft, a conflict loaded anew, a past document, the
 balances of a store at a moment (search, totals, below zero). The shift manager: the past is
-closed without store_docs.write_past. The same journal and editor on a phone. Screenshots at
-1440x900 and 390x844, scale 1, Asia/Almaty. Synthetic data.
+closed without store_docs.write_past. The same journal and editor on a phone. «Склады списания»
+(04.12.2026): the status line over the tabs, the table «тип места приготовления -> склад» saved by
+the manager and read only for the shift manager, an automatic act of writeoff in the journal
+(quick filter «Автоматические / Ручные») and in the dialog of the day, grouped by store.
+Screenshots at 1440x900 and 390x844, scale 1, Asia/Almaty. Synthetic data.
 """
 import json
 import re
@@ -82,8 +85,43 @@ with sync_playwright() as pw:
     expect(documents.locator('tbody tr')).to_have_count(1)
     expect(documents).to_contain_text('Акт реализации')
     manager.get_by_test_id('sd-type').select_option('')
-    expect(documents.locator('tbody tr')).to_have_count(5)
+    expect(documents.locator('tbody tr')).to_have_count(6)
+    # The status line: the main store, the rules of writeoff, the last automatic act.
+    status = manager.get_by_test_id('sd-status-line')
+    expect(status).to_contain_text('Основной склад: Склад Кухня')
+    expect(status).to_contain_text('Склады списания: 1 правило')
+    expect(status).to_contain_text(f'Последний автоматический акт: {dmy(yesterday)}')
+    # The automatic act of writeoff: marked, with its account; the quick filter.
+    auto_row = documents.locator('tbody tr').filter(has=manager.locator(
+        f'[data-testid="sd-open"][data-id="{config["auto_writeoff"]}"]'))
+    expect(auto_row).to_contain_text('Акт списания')
+    expect(auto_row).to_contain_text('Автоматически')
+    expect(auto_row).to_contain_text('6.06 Питание персонала')
+    expect(auto_row).to_contain_text('Склад Расходный материал')
+    manager.get_by_test_id('sd-source').select_option('auto')
+    expect(documents.locator('tbody tr')).to_have_count(2)
+    expect(documents.get_by_test_id('sd-auto')).to_have_count(2)
+    manager.get_by_test_id('sd-source').select_option('manual')
+    expect(documents.locator('tbody tr')).to_have_count(4)
+    expect(documents.get_by_test_id('sd-auto')).to_have_count(0)
+    manager.get_by_test_id('sd-source').select_option('')
+    expect(documents.locator('tbody tr')).to_have_count(6)
     capture(manager, 'store-documents-1440.png', True)
+
+    # ---- The automatic act of writeoff: read only ----------------------------------------
+    open_doc(manager, config['auto_writeoff'])
+    expect(manager.get_by_test_id('sd-title')).to_have_text('Акт списания № 3')
+    expect(manager.get_by_test_id('sd-auto-note')).to_contain_text(
+        f'Создан автоматически по продажам дня {dmy(yesterday)}')
+    expect(manager.get_by_test_id('sd-auto-note')).to_contain_text('6.06 Питание персонала')
+    expect(manager.get_by_test_id('sd-facts')).to_contain_text('6.06 Питание персонала')
+    expect(manager.get_by_test_id('sd-lines')).to_contain_text('С* Синтетический соус')
+    expect(manager.get_by_test_id('sd-actions')).to_have_count(0)
+    expect(manager.get_by_test_id('sd-lines-form')).to_have_count(0)
+    expect(manager.get_by_test_id('sd-account')).to_have_count(0)
+    staff_text(manager)
+    capture(manager, 'store-auto-writeoff-1440.png', True)
+    manager.get_by_test_id('sd-back').click()
 
     # ---- The act of realization: read only ---------------------------------------------
     open_doc(manager, config['sales'])
@@ -199,16 +237,23 @@ with sync_playwright() as pw:
     expect(manager.get_by_test_id('sd-sales-hint')).to_be_hidden()
     manager.get_by_test_id('sd-sales-run').click()
     expect(manager.get_by_test_id('sd-sales-headline')).to_have_text(
-        f'Акт за {dmy(yesterday)} проведён: 2 позиции')
-    expect(manager.get_by_test_id('sd-sales-documents')).to_contain_text(
-        'Акт реализации № 1, Склад Кухня: 2 позиции')
+        f'Документы за {dmy(yesterday)} проведены: 3 позиции')
+    # By store, the main store first: the act of realization, then the acts of writeoff.
+    groups = manager.get_by_test_id('sd-sales-group')
+    expect(groups).to_have_count(2)
+    expect(groups.nth(0).locator('h3')).to_have_text('Склад Кухня')
+    expect(groups.nth(0)).to_contain_text('Акт реализации № 1: 2 позиции')
+    expect(groups.nth(1).locator('h3')).to_have_text('Склад Бар')
+    expect(groups.nth(1)).to_contain_text(
+        'Акт списания № 5 (5.07 Удаление блюд со списанием): 1 позиция')
+    expect(manager.get_by_test_id('sd-sales-open')).to_have_count(2)
     warnings = manager.get_by_test_id('sd-sales-warnings')
     expect(warnings).to_contain_text('Не списано: Синтетический бургер × 2 (нет связи с меню)')
     expect(warnings).to_contain_text(
         'Не списано: Синтетический сырный соус (Синтетический бургер) × 1 (нет техкарты)')
     dialog_text(sales)
     capture(manager, 'store-sales-act-1440.png')
-    manager.get_by_test_id('sd-sales-open').click()
+    manager.locator(f'[data-testid="sd-sales-open"][data-id="{config["sales"]}"]').click()
     expect(sales).to_have_count(0)
     expect(manager.get_by_test_id('sd-title')).to_have_text('Акт реализации № 1')
     expect(manager.get_by_test_id('sd-auto-note')).to_contain_text(dmy(yesterday))
@@ -219,6 +264,50 @@ with sync_playwright() as pw:
     expect(manager.get_by_test_id('sd-save')).to_have_count(0)
     expect(manager.get_by_test_id('sd-delete')).to_have_count(0)
     manager.get_by_test_id('sd-back').click()
+
+    # ---- «Склады списания»: the manager sets the store of each cooking place --------------
+    manager.get_by_test_id('sd-view-rules').click()
+    expect(manager.get_by_test_id('sd-rules-explain')).to_have_text(
+        'Как в iiko: продажи блюда списываются со склада его места приготовления. '
+        'Без правила - с основного склада.')
+    rules = manager.get_by_test_id('sd-rules')
+    expect(rules.locator('tbody tr')).to_have_count(3)
+    expect(rules.locator('tbody tr').nth(0)).to_contain_text('Бар')
+    expect(rules.locator('tbody tr').nth(1)).to_contain_text('Гор цех')
+    expect(rules.locator('tbody tr').nth(2)).to_contain_text('Кухня')
+    selects = manager.get_by_test_id('sd-rule-store')
+    expect(selects).to_have_count(3)
+
+    def chosen(n):
+        return selects.nth(n).evaluate('s => s.selectedOptions[0].textContent')
+
+    assert chosen(0) == 'Склад Бар', chosen(0)
+    assert chosen(1) == 'Основной склад (Склад Кухня)', chosen(1)
+    expect(manager.get_by_test_id('sd-rules-save')).to_be_disabled()
+    expect(manager.get_by_test_id('sd-rules-dirty')).to_be_hidden()
+    # A change and «Отменить»: back to the saved table.
+    selects.nth(2).select_option(label='Склад Расходный материал')
+    expect(manager.get_by_test_id('sd-rules-dirty')).to_be_visible()
+    expect(manager.get_by_test_id('sd-rules-save')).to_be_enabled()
+    manager.get_by_test_id('sd-rules-reset').click()
+    expect(manager.get_by_test_id('sd-rules-save')).to_be_disabled()
+    assert chosen(2) == 'Основной склад (Склад Кухня)', chosen(2)
+    # Kitchen to the supplies, the bar to the main store, the hot shop to the bar.
+    selects.nth(2).select_option(label='Склад Расходный материал')
+    selects.nth(0).select_option(label='Основной склад (Склад Кухня)')
+    selects.nth(1).select_option(label='Склад Бар')
+    expect(manager.get_by_test_id('sd-rules-dirty')).to_be_visible()
+    staff_text(manager)
+    capture(manager, 'store-rules-1440.png', True)
+    manager.get_by_test_id('sd-rules-save').click()
+    expect(manager.get_by_test_id('sd-rules-saved')).to_be_visible()
+    expect(manager.get_by_test_id('sd-rules-error')).to_have_count(0)
+    expect(manager.get_by_test_id('sd-rules-save')).to_be_disabled()
+    expect(manager.get_by_test_id('sd-status-line')).to_contain_text('Склады списания: 2 правила')
+    assert chosen(0) == 'Основной склад (Склад Кухня)', chosen(0)
+    assert chosen(1) == 'Склад Бар', chosen(1)
+    assert chosen(2) == 'Склад Расходный материал', chosen(2)
+    manager.get_by_test_id('sd-view-documents').click()
 
     # ---- «Ввод остатков из iiko»: .xlsx of the kitchen ------------------------------------
     manager.get_by_test_id('sd-opening').click()
@@ -299,6 +388,15 @@ with sync_playwright() as pw:
     expect(shift.get_by_test_id('sd-sales-run')).to_be_enabled()
     shift.get_by_test_id('sd-sales-dialog').get_by_test_id('nm-close').click()
     expect(shift.get_by_test_id('sd-sales-dialog')).to_have_count(0)
+    # «Склады списания» without stock.settings: read only.
+    shift.get_by_test_id('sd-view-rules').click()
+    expect(shift.get_by_test_id('sd-rules-readonly')).to_contain_text('меняет управляющий')
+    expect(shift.get_by_test_id('sd-rule-store')).to_have_count(0)
+    expect(shift.get_by_test_id('sd-rule-store-text')).to_have_count(3)
+    expect(shift.get_by_test_id('sd-rules')).to_contain_text('Склад Расходный материал')
+    expect(shift.get_by_test_id('sd-rules-save')).to_have_count(0)
+    staff_text(shift)
+    shift.get_by_test_id('sd-view-documents').click()
     # Opening balances from a CSV in Windows-1251: read, but the past is closed.
     shift.get_by_test_id('sd-opening').click()
     shift.get_by_test_id('sd-opening-file').set_input_files(config['opening_csv'])
@@ -333,6 +431,12 @@ with sync_playwright() as pw:
     width = phone.get_by_test_id('sd-opening-dialog').evaluate('d => d.scrollWidth - d.clientWidth')
     assert width <= 0, f'the import dialog scrolls sideways on a phone: {width}'
     capture(phone, 'store-opening-390.png')
+    phone.get_by_test_id('sd-opening-dialog').get_by_test_id('nm-close').click()
+    phone.get_by_test_id('sd-view-rules').click()
+    expect(phone.get_by_test_id('sd-rule-store')).to_have_count(3)
+    width = phone.evaluate('document.documentElement.scrollWidth')
+    assert width <= 390, f'the rules scroll the page sideways on a phone: {width}'
+    capture(phone, 'store-rules-390.png', True)
     phone.close()
     browser.close()
     assert not errors, errors
