@@ -346,10 +346,11 @@ test('form payload: the server accepts what the form makes, and the form refuses
   // The form of a stored discount gives back the same payload (round trip, kept bounds).
   for (const payload of [ok.payload, full.payload]) {
     const d = stored(payload);
-    assert.deepEqual(
-      formPayload(formOf(d)).payload,
-      normalizeDiscount(DiscountPayloadSchema.parse(payload)),
-    );
+    // Empty optional fields of cloud 094 are not sent (the server stores null for them).
+    const expected = normalizeDiscount(DiscountPayloadSchema.parse(payload));
+    for (const key of ['receipt_name', 'min_order_minor'])
+      if (expected[key] === null) delete expected[key];
+    assert.deepEqual(formPayload(formOf(d)).payload, expected);
   }
   const odd = stored({
     ...ok.payload,
