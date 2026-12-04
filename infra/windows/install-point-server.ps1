@@ -10,7 +10,8 @@ directories keep the name edge-0186902 that later upgrade tools look for, the ru
 release lives in Edge\edge-<sha7>\app. All secrets are generated here and never printed.
 Phase «core» only: the worker services, tunnels, LAN gateway, backups and identity rotation are
 separate phases of this installer (not yet written). An interrupted run is not resumed
-automatically; protected partial files are kept for inspection, then -Uninstall cleans them.
+automatically; protected partial files are kept for inspection, and the next run clears them when
+no install ever finished on this computer.
 #>
 [CmdletBinding()]
 param(
@@ -60,6 +61,30 @@ function Write-PrivateText([string]$Path, [string]$Text, [switch]$Replace) {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
     $stream = [IO.File]::Open($Path, $mode, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+}
+
+<# The backup login is born with the database (point-server-install-db.mjs), so its password is
+   also left where install-edge-backup.ps1 looks for it, with that tool's own access: owner
+   Administrators, only SYSTEM and Administrators, no inheritance. Without it the later backup
+   install refused the existing login (04.12.2026, test monoblock: no copies on a fresh point). #>
+function New-BackupToolAcl([switch]$Directory) {
+    $acl = if ($Directory) { [Security.AccessControl.DirectorySecurity]::new() } else { [Security.AccessControl.FileSecurity]::new() }
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    $inherit = if ($Directory) { 'ContainerInherit,ObjectInherit' } else { 'None' }
+    foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', $inherit, 'None', 'Allow'))
+    }
+    return $acl
+}
+function Write-BackupCredential([string]$StateRoot, [string]$Password) {
+    foreach ($path in @($StateRoot, (Join-Path $StateRoot 'private'))) {
+        if (Test-Path -LiteralPath $path) { throw 'A backup folder already exists. No existing data is changed.' }
+        [IO.Directory]::CreateDirectory($path, (New-BackupToolAcl -Directory)) | Out-Null
+    }
+    $file = Join-Path $StateRoot 'private\backup-db.json'
+    Write-PrivateText $file ((([ordered]@{ format = 'pickchick-edge-backup-credential-v1'; role = 'pickchick_edge_backup'; password = $Password }) | ConvertTo-Json) + "`n")
+    Set-Acl -LiteralPath $file -AclObject (New-BackupToolAcl)
 }
 
 function Quote-WindowsArgument([string]$Value) {
@@ -162,9 +187,41 @@ $runtimeEnv = Join-Path $edgeDataRoot 'config\edge.env'
 $ownerEnv = Join-Path $privateRoot 'edge-owner.env'
 $script:secrets = @()
 
-foreach ($path in @($edgeRoot, $postgresRoot, $edgeDataRoot, $toolsParent, $postgresDataRoot)) {
-    $null = Assert-LocalNtfsPath $path
-    if (Test-Path -LiteralPath $path) { throw 'PickChick is already on this computer. To replace a working main register use the move kit.' }
+$backupStateRoot = Join-Path $dataRoot 'EdgeBackup'
+$footprint = @($edgeRoot, $postgresRoot, $edgeDataRoot, $toolsParent, $postgresDataRoot, $backupStateRoot)
+foreach ($path in $footprint) { $null = Assert-LocalNtfsPath $path }
+# A run of this installer that stopped half way (03.12.2026: PostgreSQL without the Visual C++
+# runtime) leaves protected partial files and maybe the two services it registers. That computer
+# never served a point: no install finished (no foundation-state.json, no completed.json) and no
+# other PickChick service exists. Only then are the leftovers cleared so the owner can press
+# the button again; anything else is a real point server and stays untouched.
+$leftover = @($footprint | Where-Object { Test-Path -LiteralPath $_ })
+if ($leftover.Count) {
+    $finished = @()
+    if (Test-Path -LiteralPath $toolsParent) {
+        $finished = @(Get-ChildItem -LiteralPath $toolsParent -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @('foundation-state.json', 'completed.json', 'services.json') })
+    }
+    $otherServices = @(Get-Service | Where-Object { $_.Name -like 'PickChick*' -and $_.Name -notin @('PickChickPostgres', 'PickChickEdge') })
+    if ($finished.Count -or $otherServices.Count) { throw 'PickChick is already on this computer. To replace a working main register use the move kit.' }
+    foreach ($name in @('PickChickEdge', 'PickChickPostgres')) {
+        $service = Get-Service -Name $name -ErrorAction SilentlyContinue
+        if (-not $service) { continue }
+        if ($service.Status -ne 'Stopped') { Stop-Service -Name $name -Force; $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60)) }
+        & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $name | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not remove the service of the stopped install: $name" }
+    }
+    Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($programRoot + '\', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($path in $leftover) {
+        & (Join-Path $env:SystemRoot 'System32\takeown.exe') /F $path /R /A /D Y | Out-Null
+        & (Join-Path $env:SystemRoot 'System32\icacls.exe') $path /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /Q | Out-Null
+        Remove-Item -LiteralPath $path -Recurse -Force
+        if (Test-Path -LiteralPath $path) { throw 'Could not clear the files of the stopped install.' }
+    }
+    # Empty roots are made again below with their protected access.
+    foreach ($path in @($programRoot, $dataRoot)) {
+        if ((Test-Path -LiteralPath $path) -and -not @(Get-ChildItem -LiteralPath $path -Force).Count) { Remove-Item -LiteralPath $path -Force }
+    }
+    Write-Output (([ordered]@{ step = 'cleared_stopped_install'; paths = $leftover.Count }) | ConvertTo-Json -Compress)
 }
 if (@(Get-Service | Where-Object { $_.Name -like 'PickChick*' }).Count) { throw 'A PickChick service already exists on this computer.' }
 if (@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -in @(55433, 3101) }).Count) {
@@ -303,6 +360,7 @@ log_parameter_max_length_on_error = 0
     # 5. Database at head: roles, migrations and service privileges in one helper.
     $installed = Invoke-Step $script:nodeExe @((Join-Path $script:toolsRoot 'infra\windows\point-server-install-db.mjs'), 'install', $script:toolsRoot, $branch, $pgData) 'database-install' 600 | ConvertFrom-Json
     if (-not $installed.installed -or $installed.migrations -ne $HeadSchema -or $installed.systemIdentifier -notmatch '^\d{10,20}$') { throw 'Database installation result differs.' }
+    Write-BackupCredential $backupStateRoot $serviceSecrets.pickchick_edge_backup
 
     # 6. Edge on the runtime of this release.
     $envCommon = "APP_ENV=local`nEDGE_BRANCH_ID=$branch`nEDGE_PORT=3101`nEDGE_FULFILLMENT_ENABLED=false`n"

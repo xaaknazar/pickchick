@@ -36,6 +36,7 @@ const branch = randomUUID();
 const device = randomUUID();
 const organization = randomUUID();
 const token = 'ab'.repeat(32);
+const menuProducer = randomUUID();
 const answer = (extra = {}) => ({
   branch: { id: branch, code: 'ABAY', name: 'Abay Plaza' },
   server: { id: device, name: 'Сервер точки' },
@@ -50,6 +51,7 @@ const answer = (extra = {}) => ({
   tunnel: { host: 'link.pickchick.kz', port: 22, user: 'pickchick-edge-link', host_key: key() },
   fulfillment: { organization_id: organization, producer_id: randomUUID() },
   pos_sync: { organization_id: organization, producer_id: randomUUID() },
+  menu: { producer_id: menuProducer },
   desk: {
     terminal_id: randomUUID(),
     code: '0123-4567-89ab-cdef-0123-4567-89ab-cdef',
@@ -152,6 +154,8 @@ test('the answer is checked field by field', () => {
     ((a) => ({ ...a, pos_sync: { ...a.fulfillment } }))(answer()),
     answer({ desk: { ...answer().desk, code: '4827' } }),
     answer({ desk: undefined }),
+    answer({ menu: { producer_id: 'x' } }),
+    answer({ menu: 'x' }),
     answer({
       device_identity: { ...answer().device_identity, expires_at: '2000-01-01T00:00:00Z' },
     }),
@@ -159,6 +163,9 @@ test('the answer is checked field by field', () => {
     null,
   ];
   for (const raw of broken) assert.throws(() => parseClaim(raw), { code: 'UNAVAILABLE' });
+  // A cloud before 03.12.2026 sends no menu; the point never published one: null.
+  assert.equal(parseClaim(answer({ menu: undefined })).menu, null);
+  assert.deepEqual(parseClaim(answer()).menu, { producer_id: menuProducer });
   const { tunnel } = parseClaim(answer());
   assert.equal(knownHosts(tunnel), `link.pickchick.kz ${tunnel.hostKey}\n`);
   assert.equal(
@@ -187,14 +194,25 @@ test('the files are new, private and in the formats the workers and ssh read', a
     );
     assert.deepEqual(JSON.parse(await readFile(join(dir, 'pos-sync.json'), 'utf8')), claim.posSync);
     assert.notEqual(claim.posSync.producer_id, claim.fulfillment.producer_id);
+    // The edge database gets the point's own row from this file (point-streams-db.mjs pos).
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'branch.json'), 'utf8')), {
+      id: branch,
+      code: 'ABAY',
+      name: 'Abay Plaza',
+    });
     assert.equal(
       JSON.parse(await readFile(join(dir, 'desk.json'), 'utf8')).code,
       '0123-4567-89ab-cdef-0123-4567-89ab-cdef',
     );
+    // A replacement server fences its menu cursor on the point's stream (point-streams-db.mjs).
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'menu.json'), 'utf8')), {
+      producer_id: menuProducer,
+    });
     const without = await mkdtemp(join(tmpdir(), 'point-claim-nodesk-'));
     try {
-      await writeClaim(without, parseClaim(answer({ desk: null })));
+      await writeClaim(without, parseClaim(answer({ desk: null, menu: null })));
       await assert.rejects(readFile(join(without, 'desk.json')), { code: 'ENOENT' });
+      await assert.rejects(readFile(join(without, 'menu.json')), { code: 'ENOENT' });
     } finally {
       await rm(without, { recursive: true, force: true });
     }

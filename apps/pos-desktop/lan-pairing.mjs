@@ -406,6 +406,7 @@ function usableCertificate(der, now) {
  * `hosts`: where to look instead of the subnet scan. ['127.0.0.1'] is the desk on the point
  * server itself («Установить основную кассу»): the scan never tries the monoblock's own
  * addresses, and 127.0.0.1 keeps working when the router hands the server another address.
+ * Without `hosts`, 127.0.0.1 is tried first and then the subnet, nearest first.
  */
 export async function pairDesk({
   code,
@@ -431,7 +432,13 @@ export async function pairDesk({
       hosts.some((host) => host !== '127.0.0.1' && !privateIPv4(host)))
   )
     throw new Error('INVALID_PAIRING_HOSTS');
-  const list = hosts === undefined ? lanCandidates(undefined, interfaces, limit) : [...hosts];
+  // The scan never tries this monoblock's own addresses, so a desk on the point server itself
+  // («Добавить кассу» after the installer's 10-minute code ran out, 03.12.2026 monoblock) found
+  // nothing: this computer's own gateway is tried first, over 127.0.0.1. The proof below still
+  // decides whether it is the server that holds the code.
+  const scanned = hosts === undefined ? lanCandidates(undefined, interfaces, limit - 1) : null;
+  if (scanned && !scanned.length) throw new PairingError('NO_NETWORK');
+  const list = scanned ? ['127.0.0.1', ...scanned] : [...hosts];
   if (!list.length) throw new PairingError('NO_NETWORK');
   const nonce = randomBytes(32).toString('hex');
   const stop = new AbortController();

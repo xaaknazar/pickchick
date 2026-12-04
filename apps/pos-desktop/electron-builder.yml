@@ -24,6 +24,7 @@ files:
   - lan-pairing.mjs
   - point-install.mjs
   - point-kit.mjs
+  - support-report.mjs
   - renderer/index.html
   - renderer/styles.css
   - renderer/logo.png

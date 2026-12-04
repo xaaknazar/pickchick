@@ -2,6 +2,9 @@
 // it writes is the one the workers and the ladder tools accept, nothing secret leaves the helper.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, win32 } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../../packages/platform/dist/index.js';
 import {
@@ -14,6 +17,7 @@ import {
   servicePlan,
   sshConfig,
   writeServices,
+  writeOrKeep,
 } from '../../infra/windows/point-services.mjs';
 import { parseMenuSyncEnv } from '../../infra/windows/menu-sync-upgrade-db.mjs';
 import { parseDeviceAccessEnv } from '../../infra/windows/terminal-access-upgrade-db.mjs';
@@ -116,6 +120,13 @@ test('services: six, in start order, with the bindings later tools look for', ()
   }
   assert.ok(xml('PickChickPosSync').includes('<depend>PickChickSyncTunnel</depend>'));
   assert.ok(xml('PickChickPosSync').includes(l.posIdentity.replace(/\\/g, '\\')));
+  // Every parent of a LocalService identity is readable to it; only the operator folders are not
+  // (03.12.2026 monoblock: PickChickPosSync stopped on a private PosSync root).
+  const access = new Map(l.directories.map((d) => [d.path, d.access]));
+  for (const identity of [l.identity, l.posIdentity]) {
+    for (let dir = win32.dirname(identity); access.has(dir); dir = win32.dirname(dir))
+      assert.notEqual(access.get(dir), 'private', dir);
+  }
   assert.deepEqual(
     p.services.filter((s) => s.listen).map((s) => [s.id, s.listen]),
     [
@@ -173,7 +184,9 @@ test('the core environment gains the server identity; anything else is left alon
   assert.equal(env.EDGE_DEVICE_ACCESS_ENABLED, 'true');
   assert.equal(env.EDGE_REMOTE_STOPS_ENABLED, 'true');
   assert.equal(env.EDGE_DATABASE_URL, url);
-  assert.throws(() => serverEnvText(next, { branchId, deviceId }), /not changed/);
+  // A continued run finds it switched already: the same text, never another server's.
+  assert.equal(serverEnvText(next, { branchId, deviceId }), next);
+  assert.throws(() => serverEnvText(next, { branchId, deviceId: randomUUID() }), /not changed/);
   assert.throws(() => serverEnvText(core + 'X=1\n', { branchId, deviceId }));
   assert.throws(() => serverEnvText(core, { branchId: randomUUID(), deviceId }));
 });
@@ -253,4 +266,23 @@ test('write: every file once, both environments switched, no secret in the answe
     assert.ok(!answer.includes(secret));
   assert.deepEqual(result.start_order, START_ORDER);
   assert.equal(result.files.length, written.size + 2);
+});
+
+test('a continued run keeps the files an earlier run wrote and writes the missing ones', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'point-services-'));
+  try {
+    const kept = join(dir, 'identity.json');
+    await writeFile(kept, 'renewed\n');
+    await writeOrKeep(kept, 'from the claim\n');
+    assert.equal(await readFile(kept, 'utf8'), 'renewed\n', 'a renewed identity stays');
+    const missing = join(dir, 'worker.env');
+    await writeOrKeep(missing, 'A=1\n');
+    assert.equal(await readFile(missing, 'utf8'), 'A=1\n');
+    const empty = join(dir, 'tunnel.xml');
+    await writeFile(empty, '');
+    await writeOrKeep(empty, '<service/>\n');
+    assert.equal(await readFile(empty, 'utf8'), '<service/>\n', 'stopped while writing');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -84,7 +84,9 @@ export function pointLayout(sourceCommit) {
       { path: win32.join(device, 'service'), access: 'read' },
       { path: win32.join(device, 'logs'), access: 'modify' },
       { path: win32.join(PROGRAM, 'DeviceAccess'), access: 'read' },
-      { path: pos, access: 'private' },
+      // LocalService walks the parents of its identity (native-pos-sync-permissions.ps1), as the
+      // ladder's install-native-pos-sync.ps1 left it: the root readable, operator private.
+      { path: pos, access: 'read' },
       { path: win32.join(pos, 'operator'), access: 'private' },
       { path: win32.join(pos, 'service'), access: 'read' },
       { path: win32.join(pos, 'logs'), access: 'modify' },
@@ -225,6 +227,13 @@ export function posSyncEnvText({ password, branchId, deviceId }) {
  */
 export function serverEnvText(text, { branchId, deviceId }) {
   if (!UUID.test(deviceId ?? '') || !UUID.test(branchId ?? '')) throw new Error('Invalid scope');
+  // A continued run (install-point-services.ps1 resume): already switched to this very server.
+  const switched = new RegExp(
+    `^APP_ENV=local\nEDGE_BRANCH_ID=${branchId}\nEDGE_PORT=3101\nEDGE_FULFILLMENT_ENABLED=true\n` +
+      `EDGE_DEVICE_ID=${deviceId}\nEDGE_DEVICE_ACCESS_ENABLED=true\nEDGE_REMOTE_STOPS_ENABLED=true\n` +
+      'EDGE_DATABASE_URL=postgresql://pickchick_edge_(?:owner|runtime):[a-f0-9]{64}@127\\.0\\.0\\.1:55433/pickchick_edge\n$',
+  );
+  if (switched.test(text)) return text;
   const core = new RegExp(
     `^APP_ENV=local\nEDGE_BRANCH_ID=${branchId}\nEDGE_PORT=3101\nEDGE_FULFILLMENT_ENABLED=false\n` +
       '(EDGE_DATABASE_URL=postgresql://pickchick_edge_(?:owner|runtime):[a-f0-9]{64}@127\\.0\\.0\\.1:55433/pickchick_edge)\n$',
@@ -431,10 +440,33 @@ async function writeNew(path, text) {
   }
 }
 
+/**
+ * A continued run keeps every file an earlier run of this phase wrote: they come from the same
+ * claim and passwords, and the identity files may be renewed since (install-identity-rotation).
+ * Only an empty file (stopped while writing) is written again.
+ */
+export async function writeOrKeep(path, text) {
+  try {
+    await writeNew(path, text);
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    const info = await lstat(path);
+    if (!info.isFile() || info.isSymbolicLink())
+      throw new Error('Unexpected service file', { cause: error });
+    if (info.size === 0) await replaceText(path, text);
+  }
+}
+
 /** `write`: the claim and the service passwords to the service files (module comment). */
-export async function writeServices({ toolsRoot, claimDir, sourceCommit, fs = {} }) {
+export async function writeServices({
+  toolsRoot,
+  claimDir,
+  sourceCommit,
+  resume = false,
+  fs = {},
+}) {
   const read = fs.readJson ?? readSmallJson;
-  const write = fs.writeNew ?? writeNew;
+  const write = fs.writeNew ?? (resume ? writeOrKeep : writeNew);
   const readText = fs.readText ?? ((p) => readFile(p, 'utf8'));
   const replace = fs.replaceText;
   const credentials = await read(join(toolsRoot, 'private', 'service-credentials.json'));
@@ -485,8 +517,10 @@ export async function writeServices({ toolsRoot, claimDir, sourceCommit, fs = {}
 
 async function replaceText(path, text) {
   const temp = path + '.point-install.tmp';
+  const { rename, rm } = await import('node:fs/promises');
+  // Left by a run stopped between writing and renaming it.
+  await rm(temp, { force: true });
   await writeNew(temp, text);
-  const { rename } = await import('node:fs/promises');
   await rename(temp, path);
 }
 
@@ -499,12 +533,13 @@ async function main(argv) {
     );
     return;
   }
-  if (mode === 'write' && rest.length === 3) {
+  if (mode === 'write' && (rest.length === 3 || (rest.length === 4 && rest[3] === '--resume'))) {
     const [toolsRoot, claimDir, sourceCommit] = rest;
     const result = await writeServices({
       toolsRoot: resolve(toolsRoot),
       claimDir: resolve(claimDir),
       sourceCommit,
+      resume: rest.length === 4,
       fs: { replaceText },
     });
     process.stdout.write(JSON.stringify(result) + '\n');

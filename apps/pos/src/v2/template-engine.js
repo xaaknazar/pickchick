@@ -10,6 +10,26 @@ export class TemplateView {
       node.setAttribute('style', node.getAttribute('style').replace(/([:;,])\s+/g, '$1'));
     this.target = target;
     this.actions = new WeakMap();
+    // Screens (data-screen-label) taken off the page wait here and come back as they were: a tab
+    // switch then patches the menu grid instead of building every card and photo again.
+    this.parked = new Map();
+  }
+  park(node) {
+    const label = node.nodeType === Node.ELEMENT_NODE && node.getAttribute('data-screen-label');
+    if (label) this.parked.set(label, node);
+  }
+  /** The same screen further on among the siblings, or parked, for `value`; else null. */
+  reusable(cursor, value) {
+    const label = 'text' in value ? null : value.attrs['data-screen-label'];
+    if (!label) return null;
+    for (let node = cursor?.nextSibling; node; node = node.nextSibling)
+      if (this.matches(node, value)) return node;
+    const parked = this.parked.get(label);
+    if (parked && !parked.isConnected && this.matches(parked, value)) {
+      this.parked.delete(label);
+      return parked;
+    }
+    return null;
   }
   render(values) {
     const focusKey = document.activeElement?.getAttribute('data-focus-key');
@@ -39,7 +59,14 @@ export class TemplateView {
       if (tag === 'sc-for') {
         const list = val(node.getAttribute('list') ?? '', scope);
         return Array.isArray(list)
-          ? list.flatMap((row) => children(node, { ...scope, [node.getAttribute('as')]: row }))
+          ? // The row scope inherits the values instead of copying them: a copy of every value
+            // per row made each redraw of the menu grid slow on the point monoblocks.
+            list.flatMap((row) =>
+              children(
+                node,
+                Object.assign(Object.create(scope), { [node.getAttribute('as')]: row }),
+              ),
+            )
           : [];
       }
       const attrs = {};
@@ -90,7 +117,11 @@ export class TemplateView {
     let cursor = parent.firstChild;
     for (const value of values) {
       let node = cursor;
-      if (!this.matches(node, value)) {
+      const reuse = this.matches(node, value) ? null : this.reusable(cursor, value);
+      if (reuse) {
+        parent.insertBefore(reuse, cursor);
+        node = reuse;
+      } else if (!this.matches(node, value)) {
         node =
           'text' in value
             ? document.createTextNode(value.text)
@@ -99,6 +130,7 @@ export class TemplateView {
               : document.createElement(value.tag);
         if (cursor) {
           parent.replaceChild(node, cursor);
+          this.park(cursor);
         } else parent.append(node);
       }
       if ('text' in value) {
@@ -135,6 +167,7 @@ export class TemplateView {
     while (cursor) {
       const next = cursor.nextSibling;
       parent.removeChild(cursor);
+      this.park(cursor);
       cursor = next;
     }
   }

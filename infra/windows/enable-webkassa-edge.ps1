@@ -52,9 +52,10 @@ function Wait-WebkassaEdgeReady([int]$Seconds=120) {
  throw 'Edge did not become ready.'
 }
 function Invoke-WebkassaEdgeRestart([scriptblock]$Action,[switch]$ResumeStopped) {
- # Reviewed Edge dependents on a point server: KitchenLink, KitchenLAN and PosSync. Each is
+ # Reviewed Edge dependents on a point server: FulfillmentWorker, PosSync, KitchenLAN and
+ # KitchenLink (FulfillmentWorker also depends on FulfillmentTunnel, which stays up). Each is
  # stopped before Edge only when it runs, and started again after Edge in the same reverse order.
- $reviewed=@('PickChickPosSync','PickChickKitchenLAN','PickChickKitchenLink')
+ $reviewed=@('PickChickFulfillmentWorker','PickChickPosSync','PickChickKitchenLAN','PickChickKitchenLink')
  $unknown=@((Get-Service PickChickEdge).DependentServices|Where-Object{$_.Status -ne 'Stopped' -and $reviewed -cnotcontains $_.Name})
  if($unknown.Count){throw 'Unreviewed Edge dependent; no service stopped.'}
  $edge=Get-Service PickChickEdge
@@ -117,7 +118,7 @@ try{
   $account=Assert-WebkassaAccount $bytes;$account['reused_file']=$reuse
   $after=Update-ReviewedEnvBytes $before 'EDGE_WEBKASSA_ACCOUNT_FILE' '' $target -AllowAbsent
  }
- $plan=[ordered]@{format='pickchick-webkassa-edge-plan-v1';mode=$Mode;account=$account;target=$target;env_before_sha256=(Get-WebkassaBytesHash $before);env_after_sha256=(Get-WebkassaBytesHash $after);restart=@('PickChickPosSync','PickChickKitchenLAN','PickChickKitchenLink','PickChickEdge')}
+ $plan=[ordered]@{format='pickchick-webkassa-edge-plan-v1';mode=$Mode;account=$account;target=$target;env_before_sha256=(Get-WebkassaBytesHash $before);env_after_sha256=(Get-WebkassaBytesHash $after);restart=@('PickChickFulfillmentWorker','PickChickPosSync','PickChickKitchenLAN','PickChickKitchenLink','PickChickEdge')}
  if(-not $Apply){$plan|ConvertTo-Json -Depth 6 -Compress;return}
  $attempt=Join-Path $data ('EdgeTools\webkassa-'+[guid]::NewGuid().ToString('N'))
  Set-ProtectedAcl $attempt -Directory

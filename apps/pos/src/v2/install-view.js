@@ -71,6 +71,9 @@ export function showInstall(
   submit.type = 'submit';
   const result = element('section', 'install-point');
   result.hidden = true;
+  // An install that stopped after the cloud took its code goes on without a code (03.12.2026).
+  const resumeBox = element('section', 'install-point install-resume');
+  resumeBox.hidden = true;
   const other = element('button', 'pairing-link', 'Это вторая касса: ввести код «Добавить кассу»');
   other.type = 'button';
   other.addEventListener('click', () => !busy && back());
@@ -191,6 +194,7 @@ export function showInstall(
         installing = false;
         say(text || UNAVAILABLE, 'error');
         sync();
+        await offerResume();
         return;
       }
       if (progress?.phase === 'linked') {
@@ -199,6 +203,55 @@ export function showInstall(
       }
       if (text) say(text);
     }
+  }
+  async function offerResume() {
+    if (typeof api?.status !== 'function' || typeof api?.resume !== 'function') return;
+    let answer;
+    try {
+      answer = await api.status();
+    } catch {
+      return;
+    }
+    resumeBox.hidden = !(answer?.ok === true && answer.resumable === true) || installing;
+    if (resumeBox.hidden) return;
+    const go = element('button', 'pairing-submit install-go', 'Продолжить установку');
+    go.type = 'button';
+    go.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      sync();
+      say('Продолжаем установку. Windows попросит разрешение - нажмите «Да».');
+      let started;
+      try {
+        started = await api.resume();
+      } catch {
+        started = null;
+      }
+      if (started?.ok === true && started.started === true) {
+        resumeBox.hidden = true;
+        installing = true;
+        sync();
+        await follow();
+        return;
+      }
+      busy = false;
+      say(
+        typeof started?.message === 'string' && started.message
+          ? started.message.slice(0, 300)
+          : UNAVAILABLE,
+        'error',
+      );
+      sync();
+    });
+    resumeBox.replaceChildren(
+      element('div', 'install-point-name', 'Установка сервера остановилась'),
+      element(
+        'p',
+        'install-note',
+        'Код из бэк-офиса уже принят. Продолжите установку с того же места, новый код не нужен.',
+      ),
+      go,
+    );
   }
   function sync() {
     const formatted = formatInstallCode(symbols);
@@ -251,9 +304,10 @@ export function showInstall(
     sync();
   });
   form.append(input, keypad, status, submit, result);
-  screen.append(logo, title, hint, form, other, footer);
+  screen.append(logo, title, hint, resumeBox, form, other, footer);
   root.replaceChildren(screen);
   sync();
   input.focus();
+  void offerResume();
   if (symbols.length === 4) form.requestSubmit();
 }

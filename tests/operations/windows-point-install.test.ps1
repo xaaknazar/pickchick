@@ -106,6 +106,22 @@ console.log(JSON.stringify({ledger,rows:catalog.length,roles:catalog.filter(r=>r
     if ($db.ledger -ne 31 -or $db.roles -ne 8) { throw "Database differs: $read" }
     Write-Host "database: $read"
 
+    # The backup login's password waits where install-edge-backup.ps1 reads it, with that tool's
+    # access (owner Administrators; only SYSTEM and Administrators), so copies can be set up later.
+    $backupFile = Join-Path $data 'EdgeBackup\private\backup-db.json'
+    foreach ($path in @((Join-Path $data 'EdgeBackup'), (Join-Path $data 'EdgeBackup\private'), $backupFile)) {
+        $acl = Get-Acl -LiteralPath $path
+        if (-not $acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { throw "$path is not protected for the backup tool." }
+        foreach ($ace in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            if ($ace.AccessControlType -ne 'Allow' -or $ace.IdentityReference.Value -notin @('S-1-5-18', 'S-1-5-32-544')) { throw "$path is accessible to $($ace.IdentityReference.Value)" }
+        }
+    }
+    $credential = Get-Content -LiteralPath $backupFile -Raw | ConvertFrom-Json
+    $names = @($credential.PSObject.Properties.Name | Sort-Object) -join ','
+    $servicePasswords = (Get-Content -LiteralPath (Join-Path $private 'service-credentials.json') -Raw | ConvertFrom-Json).passwords
+    if ($names -cne 'format,password,role' -or $credential.format -cne 'pickchick-edge-backup-credential-v1' -or $credential.role -cne 'pickchick_edge_backup' -or
+        $credential.password -cne $servicePasswords.pickchick_edge_backup) { throw 'Backup credential differs.' }
+
     # A second run on the installed computer is refused before any change.
     $refused = $false
     try { $null = & $installer @arguments 2>$null } catch { $refused = $_.Exception.Message -match 'already' }

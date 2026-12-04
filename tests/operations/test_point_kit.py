@@ -54,9 +54,12 @@ class PointKit(unittest.TestCase):
                 'kitchen-lan-gateway.mjs',
                 'kitchen-lan-check.mjs',
                 'lan-route-profiles.mjs',
+                'install-edge-backup.ps1',
+                'update-runtime-head-031.ps1',
+                'native-edge-backup-ledger.json',
             ):
                 self.assertIn(name, names)
-            self.assertFalse([n for n in names if '/' in n or not n.endswith(('.ps1', '.mjs'))])
+            self.assertFalse([n for n in names if '/' in n or not (n.endswith(('.ps1', '.mjs')) or n in kit.DATA_FILES)])
 
     def test_refuses_a_short_commit(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -133,6 +133,23 @@
       >
         {{ staffHint }}
       </div>
+      <sc-if value="{{ supportAvailable }}" hint-placeholder-val="{{ false }}">
+        <div
+          class="pin-support"
+          onClick="{{ supportTap }}"
+          style="
+            margin-top: 18px;
+            font-size: 14px;
+            color: rgba(255, 255, 255, 0.6);
+            text-decoration: underline;
+            cursor: pointer;
+            max-width: 640px;
+            text-align: center;
+          "
+        >
+          {{ supportLabel }}
+        </div>
+      </sc-if>
     </div>
   </sc-if>
 

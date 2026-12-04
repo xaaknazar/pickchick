@@ -35,8 +35,9 @@ const MONTHS_OF = [
 const WEEK = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
 /** Today in Almaty. */
+const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' });
 export function almatyToday(now = new Date()) {
-  return now.toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' });
+  return DAY.format(now);
 }
 /** `day` moved by `n` days. */
 export function addDays(day, n) {

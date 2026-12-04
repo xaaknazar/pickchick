@@ -91,6 +91,30 @@ export async function checkInternet({ fetch: fetchImpl = globalThis.fetch, origi
   }
 }
 
+/**
+ * This computer's clock minus the cloud's, in ms (iiko item 4, 03.12.2026): the cloud's Date
+ * header against the half-way point of the request. null without an answer, a Date header or
+ * when the answer took longer than 5 s (too slow to measure a minute's difference fairly).
+ */
+export async function cloudClockOffset({
+  fetch: fetchImpl = globalThis.fetch,
+  origin,
+  now = () => Date.now(),
+}) {
+  const sent = now();
+  let response;
+  try {
+    response = await call(fetchImpl, origin, '/v1/capabilities', { method: 'GET' });
+  } catch {
+    return null;
+  }
+  const received = now();
+  const cloud = Date.parse(response.headers?.get?.('date') ?? '');
+  if (!Number.isFinite(cloud) || received - sent > 5000) return null;
+  // The Date header is in whole seconds: round the result to the second as well.
+  return Math.round(((sent + received) / 2 - cloud) / 1000) * 1000;
+}
+
 const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 /** The point as the register shows it; throws on any other shape. */
 export function parsePoint(raw) {
