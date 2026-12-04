@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,13 +82,12 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 // ------------------------------------------------------------------------------- unit ----
 
 /** A migration directory with the real files below 094, a stand-in 093 and the real 094. */
-async function withDirectory(run, { with093 = true } = {}) {
+async function withDirectory(run) {
   const dir = await mkdtemp(join(tmpdir(), 'pickchick-094-'));
   try {
     for (const name of await readdir(MIGRATIONS))
       if (/^\d{3}_[a-z0-9_]+\.sql$/.test(name) && name <= MIGRATION_094)
         await copyFile(join(MIGRATIONS, name), join(dir, name));
-    if (with093) await writeFile(join(dir, '093_cloud_synthetic_menu_fix.sql'), 'SELECT 1;\n');
     return await run(dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -129,7 +128,7 @@ test('deploy-094: 093 applied first, only 094 pending (078/083 tolerated), never
     assert.deepEqual(await migratePosDiscounts(tolerated, dir), [MIGRATION_094]);
     for (const [client, error] of [
       [
-        await ledger(dir, MIGRATION_094, ['093_cloud_synthetic_menu_fix.sql']),
+        await ledger(dir, MIGRATION_094, ['093_cloud_edge_menu_state_replace.sql']),
         /093 is not applied/,
       ],
       [
