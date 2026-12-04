@@ -51,7 +51,13 @@ test('parseArguments accepts inspect-078, deploy-078, and grants on|off only', (
   assert.deepEqual(parseArguments(['deploy-078']), { command: 'deploy-078' });
   assert.deepEqual(parseArguments(['grants', 'on']), { command: 'grants', enabled: true });
   assert.deepEqual(parseArguments(['grants', 'off']), { command: 'grants', enabled: false });
-  for (const bad of [[], ['inspect-078', 'extra'], ['grants'], ['grants', 'write'], ['nope']])
+  for (const bad of [
+    [],
+    ['inspect-078', 'extra'],
+    ['grants'],
+    ['grants', 'write'],
+    ['nope'],
+  ])
     assert.throws(() => parseArguments(bad), AppSplashGuardError);
 });
 
@@ -59,7 +65,8 @@ test('migrateAppSplash / deployAppSplash: applies skipped 078 when 079..091 are 
   const c = mockClient();
   const out = await deployAppSplash(c, { directory: MIGRATIONS, inspect: true });
   assert.deepEqual(out, { inspect: true, applied: [MIGRATION], grants: {} });
-  assert.equal(c.executed.some((e) => e.insert === MIGRATION), true);
+  const inserted = c.executed.some((e) => e.insert === MIGRATION);
+  assert.equal(inserted, true);
 });
 
 test('migrateAppSplash refuses already deployed, earlier gap, tampered checksum, or existing table', async () => {

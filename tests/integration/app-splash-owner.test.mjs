@@ -89,7 +89,8 @@ test('deploy-078 heals skipped 078 on live 001..091 ledger, keeps grants off, an
     const r = await pool.query('SELECT to_regclass($1) r', [name]);
     assert.ok(r.rows[0].r !== null, `${name} created`);
   }
-  assert.deepEqual(await inTransaction(pool, (c) => appSplashHeld(c, role)), {});
+  const held = await inTransaction(pool, (c) => appSplashHeld(c, role));
+  assert.deepEqual(held, {});
 
   // Standard migrate() now sees zero pending migrations and no out-of-order error.
   const later = await migrate(pool, MIGRATIONS, 'cloud');

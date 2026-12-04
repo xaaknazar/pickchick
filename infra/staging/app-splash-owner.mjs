@@ -83,7 +83,8 @@ export async function migrateAppSplash(client, directory) {
     guard(r.scope === 'cloud' && files.includes(r.version), 'Unexpected migration ledger');
     guard(sha(await source(r.version)) === r.checksum, `Changed migration: ${r.version}`);
   }
-  guard(!rows.some((r) => r.version === MIGRATION), 'Already deployed');
+  const already = rows.some((r) => r.version === MIGRATION);
+  guard(!already, 'Already deployed');
   const earlierPending = files.filter((f) => f < MIGRATION && !rows.some((r) => r.version === f));
   guard(earlierPending.length === 0, `Missing earlier migrations: ${earlierPending.join(', ')}`);
   for (const name of APP_SPLASH_RELATIONS) {
