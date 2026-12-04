@@ -272,10 +272,95 @@ Windows (в этой ветке):
 - `register-settings-grants.mjs` входит в пакет runtime и закреплён в
   `update-runtime-stage2-1024.ps1` рядом с `menu-sync-worker-grants.mjs`.
 
-Не сделано (отдельный шаг выпуска на действующую точку): охраняемый шаг `upgrade-db` 030 -> 031
-(миграция по точным байтам, `registerSettingsWorkerGrants` для существующей роли
-`pickchick_menu_sync`, право чтения runtime) и оператор `update-runtime-head-031.ps1`.
-`update-runtime-head-030.ps1` эту сборку не поставит (ждёт ровно схему 030).
+- действующая точка на схеме 030: охраняемый шаг `register-settings-upgrade-db.mjs` (030 -> 031) и
+  оператор `update-runtime-head-031.ps1`, порядок - ниже. `update-runtime-head-030.ps1` эту сборку
+  не поставит (ждёт ровно схему 030).
+
+## Действующая точка: 030 -> 031
+
+Все команды на сервере точки, в PowerShell администратора (x64 Windows PowerShell 5.1), из папки
+`infra\windows` распакованного набора точного коммита кандидата: операторы читают рядом с собой
+закреплённые по SHA-256 помощники и журнал. Архив рантайма собирает
+`scripts/build-windows-edge-runtime.py`; в нём есть `infra/windows/register-settings-upgrade-db.mjs`,
+`register-settings-grants.mjs`, `menu-sync-worker-grants.mjs` и `native-edge-backup-ledger.json`.
+Пароли, identity и токены в чат не попадают; файлы окружения не открывать и не печатать.
+
+Предусловие: рантайм схемы 030, поставленный `update-runtime-head-030.ps1` (каталог
+`EdgeTools\runtime-head-030-<7 знаков>` с `completed.json`), служба `PickChickMenuSyncWorker` с
+ролью `pickchick_menu_sync` и планами станций (024). В файле окружения воркера меню
+`EDGE_REGISTER_SETTINGS_SYNC_MODE` нет (значит `auto`) или ровно `EDGE_REGISTER_SETTINGS_SYNC_MODE=auto`;
+ни оператор, ни инструмент окружение не меняют. Облако: 092 и права уже стоят, флаг доставки
+`BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED` выключен (транспорт отвечает 404).
+
+1. **Копия первой.** Инструмент копий этого выпуска (он знает 001-031):
+   `.\install-edge-backup.ps1 -Mode Install -BranchId <uuid точки> -Destination '<место копий>' -AllowSameDisk`.
+   Дождаться свежей проверенной копии `schema030` (`-Mode Inspect`: `health.state = ok`,
+   `health.schema = schema030`).
+2. Отключить задачу копий на время окна и остановить: `PickChickPosSync`,
+   `PickChickFulfillmentWorker`, `PickChickMenuSyncWorker`, `PickChickDeviceAccessWorker`,
+   `PickChickKitchenLink`, `PickChickKitchenLAN`, `PickChickEdge`, затем `PickChickSyncTunnel`.
+   `PickChickPostgres` и `PickChickFulfillmentTunnel` продолжают работать. Кассы и кухня с этого
+   момента не работают: окно - вне часов работы точки.
+3. **Схема 031 и права.** Тем же `node.exe`, что у службы сервера точки, с файлом окружения
+   владельца базы. `<toolsRoot>` - папка с `package.json` модуля `pg` (на тестовой кассе
+   `C:\ProgramData\PickChick\EdgeTools\edge-0186902`), `<appRoot>` - распакованный рантайм кандидата:
+
+   ```powershell
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\register-settings-upgrade-db.mjs' inspect '<toolsRoot>' '<appRoot>' <uuid точки>
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\register-settings-upgrade-db.mjs' apply '<toolsRoot>' '<appRoot>' <uuid точки>
+   ```
+
+   `inspect` ничего не меняет: `"migrations":30,"applied":false,"alreadyInstalled":false,
+"settingsVersions":0`. `apply` - одна транзакция: точные байты 031 (SHA-256 `966e7fb5…`) и
+   строка журнала, права воркера `registerSettingsWorkerGrants` для `pickchick_menu_sync`
+   (справочники, `pos_payment_methods` SELECT и UPDATE (enabled, fiscal_policy),
+   `pos_sales_setting_changes` SELECT, INSERT) и SELECT роли `pickchick_edge_runtime` на
+   `register_settings_active` и `register_settings_snapshots`. Инструмент доказывает, что строки
+   всех таблиц не изменились, что права на остальные отношения остались прежними, что новые таблицы
+   видят только воркер и runtime, и что у воркера ровно проверенный набор
+   (`assertMenuSyncPrivileges` с `registerSettings`). Ответ `"migrations":31,"applied":true`.
+   Повтор на 031 с ровно этими правами - проверка без изменений (`"alreadyInstalled":true`).
+   Отказы ничего не меняют: «Edge services must be stopped» (остановить шаг 2 полностью, задачу
+   копий тоже), «Expected unchanged schema030 and only reviewed migration031» (на точке не та
+   схема - не продолжать), «Expected the reviewed migration031 and its ledger» (не тот архив),
+   «Register settings rights already present before 031» или «Register settings rights differ;
+   inspect» (чужие права - разбираться, не продолжать).
+
+4. Повторный `install-edge-backup.ps1 -Mode Install …` с теми же параметрами: копия и
+   `health.schema = schema031`. Затем снова отключить задачу до конца окна.
+5. **Рантайм.** Оператор, сначала без `-Apply` (`VERIFIED: …`), затем с `-Apply` (`READY: …`):
+
+   ```powershell
+   .\update-runtime-head-031.ps1 -SourceCommit <sha кандидата> -RuntimeArchive <архив> `
+     -RuntimeSha256 <sha256 архива> -CiProof <CI кандидата> -BranchId <uuid точки> `
+     -PredecessorCommit <sha установленного рантайма 030> -AllowSameDiskBackup
+   ```
+
+   Он проверяет: архив (ровно 31 миграция подряд, 001-030 по байтам равны установленным, журнал
+   равен первым 31 строкам закреплённого `native-edge-backup-ledger.json`: 030 - `fa68919a…`,
+   031 - `966e7fb5…`), CI точного коммита, `completed.json` предшественника схемы 030, базу ровно
+   001-031, кластер и точку, XML пяти служб (каждый - ровно результат `head-030` из его
+   `original-<i>.xml`), `EDGE_REGISTER_SETTINGS_SYNC_MODE` воркера меню (нет или `auto` в его
+   файле окружения, нет в XML службы и в окружении машины), остановленные службы, свежую копию
+   `schema031`, закрепления помощников. Сам запускает `PickChickEdge`, `PickChickKitchenLink`,
+   три воркера и последним `PickChickPosSync`; состояние - `EdgeTools\runtime-head-031-<7 знаков>`.
+
+6. Запустить `PickChickKitchenLAN` и `PickChickSyncTunnel`, включить задачу копий.
+7. Проверка: `http://127.0.0.1:<порт edge>/health/ready` готов; `GET pos/config` с кассы
+   заканчивается `"register_settings":null`, касса выглядит как раньше; в журнале воркера меню
+   `register_settings_sync` с `unavailable` раз в минуту (облако отвечает 404, флаг выключен) -
+   не `grants_missing` и не `schema_missing`; кухня и табло работают.
+
+Синхронизация начинается сама: когда в облаке включат флаг доставки и опубликуют версию, воркер в
+`auto` заберёт её на следующем шаге.
+
+| Что                      | Как                                                                                                                                                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Шаг 3 отказал            | ничего не изменено: запустить службы шага 2, включить задачу копий                                                                                                                                                                                      |
+| Шаг 5 отказал до запуска | привязки XML прежние, службы остановлены. База уже 031, прежний рантайм новые таблицы не читает и на 031 работает: запустить службы шага 2, включить копии. Повторить шаг 5 с исправленным кандидатом (каталог `runtime-head-031-<7 знаков>` сохранить) |
+| Рантайм после запуска    | прежние бинарники автоматически не возвращаются, разбираться вперёд. Аварийно: остановить службы шага 2, вернуть XML из `EdgeTools\runtime-head-031-<7 знаков>\original-<i>.xml`, запустить                                                             |
+| Остановить синхронизацию | облако: флаг доставки `false` (404, воркер в `auto` простаивает). На точке - `EDGE_REGISTER_SETTINGS_SYNC_MODE=off` в файле воркера меню и перезапуск службы (следующий оператор такой файл не примет, пока не вернут `auto`)                           |
+| База                     | 031 только добавляет таблицы, права и расширяет CHECK. Возврат к 030 - восстановление копии `schema030` шага 1 по [edge-backup.md](../../infra/windows/edge-backup.md); все изменения после копии теряются                                              |
 
 ## Порядок выпуска
 
