@@ -1,16 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createPool } from '@pickchick/database';
 import { withSyncDatabases } from '../../../tests/helpers/sync.mjs';
 import { provisionCatalogManager } from '../../catalog-admin/dist/index.js';
 import { grantBackoffice } from '../dist/index.js';
-import { Expenses } from '../dist/expenses.js';
+import { Expenses, cogsByDay } from '../dist/expenses.js';
 import { backofficeGrants } from '../../../infra/staging/backoffice-grants.mjs';
 import {
   BACKOFFICE_EXPENSES_RELATIONS,
   backofficeExpensesGrants,
 } from '../../../infra/staging/backoffice-expenses-grants.mjs';
+import { applyIikoExport, prepareIikoExport } from '../../../infra/staging/nomenclature-owner.mjs';
+import { applyStores } from '../../../infra/staging/store-documents-owner.mjs';
+import { I, syntheticIikoExport } from './nomenclature-fixture.mjs';
 import { posSale, at } from './sales-report-fixture.mjs';
 
 // «Расходы» (cloud077, owner request 11.11.2026). The clock is fixed at 20.11.2026 12:00 Almaty.
@@ -503,4 +506,128 @@ test('least privilege: the API role works with the 077 grants and has nothing wi
         (e) => e.code === '42501',
       );
     });
+  }));
+
+test('P&L COGS by TTK prefers 090/091 sales acts, excludes write-offs, and falls back per day to legacy 075', () =>
+  withSyncDatabases(async (c) => {
+    const p = await setup(c);
+    const x = new Expenses(c.cloud.pool, true, NOW);
+    const t = p.owner.token;
+    const KITCHEN = '00000000-0000-4000-8000-0000000000f1';
+    const input = syntheticIikoExport();
+    const client = await c.cloud.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await applyIikoExport(client, c.org, prepareIikoExport(input), {
+        sha256: createHash('sha256').update(JSON.stringify(input)).digest('hex'),
+      });
+      await applyStores(client, c.branch, KITCHEN);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+
+    // Revenue on 2026-11-10: 1 000 000 tiyn (10 000 ₸).
+    await posSale(c.cloud.pool, c, {
+      number: 1,
+      shift: randomUUID(),
+      at: at('2026-11-10', '12:00:00'),
+      tenders: [['cash', '1000000']],
+    });
+
+    // 090 incoming invoice: 10 kg fillet at 2000 ₸/kg (200 000 tiyn/kg).
+    const invId = randomUUID();
+    await c.cloud.pool.query(
+      `INSERT INTO bo_store_documents(
+         id,branch_id,organization_id,document_type,number,date_at,status,store_id,
+         counteragent,account,comment,revision,source,source_day,created_by,processed_at
+       ) VALUES($1,$2,$3,'incoming_invoice','1','2026-11-10T09:00:00+05:00','processed',$4,
+         'Поставщик','','',1,'manager',NULL,$5,clock_timestamp())`,
+      [invId, c.branch, c.org, KITCHEN, p.owner.actor_id],
+    );
+    await c.cloud.pool.query(
+      `INSERT INTO bo_store_document_lines(document_id,line_no,organization_id,item_id,amount,sum_minor)
+       VALUES($1,1,$2,$3,10,2000000)`,
+      [invId, c.org, I.fillet],
+    );
+
+    // 090 automatic sales act on 2026-11-10: 1.5 kg fillet -> 300 000 tiyn COGS (30% foodcost).
+    const salesId = randomUUID();
+    await c.cloud.pool.query(
+      `INSERT INTO bo_store_documents(
+         id,branch_id,organization_id,document_type,number,date_at,status,store_id,
+         counteragent,account,comment,revision,source,source_day,created_by,processed_at
+       ) VALUES($1,$2,$3,'sales','1','2026-11-10T23:59:59+05:00','processed',$4,
+         '','','',1,'auto','2026-11-10',NULL,clock_timestamp())`,
+      [salesId, c.branch, c.org, KITCHEN],
+    );
+    await c.cloud.pool.query(
+      `INSERT INTO bo_store_document_lines(document_id,line_no,organization_id,item_id,amount)
+       VALUES($1,1,$2,$3,1.5)`,
+      [salesId, c.org, I.fillet],
+    );
+
+    // 091 automatic staff_meal writeoff on 2026-11-10: 0.5 kg fillet -> 100 000 tiyn (must NOT be in sales COGS).
+    const writeoffId = randomUUID();
+    await c.cloud.pool.query(
+      `INSERT INTO bo_store_documents(
+         id,branch_id,organization_id,document_type,number,date_at,status,store_id,
+         counteragent,account,comment,revision,source,source_day,created_by,processed_at
+       ) VALUES($1,$2,$3,'writeoff','1','2026-11-10T23:59:59+05:00','processed',$4,
+         '','staff_meal','',1,'auto','2026-11-10',NULL,clock_timestamp())`,
+      [writeoffId, c.branch, c.org, KITCHEN],
+    );
+    await c.cloud.pool.query(
+      `INSERT INTO bo_store_document_lines(document_id,line_no,organization_id,item_id,amount)
+       VALUES($1,1,$2,$3,0.5)`,
+      [writeoffId, c.org, I.fillet],
+    );
+
+    // Legacy 075 consumption on both 2026-11-09 (no 090 act -> fallback 50 000) and 2026-11-10 (090 wins -> ignored).
+    const legacyIng = randomUUID();
+    await c.cloud.pool.query(
+      `INSERT INTO bo_records(id,branch_id,organization_id,kind,revision,payload)
+       VALUES($1,$2,$3,'ingredient',1,'{"name":"Legacy"}')`,
+      [legacyIng, c.branch, c.org],
+    );
+    await c.cloud.pool.query(
+      `INSERT INTO bo_stock_balances(branch_id,ingredient_id,quantity,value_minor,revision)
+       VALUES($1,$2,10,100000,1)`,
+      [c.branch, legacyIng],
+    );
+    for (const [dayStr, value] of [
+      ['2026-11-09', 50000],
+      ['2026-11-10', 99999],
+    ]) {
+      const docId = randomUUID();
+      await c.cloud.pool.query(
+        `INSERT INTO bo_stock_documents(id,branch_id,actor_id,kind,reference,reason,created_at)
+         VALUES($1,$2,$3,'consumption','legacy','Синтетическое списание 075',$4)`,
+        [docId, c.branch, p.owner.actor_id, `${dayStr}T14:00:00+05:00`],
+      );
+      await c.cloud.pool.query(
+        `INSERT INTO bo_stock_movements(
+           document_id,branch_id,ingredient_id,quantity_delta,value_delta_minor,balance_after,value_after_minor
+         ) VALUES($1,$2,$3,-1,$4,9,50000)`,
+        [docId, c.branch, legacyIng, -value],
+      );
+    }
+
+    const byDay = await cogsByDay(c.cloud.pool, [c.branch], '2026-11-09', '2026-11-10');
+    assert.equal(byDay.get(c.branch).get('2026-11-09'), 50000n);
+    assert.equal(byDay.get(c.branch).get('2026-11-10'), 300000n);
+
+    const entry = await x.entryScreen(t, { period: 'day', date: '2026-11-10' });
+    const place = entry.locations.find((pl) => pl.id === c.branch);
+    assert.equal(place.cogs_ttk_minor, '300000');
+    assert.equal(place.foodcost_percent, '30.0');
+
+    const pnl = await x.pnl(t, { from: '2026-11', to: '2026-11', cogs: 'ttk' });
+    assert.equal(pnl.cogs_available, true);
+    const cogsLine = pnl.lines.find((l) => l.key === 'cogs');
+    // 50 000 (Nov 09 legacy 075) + 300 000 (Nov 10 090 sales act)
+    assert.equal(cogsLine.values[c.branch], '350000');
   }));
