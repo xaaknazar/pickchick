@@ -5285,7 +5285,19 @@
                   ><div class="sale-review-mods">{{ l.mods }}</div></sc-if
                 >
               </div>
-              <div class="sale-review-sum">{{ l.total }}</div>
+              <div class="sale-review-sum">
+                <sc-if value="{{ l.was }}" hint-placeholder-val="{{ false }}"
+                  ><s class="sale-was">{{ l.was }}</s></sc-if
+                >
+                {{ l.total }}
+              </div>
+            </div>
+          </sc-for>
+          <sc-for list="{{ saleDiscountRows }}" as="d" hint-placeholder-count="0">
+            <div class="sale-review-line sale-discount-line" data-testid="sale-discount-row">
+              <div class="sale-review-qty"></div>
+              <div class="sale-review-name">{{ d.label }}</div>
+              <div class="sale-review-sum">{{ d.amount }}</div>
             </div>
           </sc-for>
         </div>
@@ -5319,6 +5331,41 @@
           </div>
           <div onClick="{{ salePayBack }}" class="sale-close" aria-label="Назад к заказу">✕</div>
         </div>
+        <sc-if value="{{ saleDiscountShown }}" hint-placeholder-val="{{ false }}">
+          <div class="sale-discounts" data-testid="sale-discounts">
+            <sc-for list="{{ salePayLines }}" as="l" hint-placeholder-count="0">
+              <div class="sale-discount-item">
+                <span>{{ l.qty }} {{ l.name }}</span>
+                <span><s class="sale-was">{{ l.was }}</s> {{ l.total }}</span>
+              </div>
+            </sc-for>
+            <sc-for list="{{ saleDiscountRows }}" as="d" hint-placeholder-count="0">
+              <div class="sale-discount-item sale-discount-line" data-testid="sale-discount-row">
+                <span>{{ d.label }}</span>
+                <span
+                  >{{ d.amount }}
+                  <sc-if value="{{ d.removable }}" hint-placeholder-val="{{ true }}"
+                    ><span
+                      onClick="{{ d.remove }}"
+                      class="sale-discount-remove"
+                      aria-label="Снять скидку"
+                      >✕</span
+                    ></sc-if
+                  ></span
+                >
+              </div>
+            </sc-for>
+            <sc-if value="{{ saleDiscountButton }}" hint-placeholder-val="{{ true }}">
+              <div
+                onClick="{{ saleDiscountOpen }}"
+                class="sale-button sale-discount-button"
+                data-testid="sale-discount"
+              >
+                Скидка
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
         <div class="sale-tiles">
           <sc-for list="{{ saleTiles }}" as="p" hint-placeholder-count="7">
             <div
@@ -5502,6 +5549,42 @@
           >
             {{ salePayLabel }}
           </div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+  <sc-if value="{{ saleDiscountListOpen }}" hint-placeholder-val="{{ false }}">
+    <div class="sale-backdrop" onClick="{{ saleDiscountListClose }}"></div>
+    <div class="sale-layer">
+      <div class="sale-card sale-discount-list" role="dialog" aria-label="Скидка">
+        <div class="sale-head">
+          <div>
+            <div class="sale-title">Скидка</div>
+            <div class="sale-sub">
+              Действуют сейчас для этого заказа. Сумму считает сервер кассы.
+            </div>
+          </div>
+          <div onClick="{{ saleDiscountListClose }}" class="sale-close" aria-label="Закрыть">✕</div>
+        </div>
+        <sc-if value="{{ saleDiscountEmpty }}" hint-placeholder-val="{{ false }}">
+          <div class="sale-hint">Сейчас скидок для этого заказа нет</div>
+        </sc-if>
+        <div class="sale-discount-options">
+          <sc-for list="{{ saleDiscountItems }}" as="d" hint-placeholder-count="3">
+            <div
+              onClick="{{ d.pick }}"
+              class="sale-field"
+              aria-pressed="{{ d.pressed }}"
+              style="border-color:{{ d.border }}"
+              data-testid="sale-discount-option"
+            >
+              <span class="sale-field-label">{{ d.note }}</span>
+              <span class="sale-field-value">{{ d.name }} · {{ d.value }}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div class="sale-actions">
+          <div onClick="{{ saleDiscountListClose }}" class="sale-button">Готово</div>
         </div>
       </div>
     </div>

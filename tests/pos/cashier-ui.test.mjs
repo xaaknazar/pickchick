@@ -58,7 +58,14 @@ import {
   storedDeskPaid,
   unavailableText,
 } from '../../apps/pos/dist/v2/mode-texts.js';
-import { parseTicket } from '../../apps/pos-desktop/printer.mjs';
+import { parseTicket, ticketRows } from '../../apps/pos-desktop/printer.mjs';
+import { validateCustomerView } from '../../apps/pos-desktop/customer-display.mjs';
+import { discountRows, lineSums } from '../../apps/pos/dist/v2/sale-view.js';
+import {
+  discountActiveAt,
+  discountValueLabel,
+  quote as parseQuote,
+} from '../../apps/pos/dist/types.js';
 import { JOURNAL_PREFIX, validateJournal } from '../../apps/pos-desktop/journal.mjs';
 import {
   cashShift as parseShift,
@@ -5734,4 +5741,442 @@ test('register settings: printed order tickets and X reports name payments like 
     reportTicket(model.state.shiftReport, 'Касса').tenders.find((t) => t.method === 'cash').label,
     'Наличные',
   );
+});
+
+// ---- «Скидки на кассе» (edge 032): the «Скидка» button of the pay screen ---------------------
+
+const ALWAYS = { start_at: null, end_at: null, weekdays: [1, 2, 3, 4, 5, 6, 7], hours: [] };
+const posDiscount = (name, patch = {}) => ({
+  id: randomUUID(),
+  name,
+  receipt_name: null,
+  kind: 'percent',
+  percent_bp: 1000,
+  value_minor: null,
+  min_order_minor: null,
+  partial: false,
+  channels: ['hall', 'yandex_eda', 'glovo'],
+  schedule: ALWAYS,
+  requires_manager_pin: false,
+  combinable: true,
+  ...patch,
+});
+/**
+ * A paid-mode edge with discounts in pos/config that prices them like the edge (steps 6-8 on one
+ * line: a percent rounded up to whole tenge, a fixed or typed amount, capped by the line) and
+ * spends a 'discount' approval of exactly the chosen ids and the subtotal.
+ */
+function discountEdge({ serverTime = new Date().toISOString() } = {}) {
+  const D = {
+    ten: posDiscount('Десять процентов', { receipt_name: 'Скидка 10%' }),
+    pin: posDiscount('Пятьсот с PIN', {
+      kind: 'amount',
+      percent_bp: null,
+      value_minor: '50000',
+      requires_manager_pin: true,
+    }),
+    open: posDiscount('FreedomSR', { kind: 'open_amount', percent_bp: null, combinable: false }),
+    later: posDiscount('Новогодняя', {
+      schedule: { ...ALWAYS, start_at: new Date(Date.now() + 12 * 3600000).toISOString() },
+    }),
+    glovo: posDiscount('Только Glovo', { channels: ['glovo'], partial: true }),
+  };
+  const edge = saleEdge({
+    config: posConfigFor({
+      server_time: serverTime,
+      register_settings: { ...REGISTER_SETTINGS, discounts: Object.values(D) },
+    }),
+  });
+  const plain = edge.api;
+  edge.discounts = D;
+  edge.quoteBodies = [];
+  edge.api = async (path, auth, options = {}) => {
+    if (path !== 'checkout/quotes') return plain(path, auth, options);
+    edge.quoteBodies.push(globalThis.structuredClone(options.body));
+    const { discounts, approval, ...cart } = options.body;
+    const q = await plain(path, auth, { ...options, body: cart });
+    if (!discounts) return q;
+    const byId = new Map(Object.values(D).map((d) => [d.id, d]));
+    const chosen = discounts.map((c) => byId.get(c.discount_id));
+    if (chosen.length > 1 && chosen.some((d) => !d.combinable))
+      throw new ApiError('DISCOUNT_NOT_COMBINABLE', 409);
+    if (chosen.some((d) => d.requires_manager_pin)) {
+      const issued = approval && edge.edge.approvals.get(approval.approval_id);
+      if (!approval) throw new ApiError('APPROVAL_REQUIRED', 409);
+      const subject = {
+        discount_ids: chosen.map((d) => d.id.toLowerCase()).sort(),
+        amount_minor: q.subtotal_minor,
+      };
+      if (
+        !issued ||
+        issued.action !== 'discount' ||
+        JSON.stringify(issued.subject) !== JSON.stringify(subject) ||
+        edge.edge.used.has(approval.approval_id)
+      )
+        throw new ApiError('APPROVAL_INVALID', 409);
+      edge.edge.used.add(approval.approval_id);
+    }
+    let left = BigInt(q.subtotal_minor) / 100n;
+    q.discounts = chosen.map((d, i) => {
+      let units =
+        d.kind === 'percent'
+          ? (BigInt(q.subtotal_minor) * BigInt(d.percent_bp) + 999999n) / 1000000n
+          : BigInt(d.kind === 'amount' ? d.value_minor : discounts[i].amount_minor) / 100n;
+      if (d.kind === 'open_amount' && units > left)
+        throw new ApiError('DISCOUNT_AMOUNT_INVALID', 400);
+      if (units > left) units = left;
+      left -= units;
+      return {
+        discount_id: d.id,
+        revision: 1,
+        name: d.name,
+        receipt_name: d.receipt_name,
+        kind: d.kind,
+        amount_minor: (units * 100n).toString(),
+      };
+    });
+    const off = q.discounts.reduce((sum, d) => sum + BigInt(d.amount_minor), 0n);
+    q.lines[0].discount_minor = off.toString();
+    q.discount_minor = off.toString();
+    q.total_minor = (BigInt(q.subtotal_minor) - off).toString();
+    return q;
+  };
+  return edge;
+}
+
+test('discounts: the quote parser keeps a discounted quote whole and refuses a broken one', () => {
+  const id = randomUUID();
+  const base = {
+    quote_id: randomUUID(),
+    branch_id: randomUUID(),
+    release_id: randomUUID(),
+    menu_version: 1,
+    service_mode: 'takeaway',
+    channel: 'pos',
+    lines: [
+      {
+        product_id: randomUUID(),
+        variant_id: randomUUID(),
+        name: { ru: 'Пик-обед', kk: 'Пик-обед' },
+        quantity: 2,
+        unit_price_minor: '250000',
+        total_minor: '500000',
+        discount_minor: '50000',
+      },
+    ],
+    currency: 'KZT',
+    subtotal_minor: '500000',
+    discount_minor: '50000',
+    total_minor: '450000',
+    discounts: [
+      {
+        discount_id: id,
+        revision: 2,
+        name: 'Десять процентов',
+        receipt_name: null,
+        kind: 'percent',
+        amount_minor: '50000',
+      },
+    ],
+    created_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 300000).toISOString(),
+  };
+  const parsed = parseQuote(base);
+  assert.equal(parsed.total_minor, '450000');
+  assert.equal(parsed.lines[0].discount_minor, '50000');
+  assert.deepEqual(parsed.discounts, base.discounts);
+  const broken = [
+    { ...base, total_minor: '500000' },
+    { ...base, discounts: undefined },
+    { ...base, discount_minor: '0', total_minor: '500000' },
+    { ...base, lines: [{ ...base.lines[0], discount_minor: '40000' }] },
+    { ...base, lines: [{ ...base.lines[0], discount_minor: '50050' }] },
+    { ...base, discounts: [{ ...base.discounts[0], amount_minor: '40000' }] },
+    { ...base, discounts: [{ ...base.discounts[0], kind: 'gift' }] },
+    { ...base, discounts: [] },
+  ];
+  for (const value of broken) assert.throws(() => parseQuote(value), /INVALID_RESPONSE/);
+  // A quote without discounts is today's quote, nothing added.
+  const { discounts: _d, ...plain } = base;
+  void _d;
+  const undiscounted = parseQuote({
+    ...plain,
+    lines: [{ ...base.lines[0], discount_minor: undefined }],
+    discount_minor: '0',
+    total_minor: '500000',
+  });
+  assert.ok(!('discounts' in undiscounted) && !('discount_minor' in undiscounted.lines[0]));
+});
+
+test('discounts: pos/config lists them only from a schema-2 version; a malformed list is none', () => {
+  const list = [
+    posDiscount('Десять процентов'),
+    posDiscount('FreedomSR', { kind: 'open_amount', percent_bp: null }),
+  ];
+  const config = parsePosConfig(
+    posConfigFor({ register_settings: { ...REGISTER_SETTINGS, discounts: list } }),
+  );
+  assert.deepEqual(config.register_settings.discounts, list);
+  for (const broken of [
+    [{ ...list[0], kind: 'amount' }],
+    [{ ...list[0], schedule: { ...ALWAYS, hours: [{ from: '13:00', to: '12:00' }] } }],
+    [list[0], list[0]],
+    'all',
+  ]) {
+    const parsed = parsePosConfig(
+      posConfigFor({ register_settings: { ...REGISTER_SETTINGS, discounts: broken } }),
+    );
+    assert.equal(parsed.register_settings.version, 3, 'the rest of the version stays');
+    assert.ok(!('discounts' in parsed.register_settings));
+  }
+  assert.ok(
+    !(
+      'discounts' in
+      parsePosConfig(posConfigFor({ register_settings: REGISTER_SETTINGS })).register_settings
+    ),
+  );
+  assert.equal(discountValueLabel(list[0]), '10 %');
+  assert.equal(discountValueLabel({ kind: 'percent', percent_bp: 1250 }), '12,5 %');
+  assert.equal(discountValueLabel({ kind: 'amount', value_minor: '200000' }), '2 000 ₸');
+  assert.equal(discountValueLabel(list[1]), 'сумма кассира');
+  // Almaty time (UTC+5): Friday 04.12.2026 12:30 is inside 12:00-13:00 of Friday only.
+  const lunch = { ...ALWAYS, weekdays: [5], hours: [{ from: '12:00', to: '13:00' }] };
+  assert.equal(discountActiveAt(lunch, new Date('2026-12-04T07:30:00Z')), true);
+  assert.equal(discountActiveAt(lunch, new Date('2026-12-04T08:00:00Z')), false);
+  assert.equal(discountActiveAt(lunch, new Date('2026-12-05T07:30:00Z')), false);
+});
+
+test('discounts: offered by the edge clock and channel; priced by the edge; PIN; a refusal keeps the quote', async () => {
+  // The edge clock is 13 h ahead of this desk: the discount from +12 h already applies there.
+  const edge = discountEdge({ serverTime: new Date(Date.now() + 13 * 3600000).toISOString() });
+  const D = edge.discounts;
+  const model = await saleCashier(edge);
+  await reviewed(model, edge);
+  assert.deepEqual(
+    model.discountsOffered().map((d) => d.name),
+    [D.ten.name, D.pin.name, D.open.name, D.later.name],
+    'not the Glovo one in the hall',
+  );
+  // A desk whose edge clock is its own does not offer the later one yet.
+  const sameClock = discountEdge();
+  const other = await saleCashier(sameClock);
+  await reviewed(other, sameClock);
+  assert.ok(!other.discountsOffered().some((d) => d.name === D.later.name));
+
+  // 10 %: priced again with the choice; the guest hears the new sum (repeat screen).
+  await model.applyDiscounts([{ discount_id: D.ten.id }]);
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(edge.quoteBodies.at(-1).discounts, [{ discount_id: D.ten.id }]);
+  assert.ok(!('approval' in edge.quoteBodies.at(-1)));
+  assert.equal(model.state.quote.total_minor, '629100');
+  assert.equal(model.state.quote.discounts[0].amount_minor, '69900');
+  assert.equal(model.reviewed, false, 'a new sum is repeated to the guest');
+
+  // The PIN discount: nothing is sent without the manager's approval; the quote stays.
+  const before = model.state.quote;
+  const both = [{ discount_id: D.ten.id }, { discount_id: D.pin.id }];
+  assert.equal(model.discountPinNeeded(both), true);
+  await model.applyDiscounts(both);
+  assert.equal(model.state.error.message, 'APPROVAL_REQUIRED');
+  assert.equal(model.state.quote, before, 'the previous quote stays on screen');
+  assert.deepEqual(model.state.discounts, [{ discount_id: D.ten.id }]);
+  await model.requestApproval(MANAGER_PIN, 'discount', model.discountSubjectFor(both));
+  const asked = edge.calls.findLast((c) => c.path === 'staff/approvals');
+  assert.deepEqual(asked.body.subject, {
+    discount_ids: [D.ten.id, D.pin.id].map((x) => x.toLowerCase()).sort(),
+    amount_minor: '699000',
+  });
+  assert.equal(asked.body.action, 'discount');
+  await model.applyDiscounts(both);
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(edge.quoteBodies.at(-1).approval, {
+    approval_id: [...edge.edge.approvals.keys()].at(-1),
+    token: 'c'.repeat(64),
+  });
+  assert.equal(model.state.quote.total_minor, '579100');
+  assert.equal(model.state.approval, null, 'spent by the quote');
+
+  // A refusal of the edge: Russian text, the cart, quote and discounts stay.
+  const priced = model.state.quote;
+  await model.applyDiscounts([
+    { discount_id: D.ten.id },
+    { discount_id: D.open.id, amount_minor: '10000' },
+  ]);
+  assert.equal(saleErrorMessage(model.state.error), 'Эту скидку нельзя сочетать с другими');
+  assert.equal(model.state.quote, priced);
+  assert.equal(model.state.discounts.length, 2);
+  assert.ok(model.state.draft.items.length);
+
+  // Removing them: the next quote carries no discounts at all (as before).
+  await model.applyDiscounts([]);
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.ok(!('discounts' in edge.quoteBodies.at(-1)));
+  assert.equal(model.state.quote.total_minor, '699000');
+  // An unknown id is refused before sending.
+  const sent = edge.quoteBodies.length;
+  await model.applyDiscounts([{ discount_id: randomUUID() }]);
+  assert.equal(model.state.error.message, 'DISCOUNT_UNKNOWN');
+  assert.equal(edge.quoteBodies.length, sent);
+
+  // The sale of a discounted order pays the net total; a new payment starts without them.
+  await model.applyDiscounts([{ discount_id: D.open.id, amount_minor: '99000' }]);
+  assert.equal(model.state.quote.total_minor, '600000');
+  model.confirmReview();
+  await model.sell({ method: 'cash', tendered_minor: '600000' });
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(posted(edge).at(-1).tenders, [{ method: 'cash', amount_minor: '600000' }]);
+  assert.equal(model.state.sale.total_minor, '600000');
+  const ticket = orderTicket(model.state.order, model.state.sale, 'Касса');
+  assert.deepEqual(ticket.totals, [
+    { label: 'Подытог', amount_minor: '699000' },
+    { label: 'Скидка: FreedomSR', amount_minor: '99000', minus: true },
+    { label: 'Итого', amount_minor: '600000' },
+  ]);
+  const rows = ticketRows(parseTicket(ticket));
+  assert.ok(rows.some((r) => r.left === 'Скидка: FreedomSR' && r.right === '−990 ₸'));
+  model.newDraft();
+  await reviewed(model, edge);
+  assert.deepEqual(model.state.discounts, []);
+  assert.ok(!('discounts' in edge.quoteBodies.at(-1)));
+});
+
+test('discounts: the error codes of the edge have Russian cashier texts', () => {
+  const texts = {
+    DISCOUNT_UNKNOWN: 'Этой скидки больше нет - обновите список скидок',
+    DISCOUNT_NOT_APPLICABLE: 'Скидка сейчас не действует для этого заказа',
+    DISCOUNT_MIN_ORDER: 'Сумма заказа меньше минимальной для этой скидки',
+    DISCOUNT_AMOUNT_INVALID: 'Сумма скидки больше суммы блюд, на которые она действует',
+    DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
+  };
+  for (const [code, text] of Object.entries(texts)) {
+    assert.equal(saleErrorMessage(new ApiError(code, 409)), text);
+    assert.ok(!/[\u2013\u2014]/.test(text));
+  }
+});
+
+test('screens: «Скидка» lists what applies now; open amount, PIN, rows with −X ₸ and struck prices', async () => {
+  const edge = discountEdge();
+  const D = edge.discounts;
+  const model = await saleCashier(edge);
+  const { view, said } = screens(model);
+  await reviewed(model, edge);
+  view.setState({ screen: 'pay' });
+  let values = view.values();
+  assert.equal(values.isSalePay, true);
+  assert.equal(values.saleDiscountShown, true);
+  assert.equal(values.saleDiscountButton, true);
+  assert.deepEqual(values.saleDiscountRows, []);
+  await values.saleDiscountOpen();
+  values = view.values();
+  assert.equal(values.saleDiscountListOpen, true);
+  assert.deepEqual(
+    values.saleDiscountItems.map((d) => [d.name, d.value, d.note]),
+    [
+      ['Десять процентов', '10 %', 'на весь заказ'],
+      ['Пятьсот с PIN', '500 ₸', 'на весь заказ · PIN начальника смены'],
+      ['FreedomSR', 'сумма кассира', 'на весь заказ · только одна'],
+    ],
+  );
+  // The open amount: the amount entry first, then the new quote.
+  await values.saleDiscountItems[2].pick();
+  values = view.values();
+  assert.equal(values.saleEntryOpen, true);
+  assert.equal(values.saleEntryTitle, 'Сумма скидки, ₸');
+  await tap(values.saleEntryKeys, ['9', '9', '0']);
+  await view.values().saleEntrySave();
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(edge.quoteBodies.at(-1).discounts, [
+    { discount_id: D.open.id, amount_minor: '99000' },
+  ]);
+  // The guest hears the new sum: the repeat screen with the struck price and the discount row.
+  values = view.values();
+  assert.equal(values.isSaleReview, true);
+  assert.equal(values.saleReviewTotal, '6 000 ₸');
+  assert.deepEqual(
+    values.saleReviewLines.map((l) => [l.was, l.total]),
+    [['6 990 ₸', '6 000 ₸']],
+  );
+  assert.deepEqual(
+    values.saleDiscountRows.map((r) => [r.label, r.amount]),
+    [['Скидка «FreedomSR»', '−990 ₸']],
+  );
+  await values.saleReviewConfirm();
+  values = view.values();
+  assert.equal(values.isSalePay, true);
+  assert.deepEqual(
+    values.saleDiscountRows.map((r) => [r.label, r.amount]),
+    [['Скидка «FreedomSR»', '−990 ₸']],
+  );
+  assert.deepEqual(
+    values.salePayLines.map((l) => [l.name, l.was, l.total]),
+    [['Комбо на двоих', '6 990 ₸', '6 000 ₸']],
+  );
+  // ✕ removes it: a new quote without discounts.
+  await values.saleDiscountRows[0].remove();
+  assert.equal(model.state.quote.total_minor, '699000');
+  assert.ok(!('discounts' in edge.quoteBodies.at(-1)));
+  await view.values().saleReviewConfirm();
+
+  // The PIN discount opens the manager PIN; a wrong PIN keeps the modal, the right one prices.
+  await view.values().saleDiscountOpen();
+  await view.values().saleDiscountItems[1].pick();
+  values = view.values();
+  assert.equal(values.saleApprovalOpen, true);
+  assert.equal(values.saleApprovalSub, 'Скидка «Пятьсот с PIN»');
+  await tap(values.saleApprovalKeys, ['9', '9', '9', '9']);
+  values = view.values();
+  assert.equal(values.saleApprovalOpen, true);
+  assert.equal(values.saleApprovalError, 'Неверный PIN или нет прав начальника смены');
+  await tap(values.saleApprovalKeys, MANAGER_PIN.split(''));
+  values = view.values();
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.ok(!values.saleApprovalOpen);
+  assert.equal(model.state.quote.total_minor, '649000');
+  assert.deepEqual(
+    values.saleDiscountRows.map((r) => r.amount),
+    ['−500 ₸'],
+  );
+  for (const text of texts(values)) assert.ok(!/[\u2013\u2014]/.test(text), text);
+  assert.deepEqual(said, []);
+});
+
+test('screens: no «Скидка» without discounts in pos/config; the guest screen shows each discount', async () => {
+  const edge = saleEdge();
+  const model = await saleCashier(edge);
+  const { view } = screens(model);
+  await reviewed(model, edge);
+  view.setState({ screen: 'pay' });
+  const values = view.values();
+  assert.equal(values.saleDiscountShown, false);
+  assert.equal(values.saleDiscountButton, false);
+  // The guest's screen: a discount row per discount and the total after them.
+  const view2 = validateCustomerView({
+    kind: 'pay',
+    mode: 'take',
+    total_minor: '600000',
+    lines: [{ name: 'Комбо', qty: 1, sum_minor: '699000' }],
+    discounts: [{ name: 'FreedomSR', amount_minor: '99000' }],
+  });
+  assert.deepEqual(view2.discounts, [{ name: 'FreedomSR', amount_minor: '99000' }]);
+  for (const bad of [[], [{ name: 'x' }], new Array(6).fill({ name: 'x', amount_minor: '100' })])
+    assert.throws(
+      () =>
+        validateCustomerView({
+          kind: 'order',
+          total_minor: '1',
+          lines: [],
+          discounts: bad,
+        }),
+      /INVALID_CUSTOMER_VIEW/,
+    );
+  assert.throws(() =>
+    validateCustomerView({ kind: 'done', number: '1', total_minor: '1', discounts: [] }),
+  );
+  // Row helpers of the cart.
+  assert.deepEqual(lineSums({ total_minor: '100000' }), { was: false, total: '1 000 ₸' });
+  assert.deepEqual(lineSums({ total_minor: '100000', discount_minor: '30000' }), {
+    was: '1 000 ₸',
+    total: '700 ₸',
+  });
+  assert.deepEqual(discountRows(null), []);
 });

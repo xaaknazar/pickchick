@@ -2236,3 +2236,42 @@ button:focus-visible {
     padding: 0 8px;
   }
 }
+/* «Скидки на кассе» (edge 032): discount rows, struck-through prices, the «Скидка» list. */
+.sale-was {
+  color: var(--n600);
+  font-weight: 400;
+  margin-right: 6px;
+}
+.sale-discount-line {
+  color: var(--green);
+}
+.sale-discounts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.sale-discount-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+}
+.sale-discount-remove {
+  margin-left: 10px;
+  padding: 0 8px;
+  color: var(--red);
+  cursor: pointer;
+}
+.sale-discount-button {
+  align-self: flex-start;
+  min-width: 140px;
+}
+.sale-discount-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 50vh;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}

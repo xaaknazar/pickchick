@@ -54,6 +54,15 @@ function drawLines(view, previous) {
       row.append(name, el('b', 'line-sum', money(line.sum_minor)));
       return row;
     }),
+    // Discounts (edge 032): «Жеңілдік · Скидка» rows under the dishes, each «−X ₸».
+    ...(view.discounts ?? []).map((d) => {
+      const row = el('li', 'line discount');
+      row.append(el('span', 'qty', ''));
+      const name = el('div', 'name');
+      name.append(el('strong', '', 'Жеңілдік · Скидка'), el('small', '', d.name));
+      row.append(name, el('b', 'line-sum', '−' + money(d.amount_minor)));
+      return row;
+    }),
   );
   const last = lines.querySelector('.fresh') ?? lines.lastElementChild;
   last?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

@@ -243,7 +243,19 @@ export function orderTicket(
         .slice(0, 30)
         .map((m) => m.name.ru + (m.quantity > 1 ? ` × ${m.quantity}` : '')),
     })),
-    totals: [{ label: 'Итого', amount_minor: sale.total_minor }],
+    // «Скидки на кассе» (edge 032): the subtotal, «Скидка: <название в чеке> −X» per discount,
+    // then the total. An order without discounts prints exactly as before.
+    totals: order.snapshot.discounts?.length
+      ? [
+          { label: 'Подытог', amount_minor: order.snapshot.subtotal_minor },
+          ...order.snapshot.discounts.map((d) => ({
+            label: ('Скидка: ' + (d.receipt_name ?? d.name)).slice(0, 60),
+            amount_minor: d.amount_minor,
+            minus: true,
+          })),
+          { label: 'Итого', amount_minor: sale.total_minor },
+        ]
+      : [{ label: 'Итого', amount_minor: sale.total_minor }],
     tenders: sale.tenders.map((t) => ({
       method: t.method,
       label: nameOf(t.method),

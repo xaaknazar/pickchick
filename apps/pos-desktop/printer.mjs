@@ -208,8 +208,14 @@ export function parseTicket(value) {
       };
     }),
     totals: list(value.totals, 20, 1).map((total) => {
-      keys(total, ['label', 'amount_minor']);
-      return { label: text(total.label, 60), amount_minor: money(total.amount_minor) };
+      // «Скидки на кассе» (edge 032): a discount row of an order ticket is printed «−X ₸».
+      keys(total, ['label', 'amount_minor'], ['minus']);
+      if (total.minus !== undefined && total.minus !== true) throw new Error('INVALID_TICKET');
+      return {
+        label: text(total.label, 60),
+        amount_minor: money(total.amount_minor),
+        ...(total.minus ? { minus: true } : {}),
+      };
     }),
     tenders: list(value.tenders ?? [], 10).map((tender) => {
       if (items) {
@@ -502,8 +508,8 @@ export function ticketRows(ticket) {
   const totals = ticket.totals.map((t) => ({
     type: 'pair',
     left: t.label,
-    right: tenge(t.amount_minor),
-    bold: itemKind(ticket.kind),
+    right: (t.minus ? '−' : '') + tenge(t.amount_minor),
+    bold: itemKind(ticket.kind) && !t.minus,
   }));
   if (itemKind(ticket.kind)) {
     for (const line of ticket.lines) {
