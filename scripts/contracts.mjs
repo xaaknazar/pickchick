@@ -1686,7 +1686,7 @@ openapi.paths['/v1/admin/backoffice/branches/{branchId}/ops/sales'] = { get: boS
 // section 2, CR bo-ui-9 section 3; added by integration). Each answers only while its flag is on
 // (pos-day and orders: BACKOFFICE_POS_DAY_ENABLED; menu-links: stock v2 on cloud075 with the P1
 // grants; consumption: BACKOFFICE_STOCK_AUTOCONSUME_ENABLED; manager-shifts, staff-roster,
-// discounts: their own flags), otherwise 404 like an unknown view. The query keys of each view are
+// discounts: their own flags; cash-shifts: with pos-day), otherwise 404 like an unknown view. The query keys of each view are
 // exactly the allowlist of the cabinet proxy (apps/backoffice/server.mjs) and the gateway
 // (infra/public-staging/gateway.Caddyfile); ops/stock and ops/sales keep their own paths above.
 const boP1View = boOperation('readBackofficeOperationsView', 'BackofficeResult');
@@ -1706,6 +1706,7 @@ boP1View.parameters.push({
       'manager-shifts',
       'staff-roster',
       'discounts',
+      'cash-shifts',
     ],
   },
 });

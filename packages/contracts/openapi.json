@@ -16762,7 +16762,8 @@
                 "consumption",
                 "manager-shifts",
                 "staff-roster",
-                "discounts"
+                "discounts",
+                "cash-shifts"
               ]
             }
           }
