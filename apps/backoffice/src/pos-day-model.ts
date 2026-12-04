@@ -1,14 +1,16 @@
 import { ApiError } from './api.js';
 import {
   REFUND_KIND_LABELS,
-  REFUND_REASON_LABELS,
   SALES_CHANNEL_LABELS,
-  SALES_METHOD_LABELS,
   almatyTime,
   csvTenge,
   csvTextCell,
   dayLabel,
   money,
+  parseRegisterLabels,
+  salesMethodLabel,
+  salesRefundReasonLabel,
+  type RegisterLabels,
 } from './sales-report-model.js';
 
 /**
@@ -41,6 +43,7 @@ export type PosDay = {
   sales: Data[];
   fiscal_summary: Data | null;
   staff: Record<string, PosStaff>;
+  register_labels: RegisterLabels;
   truncated: { sales: boolean; earlier_sales: boolean };
   limits: { sales: number; earlier_sales: number };
 };
@@ -81,6 +84,7 @@ export function posDay(value: unknown, branch: string): PosDay {
   if (typeof truncated['sales'] !== 'boolean' || typeof truncated['earlier_sales'] !== 'boolean')
     throw new ApiError('INVALID_RESPONSE');
   const staff = object(o['staff']);
+  const registerLabels = parseRegisterLabels(o['register_labels']);
   const day = {
     ...o,
     terminals: list(o['terminals']),
@@ -91,6 +95,7 @@ export function posDay(value: unknown, branch: string): PosDay {
     totals: o['totals'] === null ? null : object(o['totals']),
     fiscal_summary: o['fiscal_summary'] === null ? null : object(o['fiscal_summary']),
     staff,
+    register_labels: registerLabels,
   } as PosDay;
   for (const row of [...day.channels, ...day.methods, ...day.sales]) minorFields(row);
   if (day.totals) minorFields(day.totals);
@@ -148,10 +153,12 @@ export const REVENUE_KIND_LABELS: Readonly<Record<string, string>> = Object.free
 });
 export const label = (map: Readonly<Record<string, string>>, code: unknown) =>
   map[String(code)] ?? String(code ?? '-');
-export const methodLabel = (code: unknown) => label(SALES_METHOD_LABELS, code);
+export const methodLabel = (code: unknown, labels?: RegisterLabels | null) =>
+  salesMethodLabel(code, labels);
 export const channelLabel = (code: unknown) => label(SALES_CHANNEL_LABELS, code);
 export const refundKindLabel = (code: unknown) => label(REFUND_KIND_LABELS, code);
-export const refundReasonLabel = (code: unknown) => label(REFUND_REASON_LABELS, code);
+export const refundReasonLabel = (code: unknown, labels?: RegisterLabels | null) =>
+  salesRefundReasonLabel(code, labels);
 const short = (v: unknown) => (typeof v === 'string' ? v.slice(0, 8) : '-');
 
 /** «Касса 2» by the server's order; an unknown desk shows its short code. */
@@ -180,9 +187,9 @@ export function webkassaText(sale: Data) {
   if (receipt['state'] === 'recorded') return String(receipt['receipt_number']);
   return receipt['state'] === 'pending' ? 'не оформлен' : 'не нужен';
 }
-export const tendersText = (sale: Data) =>
+export const tendersText = (sale: Data, labels?: RegisterLabels | null) =>
   (sale['tenders'] as Data[])
-    .map((t) => `${methodLabel(t['method'])} ${money(t['amount_minor'])}`)
+    .map((t) => `${methodLabel(t['method'], labels)} ${money(t['amount_minor'])}`)
     .join(', ');
 export const saleStateText = (sale: Data) =>
   sale['state'] === 'voided'
@@ -316,8 +323,8 @@ export function zCsv(day: PosDay): string[][] {
       'Kaspi терминал разница, ₸',
       'Чеки Webkassa не оформлены',
       ...POS_DAY_METHODS.flatMap((m) => [
-        `${methodLabel(m)}: продажи, ₸`,
-        `${methodLabel(m)}: возвраты, ₸`,
+        csvTextCell(`${methodLabel(m, day.register_labels)}: продажи, ₸`),
+        csvTextCell(`${methodLabel(m, day.register_labels)}: возвраты, ₸`),
       ]),
     ],
     ...day.shifts.map((s) => {
@@ -364,7 +371,10 @@ const payments = (n: number) =>
  */
 export type MethodLine = { label: string; parts: string[] };
 export const methodLineText = (line: MethodLine) => `${line.label}: ${line.parts.join(', ')}`;
-export function methodLines(methods: Data[]): { lines: MethodLine[]; idle: string | null } {
+export function methodLines(
+  methods: Data[],
+  labels?: RegisterLabels | null,
+): { lines: MethodLine[]; idle: string | null } {
   const big = (v: unknown) => BigInt(String(v ?? '0'));
   const used = methods.filter(
     (m) =>
@@ -374,7 +384,7 @@ export function methodLines(methods: Data[]): { lines: MethodLine[]; idle: strin
     const n = Number(m['count'] ?? 0);
     const refunds = big(m['refunds_minor']);
     return {
-      label: methodLabel(m['method']),
+      label: methodLabel(m['method'], labels),
       parts: [
         `${n} ${payments(n)}`,
         money(m['sales_minor']),
@@ -387,7 +397,9 @@ export function methodLines(methods: Data[]): { lines: MethodLine[]; idle: strin
       ],
     };
   });
-  const idle = methods.filter((m) => !used.includes(m)).map((m) => methodLabel(m['method']));
+  const idle = methods
+    .filter((m) => !used.includes(m))
+    .map((m) => methodLabel(m['method'], labels));
   return { lines, idle: idle.length ? `Без оплат: ${idle.join(', ')}.` : null };
 }
 /**
@@ -435,9 +447,14 @@ export function receiptsCsv(day: PosDay, sales: Data[] = day.sales): string[][] 
       csvTextCell(s['external_order_ref'] ?? ''),
       label(REVENUE_KIND_LABELS, s['revenue_kind']),
       csvTenge(s['total_minor']),
-      (s['tenders'] as Data[])
-        .map((t) => `${methodLabel(t['method'])} ${csvTenge(t['amount_minor'])}`)
-        .join(', '),
+      csvTextCell(
+        (s['tenders'] as Data[])
+          .map(
+            (t) =>
+              `${methodLabel(t['method'], day.register_labels)} ${csvTenge(t['amount_minor'])}`,
+          )
+          .join(', '),
+      ),
       s['cash_tendered_minor'] === null ? '' : csvTenge(s['cash_tendered_minor']),
       s['change_minor'] === null ? '' : csvTenge(s['change_minor']),
       saleStateText(s),

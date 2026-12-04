@@ -1,7 +1,7 @@
 import { InventoryView, inventoryEditor } from './inventory.js';
 import { KitchenSpeedView, SalesReportView } from './sales-report.js';
 import { PosDayView, PosHomeView, receiptDetails } from './pos-day.js';
-import { almatyTime, csvTenge } from './sales-report-model.js';
+import { almatyTime, csvTenge, parseRegisterLabels } from './sales-report-model.js';
 import {
   deskLabel,
   ordersTotalsText,
@@ -3150,6 +3150,7 @@ export class OperationsView {
               {
                 terminals: terminal ? [terminal] : (this.model.data?.pos_terminals ?? []),
                 staff: (data['pos_staff'] as Snapshot['pos_staff']) ?? {},
+                register_labels: parseRegisterLabels(data['pos_register_labels']),
               },
               sale as Data,
             ),

@@ -594,3 +594,68 @@ export function removalWritesOff(
   if (writeoff === null || reasons.length === 0) return true;
   return reasons.some((code) => writeoff.get(code) ?? true);
 }
+
+export type RegisterSettingsLabels = {
+  payment_types: Record<string, string>;
+  removal_reasons: Record<string, string>;
+};
+
+/**
+ * Pure merge of payment type and removal reason names across applied versions of a branch
+ * (oldest to newest): the newest applied version wins for active names while earlier versions
+ * keep names for historical custom removal reasons so past voids/refunds never fall back to codes.
+ */
+export function mergeRegisterSettingsLabels(
+  versions: readonly {
+    payment_types?: readonly { code?: unknown; name?: unknown }[] | null;
+    removal_reasons?: readonly { code?: unknown; name?: unknown }[] | null;
+  }[],
+): RegisterSettingsLabels {
+  const payment_types: Record<string, string> = {};
+  const removal_reasons: Record<string, string> = {};
+  for (const v of versions) {
+    for (const p of v.payment_types ?? []) {
+      if (typeof p.code === 'string' && typeof p.name === 'string' && p.name.trim())
+        payment_types[p.code] = p.name.trim();
+    }
+    for (const r of v.removal_reasons ?? []) {
+      if (typeof r.code === 'string' && typeof r.name === 'string' && r.name.trim())
+        removal_reasons[r.code] = r.name.trim();
+    }
+  }
+  return { payment_types, removal_reasons };
+}
+
+/**
+ * Display names from cloud 092 (`bo_register_settings`) for backoffice reports (`sales-report.ts`,
+ * `pos-day.ts`): merges every APPLIED version of `branch` (receipt result='applied') oldest to
+ * newest. Returns empty maps when 092 is not installed, not readable by this role, or no version
+ * has been applied on the point yet (published/rejected versions are never treated as applied).
+ */
+export async function appliedRegisterLabels(
+  db: Db,
+  branch: string,
+): Promise<RegisterSettingsLabels> {
+  if (
+    !(await privileges(db, [
+      ['bo_register_settings', 'SELECT'],
+      ['bo_register_settings_receipts', 'SELECT'],
+    ]))
+  )
+    return { payment_types: {}, removal_reasons: {} };
+  const rows = (
+    await db.query<{
+      payment_types: { code: string; name: string }[] | null;
+      removal_reasons: { code: string; name: string }[] | null;
+    }>(
+      `SELECT s.payload->'payment_types' payment_types,
+              s.payload->'removal_reasons' removal_reasons
+       FROM bo_register_settings_receipts r
+       JOIN bo_register_settings s ON s.id=r.settings_id AND s.branch_id=r.branch_id
+       WHERE r.branch_id=$1 AND r.result='applied'
+       ORDER BY r.version ASC`,
+      [branch],
+    )
+  ).rows;
+  return mergeRegisterSettingsLabels(rows);
+}
