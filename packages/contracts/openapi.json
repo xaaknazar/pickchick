@@ -2773,14 +2773,7 @@
                               },
                               "reason_code": {
                                 "type": "string",
-                                "enum": [
-                                  "guest_changed_mind",
-                                  "wrong_order",
-                                  "quality",
-                                  "aggregator_cancelled",
-                                  "cashier_error",
-                                  "other"
-                                ]
+                                "pattern": "^[a-z][a-z0-9_]{1,47}$"
                               },
                               "approved_by_staff_id": {
                                 "type": "string",
@@ -3871,14 +3864,7 @@
                           },
                           "reason_code": {
                             "type": "string",
-                            "enum": [
-                              "guest_changed_mind",
-                              "wrong_order",
-                              "quality",
-                              "aggregator_cancelled",
-                              "cashier_error",
-                              "other"
-                            ]
+                            "pattern": "^[a-z][a-z0-9_]{1,47}$"
                           },
                           "approved_by_staff_id": {
                             "type": "string",
@@ -4384,14 +4370,7 @@
                   },
                   "reason_code": {
                     "type": "string",
-                    "enum": [
-                      "guest_changed_mind",
-                      "wrong_order",
-                      "quality",
-                      "aggregator_cancelled",
-                      "cashier_error",
-                      "other"
-                    ]
+                    "pattern": "^[a-z][a-z0-9_]{1,47}$"
                   },
                   "reason": {
                     "type": "string",
@@ -4994,14 +4973,7 @@
                               },
                               "reason_code": {
                                 "type": "string",
-                                "enum": [
-                                  "guest_changed_mind",
-                                  "wrong_order",
-                                  "quality",
-                                  "aggregator_cancelled",
-                                  "cashier_error",
-                                  "other"
-                                ]
+                                "pattern": "^[a-z][a-z0-9_]{1,47}$"
                               },
                               "approved_by_staff_id": {
                                 "type": "string",
@@ -5299,14 +5271,7 @@
                   },
                   "reason_code": {
                     "type": "string",
-                    "enum": [
-                      "guest_changed_mind",
-                      "wrong_order",
-                      "quality",
-                      "aggregator_cancelled",
-                      "cashier_error",
-                      "other"
-                    ]
+                    "pattern": "^[a-z][a-z0-9_]{1,47}$"
                   },
                   "reason": {
                     "type": "string",
@@ -5516,14 +5481,7 @@
                           },
                           "reason_code": {
                             "type": "string",
-                            "enum": [
-                              "guest_changed_mind",
-                              "wrong_order",
-                              "quality",
-                              "aggregator_cancelled",
-                              "cashier_error",
-                              "other"
-                            ]
+                            "pattern": "^[a-z][a-z0-9_]{1,47}$"
                           },
                           "approved_by_staff_id": {
                             "type": "string",
@@ -15191,6 +15149,194 @@
           },
           "404": {
             "description": "Disabled, or plan outside the device branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, checksum or verdict conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds HTTP limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/edge/register-settings/pull": {
+      "post": {
+        "operationId": "pullRegisterSettings",
+        "description": "Records the register settings version the authenticated edge serves, then returns the newest version of its branch unless the edge already answered for it (null otherwise). Repeated delivery is expected. Disabled by default (BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED), private transport only; not routed by the public gateway.",
+        "security": [
+          {
+            "deviceBearer": [],
+            "deviceId": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterSettingsPullRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterSettingsPullResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Disabled, or version outside the device branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, checksum or verdict conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds HTTP limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/edge/register-settings/receipt": {
+      "post": {
+        "operationId": "recordRegisterSettingsReceipt",
+        "description": "Edge verdict after its durable local commit: applied, or rejected with a reason while the previous version stays active. Version and checksum must match; an identical repeat returns the same answer, a different verdict for the same version conflicts. Disabled by default (BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED), private transport only; not routed by the public gateway.",
+        "security": [
+          {
+            "deviceBearer": [],
+            "deviceId": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterSettingsReceipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterSettingsReceiptResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Disabled, or version outside the device branch",
             "content": {
               "application/json": {
                 "schema": {
@@ -37379,14 +37525,7 @@
                         },
                         "reason_code": {
                           "type": "string",
-                          "enum": [
-                            "guest_changed_mind",
-                            "wrong_order",
-                            "quality",
-                            "aggregator_cancelled",
-                            "cashier_error",
-                            "other"
-                          ]
+                          "pattern": "^[a-z][a-z0-9_]{1,47}$"
                         },
                         "reason": {
                           "type": "string",
@@ -37542,14 +37681,7 @@
                         },
                         "reason_code": {
                           "type": "string",
-                          "enum": [
-                            "guest_changed_mind",
-                            "wrong_order",
-                            "quality",
-                            "aggregator_cancelled",
-                            "cashier_error",
-                            "other"
-                          ]
+                          "pattern": "^[a-z][a-z0-9_]{1,47}$"
                         },
                         "reason": {
                           "type": "string",
@@ -38462,6 +38594,321 @@
         },
         "required": [
           "plan_id",
+          "recorded"
+        ],
+        "additionalProperties": false
+      },
+      "RegisterSettingsPullRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "settings_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "settings_id",
+                  "version"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "additionalProperties": false
+      },
+      "RegisterSettingsPullResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "delivery": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "settings": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "number",
+                        "const": 1
+                      },
+                      "settings_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "branch_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "published_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "payment_types": {
+                        "minItems": 8,
+                        "maxItems": 8,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "cash",
+                                "kaspi_terminal",
+                                "aggregator_yandex_eda",
+                                "aggregator_glovo",
+                                "staff_meal",
+                                "marketing",
+                                "kaspi_manual",
+                                "chocofood"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "fiscal_policy": {
+                              "type": "string",
+                              "enum": [
+                                "manual_webkassa",
+                                "not_required"
+                              ]
+                            },
+                            "sort": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 999
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "name",
+                            "enabled",
+                            "fiscal_policy",
+                            "sort"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "removal_reasons": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]{1,47}$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60
+                            },
+                            "writeoff": {
+                              "type": "boolean"
+                            },
+                            "active": {
+                              "type": "boolean"
+                            },
+                            "sort": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 999
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "name",
+                            "writeoff",
+                            "active",
+                            "sort"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "cash_types": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]{1,47}$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60
+                            },
+                            "direction": {
+                              "type": "string",
+                              "enum": [
+                                "in",
+                                "out"
+                              ]
+                            },
+                            "account": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 100
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "active": {
+                              "type": "boolean"
+                            },
+                            "sort": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 999
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "name",
+                            "direction",
+                            "account",
+                            "active",
+                            "sort"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "settings_id",
+                      "branch_id",
+                      "version",
+                      "published_at",
+                      "payment_types",
+                      "removal_reasons",
+                      "cash_types"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "checksum": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "settings",
+                  "checksum"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "delivery"
+        ],
+        "additionalProperties": false
+      },
+      "RegisterSettingsReceipt": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "settings_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "branch_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "checksum": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "rejected"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          }
+        },
+        "required": [
+          "settings_id",
+          "branch_id",
+          "version",
+          "checksum",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "RegisterSettingsReceiptResult": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "settings_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "recorded": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "settings_id",
           "recorded"
         ],
         "additionalProperties": false
