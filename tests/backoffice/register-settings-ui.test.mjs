@@ -454,6 +454,15 @@ test('«Справочники кассы»: the delivery line and the answer of
   assert.match(rejectReasonText('INVALID_SETTINGS'), /не принял/);
   assert.match(rejectReasonText('FUTURE_REASON'), /FUTURE_REASON/);
   assert.match(status({}, { state: 'none' }).title, /на кассу ещё не отправлялась/);
+  // The server says 'published' also while delivery is off: then nobody will pull it.
+  assert.match(
+    status({ delivery_enabled: false }, { state: 'published' }).title,
+    /на кассу ещё не отправлялась/,
+  );
+  assert.match(
+    status({ delivery_enabled: true }, { state: 'published' }).title,
+    /ждём сервер точки/,
+  );
   assert.match(status({}, { state: 'published', applied_version: 4 }).detail, /действует версия 4/);
   for (const s of [starter, applied, rejected])
     for (const t of [s.title, s.detail]) {

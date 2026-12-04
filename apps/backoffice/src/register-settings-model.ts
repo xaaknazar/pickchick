@@ -161,6 +161,8 @@ export type RegisterSettingsView = {
   starter: boolean;
   payload: RegisterPayload;
   delivery: Delivery;
+  /** BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED on the server; absent from older servers. */
+  delivery_enabled?: boolean;
   can_edit: boolean;
 };
 
@@ -275,6 +277,9 @@ export function registerSettingsView(value: unknown, branch: string): RegisterSe
       applied_version: (d.applied_version as number | null | undefined) ?? null,
     },
     can_edit: value.can_edit,
+    ...(typeof value.delivery_enabled === 'boolean'
+      ? { delivery_enabled: value.delivery_enabled }
+      : {}),
   };
 }
 
@@ -703,7 +708,10 @@ export function registerStatus(v: RegisterSettingsView, now = new Date()): Regis
     d.applied_version !== null && d.applied_version !== n
       ? ` На кассе сейчас действует версия ${d.applied_version}.`
       : '';
-  switch (d.state) {
+  // The server answers 'published' for a version the point has not pulled yet, also while the
+  // delivery flag is off: then nothing will pull it until the flag is on.
+  const state = d.state === 'published' && v.delivery_enabled === false ? 'none' : d.state;
+  switch (state) {
     case 'published':
       return {
         tone: 'wait',
