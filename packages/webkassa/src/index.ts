@@ -542,8 +542,8 @@ export function returnBasisFromPrintForm(
 }
 
 /**
- * Receipt lines whose sum is `amountMinor` (a partial refund): the lines of the sale, a discount
- * taken off the largest lines first. Throws when the amount is above the lines or cannot fit.
+ * Receipt lines whose sum is `amountMinor` (a partial refund): the lines of the sale (net of their
+ * own discounts), a discount taken off the largest lines first. Throws when the amount is above the lines or cannot fit.
  */
 export function fitFiscalLines(lines: readonly FiscalLine[], amountMinor: bigint): FiscalLine[] {
   const result = lines.map((l) => ({ ...l }));
@@ -554,7 +554,9 @@ export function fitFiscalLines(lines: readonly FiscalLine[], amountMinor: bigint
   let extra = sum - amountMinor;
   for (const line of [...result].sort((a, b) => (total(a) > total(b) ? -1 : 1))) {
     if (!extra) break;
+    // A line keeps at least 1 tiyn; a line a discount took whole (0) has no room at all.
     const room = total(line) - 1n;
+    if (room <= 0n) continue;
     const take = room < extra ? room : extra;
     line.discountMinor += take;
     extra -= take;

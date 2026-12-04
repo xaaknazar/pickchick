@@ -523,7 +523,7 @@ test('payment method policy and Russian error texts follow contracts section 00'
   assert.equal(POS_PAYMENT_METHOD_POLICY.chocofood.confirmation, 'aggregator_attested');
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.chocofood.channels, ['hall']);
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_glovo.channels, ['glovo']);
-  assert.equal(PosErrorCodeSchema.options.length, 20);
+  assert.equal(PosErrorCodeSchema.options.length, 25);
   for (const code of PosErrorCodeSchema.options) {
     const text = posErrorTextRu(code);
     assert.match(text, /[А-Яа-яЁё]/);

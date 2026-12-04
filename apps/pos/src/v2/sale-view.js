@@ -11,6 +11,9 @@ import {
   PAYMENT_METHOD_NAMES,
   paymentName,
   paymentOrder,
+  discountValueLabel,
+  discountReceiptName,
+  DISCOUNTS_PER_ORDER,
 } from '../types.js';
 import { saleErrorMessage } from '../api.js';
 import {
@@ -20,6 +23,26 @@ import {
   saleContext,
   terminalActive,
 } from '../model.js';
+
+/**
+ * «Скидки на кассе» (edge 032): rows of the discounts the edge applied to a quote, for the cart
+ * of the repeat and pay screens, the guest's screen and the order ticket. `−X ₸` each.
+ */
+export function discountRows(q) {
+  return (q?.discounts ?? []).map((d) => ({
+    id: d.discount_id,
+    label: `Скидка «${discountReceiptName(d)}»`,
+    amount: '−' + money(d.amount_minor),
+    amount_minor: d.amount_minor,
+  }));
+}
+/** A quote line on the cart: the net sum, and the struck-through price when discounted. */
+export function lineSums(l) {
+  const discount = BigInt(l.discount_minor ?? '0');
+  return discount > 0n
+    ? { was: money(l.total_minor), total: money((BigInt(l.total_minor) - discount).toString()) }
+    : { was: false, total: money(l.total_minor) };
+}
 
 const TILES = [
   ['cash', 'НАЛИЧНЫЕ', '₸', 'var(--green)'],
@@ -93,6 +116,15 @@ const ENTRIES = {
     max: 40,
     sub: 'Номер пробитого чека из кабинета Webkassa, до 40 знаков.',
   },
+  // «Скидка» with the amount the cashier types (edge 032, open_amount).
+  discountAmount: {
+    title: 'Сумма скидки, ₸',
+    keys: '1234567890'.split(''),
+    max: 7,
+    min: 1,
+    error: 'DISCOUNT_AMOUNT_REQUIRED',
+    sub: 'Целые тенге, не больше суммы блюд, на которые действует скидка.',
+  },
   // Part B screens (ops-view.js) pass their own save handler.
   opsReason: {
     title: 'Причина',
@@ -143,6 +175,8 @@ const blank = () => ({
   pinSub: null,
   pinRun: null,
   pinError: '',
+  // «Скидка»: the list of discounts that apply now is open.
+  discountsOpen: false,
 });
 
 export class SaleView {
@@ -614,8 +648,9 @@ export class SaleView {
         mods: (l.modifiers ?? [])
           .map((x) => ((x.quantity ?? 1) > 1 ? x.quantity + ' × ' : '') + x.name.ru)
           .join(' · '),
-        total: money(l.total_minor),
+        ...lineSums(l),
       })),
+      saleDiscountRows: discountRows(q),
       saleReviewBack: g(() => this.setState({ screen: null })),
       saleReviewConfirm: g(() => this.confirmReview()),
       salePayBack: g(() => {
@@ -626,9 +661,87 @@ export class SaleView {
     };
     if (values.isSalePay) Object.assign(values, this.payValues());
     if (doneShown) Object.assign(values, this.doneValues());
+    if (s.discountsOpen && values.isSalePay) Object.assign(values, this.discountListValues());
     if (s.approvalOpen) Object.assign(values, this.approvalValues());
     if (s.entry) Object.assign(values, this.entryValues());
     return values;
+  }
+  // ---- «Скидка» (edge 032) -------------------------------------------------------------------
+  /** The discounts of the quote on screen, as the cashier chose them. */
+  get chosenDiscounts() {
+    return this.model.state.discounts ?? [];
+  }
+  /**
+   * Prices the order with `choices`: the manager PIN first when one of them needs it (the edge
+   * spends it on the new quote), then the new quote. The list closes once it is priced.
+   */
+  async priceWith(choices, sub) {
+    const m = this.model;
+    if (!m.discountPinNeeded(choices)) {
+      await m.applyDiscounts(choices);
+      if (!m.state.error) this.setState({ discountsOpen: false });
+      return;
+    }
+    this.askPin({
+      sub,
+      run: async (pin) => {
+        await m.requestApproval(pin, 'discount', m.discountSubjectFor(choices));
+        if (!m.approvalFor('discount', m.discountSubjectFor(choices))) return false;
+        await m.applyDiscounts(choices);
+        if (m.state.error) return false;
+        this.setState({ discountsOpen: false });
+        return true;
+      },
+    });
+  }
+  /** One discount from the list: an open amount asks the cashier's amount first. */
+  chooseDiscount(d) {
+    const chosen = this.chosenDiscounts;
+    if (chosen.some((c) => c.discount_id === d.id)) return;
+    if (chosen.length >= DISCOUNTS_PER_ORDER) {
+      this.say(saleErrorMessage(new Error('DISCOUNT_LIMIT')));
+      return;
+    }
+    const add = (choice) => this.priceWith([...chosen, choice], `Скидка «${d.name}»`);
+    if (d.kind !== 'open_amount') return add({ discount_id: d.id });
+    this.askText('discountAmount', '', async (text) => {
+      if (!/^[1-9][0-9]{0,6}$/.test(text)) {
+        this.say(saleErrorMessage(new Error('DISCOUNT_AMOUNT_REQUIRED')));
+        return;
+      }
+      await add({ discount_id: d.id, amount_minor: text + '00' });
+    });
+  }
+  /** «✕» on a discount row: the order is priced again without it. */
+  removeDiscount(id) {
+    const rest = this.chosenDiscounts.filter((c) => c.discount_id !== id);
+    return this.priceWith(rest, 'Скидки заказа');
+  }
+  discountListValues() {
+    const m = this.model,
+      g = this.guard,
+      chosen = new Set(this.chosenDiscounts.map((c) => c.discount_id.toLowerCase())),
+      offered = m.discountsOffered();
+    return {
+      saleDiscountListOpen: true,
+      saleDiscountEmpty: offered.length === 0,
+      saleDiscountItems: offered.map((d) => {
+        const on = chosen.has(d.id.toLowerCase());
+        return {
+          name: d.name,
+          value: discountValueLabel(d),
+          note:
+            (d.partial ? 'на выбранные блюда' : 'на весь заказ') +
+            (d.min_order_minor ? ' · от ' + money(d.min_order_minor) : '') +
+            (d.combinable ? '' : ' · только одна') +
+            (d.requires_manager_pin ? ' · PIN начальника смены' : ''),
+          pressed: on ? 'true' : 'false',
+          border: on ? 'var(--blue)' : 'var(--n300)',
+          pick: g(() => (on ? this.removeDiscount(d.id) : this.chooseDiscount(d))),
+        };
+      }),
+      saleDiscountListClose: g(() => this.setState({ discountsOpen: false })),
+    };
   }
   payValues() {
     const s = this.state,
@@ -651,7 +764,23 @@ export class SaleView {
           code === 'mixed' ? mixableMethods(config).length >= 2 : methodEnabled(config, code),
         );
     const payment = this.payment();
+    // «Скидка» (edge 032): only when pos/config lists discounts; never with an amount already on
+    // the terminal (that amount is the order's sum).
+    const discountable = m.discountsConfigured.length > 0;
     const values = {
+      saleDiscountShown: discountable || Boolean(q.discounts?.length),
+      saleDiscountButton: discountable && !m.terminalHold,
+      saleDiscountOpen: g(() => this.setState({ discountsOpen: true })),
+      // Only the dishes a discount reached: the old price struck through, then the new one.
+      salePayLines: q.lines
+        .filter((l) => l.discount_minor)
+        .map((l) => ({ key: lineKey(l), qty: l.quantity + ' ×', name: l.name.ru, ...lineSums(l) })),
+      saleDiscountRows: discountRows(q).map((row) => ({
+        ...row,
+        removable: !m.terminalHold,
+        remove: g(() => this.removeDiscount(row.id)),
+      })),
+      saleSubtotal: money(q.subtotal_minor),
       saleTiles: tiles.map(([code, label, icon, color]) => {
         const on = s.method === code;
         return {

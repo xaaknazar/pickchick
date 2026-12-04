@@ -153,5 +153,10 @@
     "version": "031_edge_register_settings.sql",
     "checksum": "966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6",
     "scope": "edge"
+  },
+  {
+    "version": "032_edge_pos_discounts.sql",
+    "checksum": "5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830",
+    "scope": "edge"
   }
 ]

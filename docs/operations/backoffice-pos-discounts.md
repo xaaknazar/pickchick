@@ -122,7 +122,8 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
 ## Точка (edge 032) и касса
 
 - 032: хранение схемы 2 (`register_settings_active` / журнал принимают `schema_version` 2 и
-  `discounts`), ничего больше в старых таблицах не меняется. Оператор обновления 031 -> 032 по
+  `discounts`) и отчёт кассира о заказе (`append_cashier_order_report`, та же сигнатура и права)
+  копирует `discount_minor` строки; ничего больше в старых таблицах не меняется. Оператор обновления 031 -> 032 по
   образцу `update-runtime-head-031.ps1` и `register-settings-upgrade-db.mjs` (принимает
   предшественника `runtime-head-031-<sha7>` и `point-install-<sha7>` со схемой 31).
 - Воркер меню тянет с `accepts: [1,2]`, применяет схему 2 так же, как 1, плюс сохраняет скидки.
@@ -151,7 +152,11 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
 - Продажа, Kaspi, смешанная оплата, сдача - от `total_minor` как сейчас. Webkassa: у строки чека
   `discountMinor` = её `discount_minor`; частичный возврат уже учитывает скидку строки.
 - Возврат и отмена: деньги - из оплаченного, строки - за вычетом их скидки.
-- Синхронизация продажи в облако несёт `discounts` и скидки строк.
+- Синхронизация продажи в облако несёт `discounts` и скидки строк. Событие продажи - без новых
+  полей: `payload.quote` (`QuoteSchema`) несёт `discount_minor`, `discounts[]` и
+  `lines[].discount_minor`. Поток заказов (`order.created`/`order.cancelled`, pos-order-sync) и
+  отчёт кассира о заказе принимают скидку только у оплаченной продажи `pos_sale`: строки до скидок
+  = `subtotal_minor`, за вычетом `discount_minor` строк = итог.
 
 Касса (POS):
 
@@ -164,6 +169,74 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
 - Чек заказа и пречек: строки «Скидка: <название в чеке> −X», итог. Экран покупателя показывает
   скидку и итог.
 - Ошибки скидок - понятными словами по-русски, корзина остаётся.
+
+## Действующая точка: 031 -> 032
+
+Как [030 -> 031](backoffice-register-settings.md#действующая-точка-030---031): все команды на
+сервере точки в PowerShell администратора (x64 Windows PowerShell 5.1) из папки `infra\windows`
+распакованного набора точного коммита кандидата. В архиве рантайма есть
+`infra/windows/pos-discounts-upgrade-db.mjs`, `menu-sync-worker-grants.mjs` и
+`native-edge-backup-ledger.json`. Пароли, identity и токены в чат не попадают.
+
+Предусловие: рантайм схемы 031, поставленный `update-runtime-head-031.ps1` (каталог
+`EdgeTools\runtime-head-031-<7 знаков>` с `completed.json`, `schema` 31) или чистой установкой точки
+на схеме 031 (`EdgeTools\point-install-<7 знаков>` с `completed.json` (`schema` 31),
+`services.json` и `original-0.xml`). Для коммита `-PredecessorCommit` ровно одна из этих записей.
+`EDGE_REGISTER_SETTINGS_SYNC_MODE` воркера меню нет или ровно `auto`. Облако 093 уже стоит (иначе
+воркер с `accepts: [1,2]` получит от облака 092 ту же схему 1 - это безопасно).
+
+1. **Копия первой.** Инструмент копий этого выпуска (знает 001-032):
+   `.\install-edge-backup.ps1 -Mode Install …`; свежая проверенная копия `schema031`.
+2. Отключить задачу копий, остановить службы, как в шаге 2 для 031.
+3. **Схема 032.** Тем же `node.exe`, что у службы сервера точки, с файлом окружения владельца:
+
+   ```powershell
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\pos-discounts-upgrade-db.mjs' inspect '<toolsRoot>' '<appRoot>' <uuid точки>
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\pos-discounts-upgrade-db.mjs' apply '<toolsRoot>' '<appRoot>' <uuid точки>
+   ```
+
+   `inspect` ничего не меняет: `"migrations":31,"applied":false,"alreadyInstalled":false`.
+   `apply` - одна транзакция: точные байты 032 (SHA-256 `5f72d3d1…`) и строка журнала. 032
+   расширяет CHECK `register_settings_snapshots.schema_version` до 1 или 2 (и требует, чтобы
+   `payload.schema_version` совпадал) и заменяет на месте `append_cashier_order_report(uuid)`
+   (строка отчёта о заказе несёт `discount_minor`); прав не выдаёт. Инструмент доказывает, что
+   строки всех таблиц, все права на таблицы и столбцы, владелец, права и настройки этой функции не
+   изменились, а у `pickchick_menu_sync` ровно
+   проверенный набор с правами справочников 031. Ответ `"migrations":32,"applied":true`. Повтор на
+   032 - проверка без изменений (`"alreadyInstalled":true`). Отказы ничего не меняют: «Edge
+   services must be stopped», «Expected unchanged schema031 and only reviewed migration032» (не
+   та схема), «Expected the reviewed migration032 and its ledger» (не тот архив), «Register
+   settings snapshot check differs from the ledger», «Menu sync …» (чужие права - разбираться).
+
+4. Повторный `install-edge-backup.ps1 -Mode Install …`: копия и `health.schema = schema032`.
+5. **Рантайм.** Сначала без `-Apply` (`VERIFIED: …`), затем с `-Apply` (`READY: …`):
+
+   ```powershell
+   .\update-runtime-head-032.ps1 -SourceCommit <sha кандидата> -RuntimeArchive <архив> `
+     -RuntimeSha256 <sha256 архива> -CiProof <CI кандидата> -BranchId <uuid точки> `
+     -PredecessorCommit <sha установленного рантайма 031> -AllowSameDiskBackup
+   ```
+
+   Проверяет то же, что `head-031`, для схемы 032: ровно 32 миграции подряд, 001-031 по байтам
+   равны установленным, журнал равен первым 32 строкам закреплённого журнала (031 -
+   `966e7fb5…`, 032 - `5f72d3d1…`), запись предшественника схемы 31 (`runtime-head-031-<7 знаков>`
+   или `point-install-<7 знаков>`; число 31 принимается и как Int32 в PowerShell 5.1, и как Int64 в
+   PowerShell 7, текст «31» - нет), базу ровно 001-032, XML пяти служб (каждый - результат
+   `head-031` из его `original-<i>.xml` или привязка чистой установки), режим синхронизации
+   справочников (`auto`), остановленные службы, свежую копию `schema032`. Запускает службы,
+   состояние - `EdgeTools\runtime-head-032-<7 знаков>` (`completed.json`, `schema` 32).
+
+6. Запустить `PickChickKitchenLAN` и `PickChickSyncTunnel`, включить задачу копий.
+7. Проверка: `GET pos/config` как раньше (скидок нет, пока облако не пришлёт схему 2); в журнале
+   воркера меню `register_settings_sync` без `schema_missing`/`grants_missing`. После
+   включения скидки в кабинете - новая версия справочников `applied`, на кассе кнопка «Скидка».
+
+| Что                      | Как                                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Шаг 3 отказал            | ничего не изменено: запустить службы шага 2, включить задачу копий                                                                                                       |
+| Шаг 5 отказал до запуска | привязки XML прежние, службы остановлены. База уже 032, прежний рантайм работает, пока на точке нет версии схемы 2 (его воркер схему 2 не запрашивает): запустить службы |
+| Рантайм после запуска    | разбираться вперёд. Прежний рантайм не читает версию схемы 2: возврат после её применения - только восстановлением копии `schema031` шага 1                              |
+| База                     | возврат к 031 - восстановление копии `schema031` по [edge-backup.md](../../infra/windows/edge-backup.md); всё после копии теряется                                       |
 
 ## Порядок выпуска
 

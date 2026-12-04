@@ -114,14 +114,15 @@ Install делает:
 
 ## Схемы
 
-Разрешены только проверенные схемы 020-031 (`native-edge-backup-ledger.json`). Касса
+Разрешены только проверенные схемы 020-032 (`native-edge-backup-ledger.json`). Касса
 сейчас на 020; 021-023 придут с выпуском runtime 21.10, 024 (планы станций, этап 2) - с
 охраняемым обновлением `station-plan-upgrade-db.mjs`, 026 (продажи кассы, переход 19.11) - с
 `pos-sales-upgrade-db.mjs`, 027 (KDS) - с `kds-upgrade-db.mjs`, 028 (номер кассы) - с
 `pos-sales-upgrade-db.mjs apply-028`, 029 (Kaspi Smart POS) - с `kaspi-pos-upgrade-db.mjs`, 030
 (привязка кассы по коду) - с `pos-pairing-upgrade-db.mjs`, 031 (справочники кассы, SHA-256
-`966e7fb5...0102f6`) - с `register-settings-upgrade-db.mjs`. Любая другая схема (например,
-миграция 032 до её проверки здесь)
+`966e7fb5...0102f6`) - с `register-settings-upgrade-db.mjs`, 032 (скидки на кассе, SHA-256
+`5f72d3d1...9db830`) - с `pos-discounts-upgrade-db.mjs`. Любая другая схема (например,
+миграция 033 до её проверки здесь)
 останавливает копию с кодом `UNREVIEWED_SCHEMA`, мониторинг это
 показывает. Каждая новая edge-миграция требует добавить её в ledger, проверить и заново
 выполнить Install этой папкой поставки (новые закрепления).

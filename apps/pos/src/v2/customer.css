@@ -435,3 +435,8 @@ p {
     animation: none !important;
   }
 }
+/* «Скидки на кассе» (edge 032): a discount row under the dishes. */
+.line.discount .line-sum,
+.line.discount strong {
+  color: #12a150;
+}

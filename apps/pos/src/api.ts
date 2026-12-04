@@ -179,6 +179,14 @@ export const saleErrorMessage = (error: unknown, context: SaleErrorContext = {})
     // Register settings of the back office (edge 031): the list changed meanwhile.
     REASON_UNKNOWN: 'Эта причина больше не действует - выберите другую',
     CASH_TYPE_UNKNOWN: 'Этот тип внесения или изъятия больше не действует - выберите другой',
+    // «Скидки на кассе» (edge 032): the edge priced none of the chosen discounts.
+    DISCOUNT_UNKNOWN: 'Этой скидки больше нет - обновите список скидок',
+    DISCOUNT_NOT_APPLICABLE: 'Скидка сейчас не действует для этого заказа',
+    DISCOUNT_MIN_ORDER: 'Сумма заказа меньше минимальной для этой скидки',
+    DISCOUNT_AMOUNT_INVALID: 'Сумма скидки больше суммы блюд, на которые она действует',
+    DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
+    DISCOUNT_AMOUNT_REQUIRED: 'Введите сумму скидки в целых тенге',
+    DISCOUNT_LIMIT: 'На заказ - не больше пяти скидок',
     // Checks the cashier screen makes before anything is sent.
     SERVICE_MODE_REQUIRED: 'Выберите: в зале или с собой',
     ORDER_REVIEW_REQUIRED: 'Сначала повторите заказ гостю',

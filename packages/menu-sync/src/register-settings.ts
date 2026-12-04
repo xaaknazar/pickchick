@@ -4,15 +4,19 @@ import {
   PosPaymentMethodSchema,
   REGISTER_BUILTIN_REASON_CODES,
   REGISTER_SETTINGS_SCHEMA_VERSION,
+  REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS,
   RegisterSettingsReceiptResultSchema,
   RegisterSettingsReceiptSchema,
   RegisterSettingsSchema,
+  RegisterSettingsV2Schema,
   UuidSchema,
 } from '@pickchick/contracts';
 import type {
   DeviceIdentity,
+  PosDiscount,
   PosRegisterSettings,
-  RegisterSettings,
+  RegisterSettings as RegisterSettingsV1,
+  RegisterSettingsV2,
   RegisterSettingsPullRequest,
   RegisterSettingsReceipt,
   RegisterSettingsRejectReason,
@@ -31,6 +35,14 @@ import { deviceRequest, localCloudOrigin } from './device-http.js';
  * the void/refund reason gate and the cash in/out types.
  */
 export const REGISTER_SETTINGS_MIGRATION = '031_edge_register_settings.sql';
+/**
+ * «Скидки на кассе» (edge schema032, docs/operations/backoffice-pos-discounts.md): the snapshot
+ * table also holds settings schema 2 (schema 1 plus the live discounts). Only with 032 does this
+ * edge pull with accepts [1, 2] and apply a schema-2 version; before it, exactly as 031.
+ */
+export const POS_DISCOUNTS_MIGRATION = '032_edge_pos_discounts.sql';
+/** A version this edge applies: schema 1, or schema 2 with the discounts (edge 032). */
+export type RegisterSettings = RegisterSettingsV1 | RegisterSettingsV2;
 
 type Db = Pick<DatabaseClient | DatabasePool, 'query'>;
 
@@ -127,13 +139,40 @@ async function admit(db: DatabaseClient, branchId: string, delivered: DeliveredS
   return receiptFromRow(existing);
 }
 
-/** Content this edge understands; the schema version is checked before anything else. */
-function checkedSettings(raw: Record<string, unknown>): RegisterSettings {
-  if (raw.schema_version !== REGISTER_SETTINGS_SCHEMA_VERSION)
-    throw new RegisterSettingsRejection('SCHEMA_UNSUPPORTED');
-  const parsed = RegisterSettingsSchema.safeParse(raw);
+/**
+ * Content this edge understands; the schema version is checked before anything else. Schema 2
+ * only once 032 is installed (`discounts`); a 031 edge rejects it SCHEMA_UNSUPPORTED as before.
+ */
+function checkedSettings(raw: Record<string, unknown>, discounts: boolean): RegisterSettings {
+  const schema =
+    raw.schema_version === REGISTER_SETTINGS_SCHEMA_VERSION
+      ? RegisterSettingsSchema
+      : discounts && raw.schema_version === REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS
+        ? RegisterSettingsV2Schema
+        : null;
+  if (!schema) throw new RegisterSettingsRejection('SCHEMA_UNSUPPORTED');
+  const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new RegisterSettingsRejection('INVALID_SETTINGS');
   return parsed.data;
+}
+
+/** Edge schema032 is in the ledger: settings schema 2 may be stored and applied. */
+export async function posDiscountsInstalled(db: Db): Promise<boolean> {
+  return Boolean(
+    (
+      await db.query("SELECT 1 FROM schema_migrations WHERE scope = 'edge' AND version = $1", [
+        POS_DISCOUNTS_MIGRATION,
+      ])
+    ).rowCount,
+  );
+}
+
+/** Parses a stored version by its own schema (the checksum covers the bytes as delivered). */
+export function parseStoredSettings(payload: unknown): RegisterSettings {
+  const version = (payload as { schema_version?: unknown } | null)?.schema_version;
+  return version === REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS
+    ? RegisterSettingsV2Schema.parse(payload)
+    : RegisterSettingsSchema.parse(payload);
 }
 
 async function insertReceipt(db: DatabaseClient, receipt: RegisterSettingsReceipt) {
@@ -221,7 +260,7 @@ export async function applyRegisterSettings(
     return await transaction(pool, async (db) => {
       const replay = await admit(db, branchId, delivered);
       if (replay) return replay;
-      const settings = checkedSettings(raw);
+      const settings = checkedSettings(raw, await posDiscountsInstalled(db));
       const active = (
         await db.query<{ version: number }>(
           'SELECT version FROM register_settings_active WHERE branch_id = $1',
@@ -286,7 +325,7 @@ export async function readActiveRegisterSettings(db: Db, branchId: string) {
         version: row.version,
         activated_at: row.activated_at.toISOString(),
         // Stored as delivered (the checksum covers those bytes); the contract trims the names.
-        settings: RegisterSettingsSchema.parse(row.payload),
+        settings: parseStoredSettings(row.payload),
       }
     : null;
 }
@@ -297,9 +336,28 @@ const bySort = <T extends { sort: number }>(items: readonly T[]) =>
     .sort((a, b) => a.item.sort - b.item.sort || a.index - b.index)
     .map(({ item }) => item);
 
+/** A discount of the version as the POS lists it (PosDiscountSchema; edge 032). */
+export function posDiscount(discount: RegisterSettingsV2['discounts'][number]): PosDiscount {
+  return {
+    id: discount.id,
+    name: discount.name,
+    receipt_name: discount.receipt_name,
+    kind: discount.kind,
+    percent_bp: discount.percent_bp,
+    value_minor: discount.value_minor,
+    min_order_minor: discount.min_order_minor,
+    partial: discount.scope.products.length > 0 || discount.scope.categories.length > 0,
+    channels: discount.channels,
+    schedule: discount.schedule,
+    requires_manager_pin: discount.requires_manager_pin,
+    combinable: discount.combinable,
+  };
+}
+
 /**
  * What GET pos/config shows the POS (PosRegisterSettingsSchema): payment names and order, the
  * active removal reasons and cash in/out types, each ordered by sort (ties keep version order).
+ * A schema-2 version (edge 032) adds its discounts in version order; schema 1 has no key.
  */
 export function posRegisterSettings(settings: RegisterSettings): PosRegisterSettings {
   const payments = bySort(settings.payment_types);
@@ -318,6 +376,9 @@ export function posRegisterSettings(settings: RegisterSettings): PosRegisterSett
     cash_types: bySort(settings.cash_types.filter((type) => type.active)).map(
       ({ code, name, direction }) => ({ code, name, direction }),
     ),
+    ...(settings.schema_version === REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS
+      ? { discounts: settings.discounts.map(posDiscount) }
+      : {}),
   };
 }
 
@@ -375,7 +436,10 @@ export async function registerSettingsReadiness(db: Db): Promise<RegisterSetting
   return rights?.ok ? 'ready' : 'grants_missing';
 }
 
-/** What the edge reports on every pull: the version it serves now. */
+/**
+ * What the edge reports on every pull: the version it serves now and, with 032, the settings
+ * schemas it applies (accepts [1, 2]; a 031 edge sends no accepts and gets schema 1).
+ */
 export async function registerSettingsReport(
   db: Db,
   branchId: string,
@@ -386,7 +450,10 @@ export async function registerSettingsReport(
       [branchId],
     )
   ).rows[0];
-  return { active: active ? { settings_id: active.settings_id, version: active.version } : null };
+  return {
+    active: active ? { settings_id: active.settings_id, version: active.version } : null,
+    ...((await posDiscountsInstalled(db)) ? { accepts: [1, 2] as (1 | 2)[] } : {}),
+  };
 }
 
 export type RegisterSettingsSyncResult =
@@ -466,12 +533,18 @@ export async function syncRegisterSettingsOnce(
         refused.add(pending.settings_id);
       }
     }
-    const body = await requestJson(
-      origin,
-      '/internal/v1/edge/register-settings/pull',
-      identity,
-      await registerSettingsReport(pool, branchId),
-    );
+    const report = await registerSettingsReport(pool, branchId);
+    const pull = (request: RegisterSettingsPullRequest) =>
+      requestJson(origin, '/internal/v1/edge/register-settings/pull', identity, request);
+    let body: unknown;
+    try {
+      body = await pull(report);
+    } catch (error) {
+      // A cloud before 093 knows no accepts and refuses the field (400): ask as a 031 edge does,
+      // it then delivers schema 1 only.
+      if (!report.accepts || httpStatus(error) !== 400) throw error;
+      body = await pull({ active: report.active });
+    }
     if (!isRecord(body) || Object.keys(body).join(',') !== 'delivery')
       throw new SyncError('INVALID_REQUEST');
     if (body.delivery === null) return { state: 'idle' };

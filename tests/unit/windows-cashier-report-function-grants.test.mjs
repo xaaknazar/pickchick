@@ -13,6 +13,7 @@ import {
   KASPI_SCHEMA_ROW,
   POS_PAIRING_SCHEMA_ROW,
   REGISTER_SETTINGS_SCHEMA_ROW,
+  POS_DISCOUNTS_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -28,8 +29,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 32, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema031 required/);
+  for (const length of [15, 33, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema032 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -52,6 +53,11 @@ test('functionGrantPlan: report helpers from schema016, sales helpers from schem
   // The reviewed register settings 031 adds trigger functions only: the 028 plan again.
   assert.deepEqual(
     functionGrantPlan(31, { workerRoles: [...WORKER_ROLES] }),
+    functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
+  );
+  // The reviewed POS discounts 032 only widens a CHECK: the 028 plan again.
+  assert.deepEqual(
+    functionGrantPlan(32, { workerRoles: [...WORKER_ROLES] }),
     functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
   );
   assert.deepEqual(WORKER_FUNCTIONS, ['append_cashier_order_report(uuid)']);
@@ -217,6 +223,46 @@ test('031 is accepted only as the reviewed register settings file: trigger funct
       if (!/RETURNS trigger\b/.test(head)) helpers.add(fn);
   assert.ok(helpers.has('append_cashier_order_report') && helpers.has('pos_shift_cash'));
   for (const fn of helpers) assert.doesNotMatch(text, new RegExp(`\\b${fn}\\s*\\(`), fn);
+});
+
+test('032 is accepted only as the reviewed POS discounts file: one widened CHECK, the order report replaced in place, no grant', async () => {
+  assert.deepEqual(Object.keys(POS_DISCOUNTS_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(POS_DISCOUNTS_SCHEMA_ROW.version, '032_edge_pos_discounts.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('032_')),
+    [POS_DISCOUNTS_SCHEMA_ROW.version],
+  );
+  const text = await migration(POS_DISCOUNTS_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), POS_DISCOUNTS_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 3];
+  assert.deepEqual({ scope, version, checksum }, POS_DISCOUNTS_SCHEMA_ROW);
+  // The only function: append_cashier_order_report(uuid) replaced with the same signature (so
+  // its owner and the EXECUTE entries of this tool stay), invoker, no new helper it would call.
+  assert.deepEqual(
+    [...text.matchAll(/CREATE (OR REPLACE )?FUNCTION ([\w(). ]+?) RETURNS/g)].map((m) => [
+      m[1],
+      m[2],
+    ]),
+    [['OR REPLACE ', 'append_cashier_order_report(target uuid)']],
+  );
+  assert.doesNotMatch(text, /TRIGGER|SECURITY DEFINER|GRANT |REVOKE |SET search_path/);
+  const tables = [...text.matchAll(/(?:ALTER TABLE|conrelid = ')(\w+)/g)].map(([, t]) => t);
+  assert.deepEqual([...new Set(tables)], ['register_settings_snapshots']);
+  // The function body calls no function other than built-ins.
+  const body = text.slice(text.indexOf('CREATE OR REPLACE FUNCTION'));
+  assert.deepEqual(
+    [...new Set([...body.matchAll(/\b([a-z_]+)\(/g)].map(([, name]) => name))].sort(),
+    [
+      'append_cashier_order_report',
+      'cashier_report_outbox',
+      'jsonb_agg',
+      'jsonb_array_elements',
+      'jsonb_build_object',
+    ],
+  );
 });
 
 test('the tool grants or revokes EXECUTE on functions only and never prints driver text', async () => {

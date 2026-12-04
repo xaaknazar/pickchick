@@ -401,6 +401,12 @@ export const PosErrorCodeSchema = z.enum([
   // Register settings (edge schema031): reason or cash type not active in the applied version.
   'REASON_UNKNOWN',
   'CASH_TYPE_UNKNOWN',
+  // «Скидки на кассе» (edge schema032, PosDiscountErrorSchema of pos-discounts.ts).
+  'DISCOUNT_UNKNOWN',
+  'DISCOUNT_NOT_APPLICABLE',
+  'DISCOUNT_MIN_ORDER',
+  'DISCOUNT_AMOUNT_INVALID',
+  'DISCOUNT_NOT_COMBINABLE',
 ]);
 export type PosErrorCode = z.infer<typeof PosErrorCodeSchema>;
 const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze({
@@ -425,6 +431,11 @@ const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze
   TERMINAL_ATTEMPT_INVALID: 'Оплата на терминале не подходит к этому заказу',
   REASON_UNKNOWN: 'Эта причина больше не действует - выберите другую',
   CASH_TYPE_UNKNOWN: 'Этот тип внесения или изъятия больше не действует - выберите другой',
+  DISCOUNT_UNKNOWN: 'Этой скидки больше нет - обновите список скидок',
+  DISCOUNT_NOT_APPLICABLE: 'Скидка сейчас не действует для этого заказа',
+  DISCOUNT_MIN_ORDER: 'Сумма заказа меньше минимальной для этой скидки',
+  DISCOUNT_AMOUNT_INVALID: 'Сумма скидки больше суммы блюд, на которые она действует',
+  DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
 });
 const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = Object.freeze({
   yandex_eda: 'Нет в меню Яндекс Еды',

@@ -251,6 +251,13 @@ export const ErrorSchema = z.strictObject({
     // outside the six built-ins; cloud routes never send them.
     'REASON_UNKNOWN',
     'CASH_TYPE_UNKNOWN',
+    // Cashier edge discounts (schema032, PosDiscountErrorSchema; 409, DISCOUNT_AMOUNT_INVALID
+    // 400): only a POS that sends discounts in checkout/quotes gets them.
+    'DISCOUNT_UNKNOWN',
+    'DISCOUNT_NOT_APPLICABLE',
+    'DISCOUNT_MIN_ORDER',
+    'DISCOUNT_AMOUNT_INVALID',
+    'DISCOUNT_NOT_COMBINABLE',
     'SHIFT_CLOSED',
     // Kitchen edge only (cutover KDS-4, CR kds-6): handoff of a delivery order without the three
     // courier marks. Only kitchen clients with the KDS layout send marks; cloud routes never

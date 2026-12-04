@@ -468,6 +468,12 @@ function guestView() {
           .slice(0, 200),
       })),
     };
+    // «Скидки на кассе» (edge 032): the guest sees each discount and the total after them.
+    if (q.discounts?.length)
+      view.discounts = q.discounts.map((d) => ({
+        name: (d.receipt_name ?? d.name).slice(0, 80),
+        amount_minor: d.amount_minor,
+      }));
     if (view.kind === 'pay' && ss.method) {
       view.method = GUEST_METHODS.includes(ss.method) ? ss.method : 'other';
       if (ss.method === 'cash' && ss.cash) {

@@ -73,6 +73,8 @@ export const CashierReportSchema = z.discriminatedUnion('kind', [
             quantity: z.int().min(1).max(99),
             unit_price_minor: amount,
             total_minor: amount,
+            // «Скидки на кассе» (edge 032): the line's part of the order discounts, only when > 0.
+            discount_minor: amount.refine((v) => v !== '0').optional(),
           }),
         )
         .min(1)
@@ -145,11 +147,16 @@ export async function receiveCashierReports(
         BigInt(o.total_minor) > 9223372036854775807n
       )
         throw new TransportError('INVALID_REQUEST');
+      const discount = (l: (typeof o.lines)[number]) => BigInt(l.discount_minor ?? '0');
       if (
         o.lines.some(
-          (l) => BigInt(l.unit_price_minor) * BigInt(l.quantity) !== BigInt(l.total_minor),
+          (l) =>
+            BigInt(l.unit_price_minor) * BigInt(l.quantity) !== BigInt(l.total_minor) ||
+            discount(l) > BigInt(l.total_minor),
         ) ||
-        o.lines.reduce((sum, l) => sum + BigInt(l.total_minor), 0n) !== BigInt(o.total_minor)
+        (o.execution_mode !== 'pos_sale' && o.lines.some((l) => l.discount_minor !== undefined)) ||
+        o.lines.reduce((sum, l) => sum + BigInt(l.total_minor) - discount(l), 0n) !==
+          BigInt(o.total_minor)
       )
         throw new TransportError('INVALID_REQUEST');
     }
