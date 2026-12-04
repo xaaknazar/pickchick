@@ -192,6 +192,8 @@ const OPERATION_REJECTIONS = new Set([
   'REFUND_LIMIT',
   'REFUND_NOT_SUPPORTED',
   'DRAWER_INSUFFICIENT',
+  // Edge 031: the reason is not active in the applied register settings (pos/config is re-read).
+  'REASON_UNKNOWN',
 ]);
 /** Definite answers to closing a sales shift: pending receipts without a valid approval. */
 const CLOSE_REJECTIONS = new Set(['FISCAL_PENDING', 'APPROVAL_REQUIRED', 'APPROVAL_INVALID']);
@@ -259,8 +261,18 @@ function parseProof(value: unknown) {
     throw new Error();
   parse.uuid(a.approval_id);
 }
-const refundReason = (code: unknown, text: unknown) => {
-  if (!(parse.REFUND_REASONS as readonly unknown[]).includes(code))
+/**
+ * A void/refund reason. `allowed`: the codes this desk offers now (register settings of edge 031,
+ * else the six built-ins); without it (a journaled command read back) any well-formed code.
+ */
+const refundReason = (code: unknown, text: unknown, allowed?: readonly string[]) => {
+  if (
+    typeof code !== 'string' ||
+    !(allowed
+      ? allowed.includes(code)
+      : (parse.REFUND_REASONS as readonly unknown[]).includes(code) ||
+        parse.SETTINGS_CODE.test(code))
+  )
     throw new Error('REFUND_REASON_REQUIRED');
   if (typeof text !== 'string' || text.trim().length < 3 || text.trim().length > 300)
     throw new Error('REASON_REQUIRED');
@@ -944,10 +956,15 @@ export class PosController {
       if (path !== 'cash-shifts' || Object.keys(body).length !== 1) throw new Error();
       parse.minor(body.opening_cash_minor);
     } else if (p.kind === 'shift_move') {
+      // type_code (edge 031 register settings) is the only optional key.
+      const keys = Object.keys(body);
       if (
         !/^cash-shifts\/[0-9a-f-]+\/movements$/.test(path) ||
-        Object.keys(body).length !== 3 ||
-        !['in', 'out'].includes(String(body.direction))
+        keys.some((k) => !['direction', 'amount_minor', 'reason', 'type_code'].includes(k)) ||
+        keys.length !== (body.type_code === undefined ? 3 : 4) ||
+        !['in', 'out'].includes(String(body.direction)) ||
+        (body.type_code !== undefined &&
+          (typeof body.type_code !== 'string' || !parse.SETTINGS_CODE.test(body.type_code)))
       )
         throw new Error();
       parse.uuid(path.split('/')[1]);
@@ -1946,7 +1963,20 @@ export class PosController {
         this.state.approval = null;
         if (p.kind === 'shift_close') await this.refreshFiscal();
         else await this.reloadSaleOrder(p.path.split('/')[2]!);
-        if (error.code === 'SERVICE_MODE_DISABLED') await this.refreshPosConfig(true);
+        if (['SERVICE_MODE_DISABLED', 'REASON_UNKNOWN'].includes(error.code))
+          await this.refreshPosConfig(true);
+        throw error;
+      }
+      // Edge 031: the cash in/out type is no longer active; nothing was written, the key ends
+      // and the types are read again from pos/config.
+      if (
+        p.kind === 'shift_move' &&
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === 'CASH_TYPE_UNKNOWN'
+      ) {
+        this.save({ ...j, pending: null });
+        await this.refreshPosConfig(true);
         throw error;
       }
       if (error instanceof ApiError && error.code === 'CONFLICT' && error.status === 409) {
@@ -2113,7 +2143,8 @@ export class PosController {
           !move ||
           move.amount_minor !== p.body.amount_minor ||
           move.direction !== p.body.direction ||
-          move.reason !== p.body.reason
+          move.reason !== p.body.reason ||
+          (move.type_code ?? undefined) !== (p.body.type_code ?? undefined)
         )
           throw new Error('INVALID_RESPONSE');
       }
@@ -2795,7 +2826,7 @@ export class PosController {
    * from the cashier for a pending one.
    */
   async voidSale(input: {
-    reason_code: RefundReason;
+    reason_code: RefundReason | string;
     reason: string;
     fiscal_sale_issued?: boolean;
   }) {
@@ -2803,7 +2834,11 @@ export class PosController {
       if (!this.saleMode) throw new Error('SERVICE_MODE_DISABLED');
       const { order, sale } = this.saleTarget();
       if (order.fulfillment_state !== 'accepted') throw new Error('ORDER_IN_PRODUCTION');
-      const reason = refundReason(input.reason_code, input.reason);
+      const reason = refundReason(
+        input.reason_code,
+        input.reason,
+        parse.removalReasons(this.state.posConfig).map((r) => r.code),
+      );
       const receipt = sale.fiscal.find((f) => f.kind === 'sale');
       const issued =
         receipt?.state === 'recorded'
@@ -2834,7 +2869,7 @@ export class PosController {
    */
   async refund(input: {
     tenders: readonly { tender_id: string; amount_minor: string }[];
-    reason_code: RefundReason;
+    reason_code: RefundReason | string;
     reason: string;
   }) {
     await this.run(async () => {
@@ -2861,7 +2896,11 @@ export class PosController {
       });
       if (new Set(tenders.map((t) => t.tender_id)).size !== tenders.length)
         throw new Error('REFUND_AMOUNT_INVALID');
-      const reason = refundReason(input.reason_code, input.reason);
+      const reason = refundReason(
+        input.reason_code,
+        input.reason,
+        parse.removalReasons(this.state.posConfig).map((r) => r.code),
+      );
       const subject = refundSubject(order.order_id, tenders);
       if (BigInt(subject.amount_minor) > BigInt(sale.refundable_minor))
         throw new Error('REFUND_LIMIT');
@@ -3100,14 +3139,26 @@ export class PosController {
       });
     });
   }
-  async moveCash(direction: 'in' | 'out', amountMinor: string, reason: string) {
+  /**
+   * Drawer movement. typeCode: a cash in/out type of the applied register settings (edge 031),
+   * offered only when pos/config has them and of this direction; else a free-text movement.
+   */
+  async moveCash(direction: 'in' | 'out', amountMinor: string, reason: string, typeCode?: string) {
     await this.run(async () => {
       if (!this.state.shift || this.state.actor?.role !== 'shift_manager')
         throw new Error('FORBIDDEN');
+      if (
+        typeCode !== undefined &&
+        !parse
+          .cashChoices(this.state.posConfig, direction)
+          .some((choice) => choice.type_code === typeCode)
+      )
+        throw new Error('CASH_TYPE_UNKNOWN');
       await this.begin('shift_move', `cash-shifts/${this.state.shift.shift_id}/movements`, {
         direction,
         amount_minor: parse.minor(amountMinor),
         reason: parse.text(reason.trim()),
+        ...(typeCode === undefined ? {} : { type_code: typeCode }),
       });
     });
   }

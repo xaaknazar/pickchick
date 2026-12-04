@@ -33,6 +33,7 @@ export class BackofficeReasonException extends HttpException {
   constructor(
     readonly code: BackofficeError['code'],
     readonly reason: BackofficeErrorReason,
+    readonly path?: string,
   ) {
     super({ code }, statuses[code]);
   }
@@ -52,7 +53,8 @@ export class BackofficeReasonFilter implements ExceptionFilter {
         message_key: `errors.${error.code.toLowerCase()}`,
         trace_id: request.traceId ?? randomUUID(),
         retryable: status === 503,
-        error: { code: error.reason },
+        // `path` (register_settings_publish): where in the request the refusal points.
+        error: { code: error.reason, ...(error.path !== undefined ? { path: error.path } : {}) },
       });
   }
 }
@@ -68,7 +70,7 @@ export class BackofficeController {
       return await fn();
     } catch (e) {
       if (e instanceof BackofficeError) {
-        if (e.reason) throw new BackofficeReasonException(e.code, e.reason);
+        if (e.reason) throw new BackofficeReasonException(e.code, e.reason, e.path);
         throw new HttpException({ code: e.code }, statuses[e.code]);
       }
       throw e;

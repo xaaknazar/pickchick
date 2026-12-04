@@ -35,6 +35,9 @@ import {
   optionChangeAllowed,
   defaultSelections,
   stopReasonText,
+  cashChoices,
+  cashMovementBody,
+  cashMovementText,
 } from '../types.js';
 import { transport, errorMessage } from '../api.js';
 import { kitchenLabel, menuChangeText, orderNumber } from '../order-view.js';
@@ -814,7 +817,7 @@ function draw() {
             .reverse()
             .map((v) => ({
               time: time(v.created_at),
-              what: (v.direction === 'in' ? 'Внесение' : 'Изъятие') + ' · ' + v.reason,
+              what: cashMovementText(v),
               sum: (v.direction === 'in' ? '+' : '-') + money(v.amount_minor),
               fg: v.direction === 'in' ? 'var(--green)' : 'var(--red)',
             })),
@@ -1615,19 +1618,25 @@ function cashDialog(direction) {
   output.textContent = '0 ₸';
   const reasons = document.createElement('div');
   reasons.className = 'cash-reasons';
-  let reason = direction === 'in' ? 'Размен' : 'Инкассация';
-  for (const value of direction === 'in'
-    ? ['Размен', 'Пополнение']
-    : ['Инкассация', 'Выдача размена']) {
+  // Back-office cash types of this direction (edge 031), else today's two presets.
+  const choices = cashChoices(model.state.posConfig, direction);
+  let choice = choices[0];
+  for (const value of choices) {
     const b = document.createElement('button');
-    b.textContent = value;
+    b.textContent = value.label;
     b.onclick = () => {
-      reason = value;
+      choice = value;
       for (const item of reasons.children) item.classList.toggle('selected', item === b);
     };
-    if (value === reason) b.className = 'selected';
+    if (value === choice) b.className = 'selected';
     reasons.append(b);
   }
+  // A typed movement may carry a comment (it becomes the reason text); presets need none.
+  const comment = document.createElement('input');
+  comment.className = 'cash-comment';
+  comment.maxLength = 300;
+  comment.placeholder = 'Комментарий (необязательно)';
+  const typed = choices.some((value) => value.type_code);
   const keys = document.createElement('div');
   keys.className = 'cash-keys';
   for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫']) {
@@ -1656,12 +1665,18 @@ function cashDialog(direction) {
   submit.onclick = async () => {
     if (blocked() || BigInt(amount || 0) <= 0n) return;
     submit.disabled = true;
-    await model.moveCash(direction, (BigInt(amount) * 100n).toString(), reason);
+    const body = cashMovementBody(
+      direction,
+      (BigInt(amount) * 100n).toString(),
+      choice,
+      typed ? comment.value : '',
+    );
+    await model.moveCash(direction, body.amount_minor, body.reason, body.type_code);
     dialog.close();
     if (!model.state.error) say('Движение сохранено в журнале смены');
   };
   actions.append(cancel, submit);
-  dialog.append(title, output, reasons, keys, actions);
+  dialog.append(title, output, reasons, ...(typed ? [comment] : []), keys, actions);
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();

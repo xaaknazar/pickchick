@@ -422,7 +422,42 @@
   margin-bottom: 12px;
 }
 .nomenclature .store-docs-filters {
-  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+/* The line over the tabs: main store, rules of writeoff, last automatic act (04.12.2026). */
+.store-docs-status {
+  margin: 0 0 -4px;
+}
+.sd-kind {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.nomenclature .sd-kind .op-badge {
+  margin-left: 0;
+}
+
+[data-testid='sd-rules'] .field {
+  margin: 0;
+  min-width: 220px;
+  max-width: 420px;
+}
+[data-testid='sd-rules'] select {
+  width: 100%;
+  min-width: 0;
+}
+.nomenclature .sd-kind .op-badge,
+.op-table td .sd-kind .op-badge {
+  min-width: 0;
+}
+.store-sales-group h3 {
+  margin: 8px 0 4px;
+  font-size: 15px;
+}
+.store-sales-group ul {
+  margin: 0;
+  padding-left: 20px;
 }
 .store-doc-head {
   display: flex;
@@ -462,10 +497,123 @@
   .nomenclature .store-docs-filters {
     grid-template-columns: 1fr;
   }
+  [data-testid='sd-rules'] .field {
+    min-width: 0;
+    max-width: none;
+  }
+  /* The store under its label: the whole card width for «Основной склад (…)». */
+  .bo-cards[data-testid='sd-rules'] td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
   .store-doc-actions {
     justify-content: stretch;
   }
   .store-doc-actions .button {
     flex: 1 1 auto;
   }
+}
+/* «Справочники кассы» (stage 4, 04.12.2026, register-settings.ts). */
+.register-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.rs-head {
+  display: flex;
+  justify-content: flex-end;
+}
+/* The arrows take only their width; the names get the room. */
+.register-settings td:first-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.rs-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.rs-status {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.rs-status.rs-good {
+  border-color: #8fd1a8;
+  background: #eefaf2;
+}
+.rs-status.rs-bad {
+  border-color: #f0a3a3;
+  background: #fff1f1;
+}
+.rs-status.rs-off {
+  background: #f4f6fa;
+}
+.rs-hint {
+  margin: 0;
+}
+.rs-order {
+  display: inline-flex;
+  gap: 4px;
+}
+.rs-order .rs-arrow {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+}
+.rs-name {
+  display: grid;
+  gap: 2px;
+  min-width: 240px;
+}
+.register-settings td input[type='text'] {
+  width: 100%;
+  min-width: 160px;
+  min-height: 40px;
+  font: inherit;
+}
+.register-settings td .field {
+  margin: 0;
+  min-width: 140px;
+}
+.register-settings td select {
+  width: 100%;
+  min-height: 40px;
+  font: inherit;
+}
+.rs-switch {
+  white-space: nowrap;
+}
+.rs-problems {
+  margin: 0;
+  padding-left: 28px;
+}
+.rs-problems[hidden] {
+  display: none;
+}
+.rs-actions,
+.rs-add {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .register-settings td:first-child {
+    width: auto;
+  }
+  .rs-name,
+  .register-settings td input[type='text'],
+  .register-settings td .field {
+    min-width: 0;
+  }
+  .bo-cards[data-testid='rs-payments'] td,
+  .bo-cards[data-testid='rs-reasons'] td,
+  .bo-cards[data-testid='rs-cash'] td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .rs-actions .button {
+    flex: 1 1 auto;
+  }
+}
+[data-testid='rs-payments'] td {
+  vertical-align: middle;
 }

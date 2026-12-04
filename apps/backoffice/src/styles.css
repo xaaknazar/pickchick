@@ -2019,7 +2019,7 @@ textarea {
   min-width: 0;
   margin: 0;
 }
-.login-form input {
+.login-form input:not([type='checkbox']) {
   width: 100%;
   min-height: 48px;
 }
@@ -2035,6 +2035,12 @@ textarea {
   text-decoration: underline;
   text-underline-offset: 4px;
   cursor: pointer;
+}
+.login-remember {
+  min-height: 32px;
+  padding: 0;
+  align-items: center;
+  font-size: 14px;
 }
 .login-form [hidden] {
   display: none;

@@ -44,7 +44,25 @@ import {
   storeDocumentsReady,
   storeDocumentsWritable,
 } from './store-documents.js';
-import { nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
+import { postSalesActs, salesActsBefore, salesActsReady } from './store-sales-acts.js';
+import {
+  isPlaceRulesQuery,
+  placeRulesReady,
+  placeRulesWritable,
+  readPlaceRules,
+  savePlaceRules,
+} from './store-place-rules.js';
+import {
+  REGISTER_SETTINGS_PERMISSION,
+  RegisterSettingsRequest,
+  isRegisterSettingsQuery,
+  publishRegisterSettings,
+  readRegisterSettings,
+  registerSettingsReady,
+  registerSettingsWritable,
+  type RegisterSettingsRequestInput,
+} from './register-settings.js';
+import { almatyDay, nomenclatureCommand, nomenclatureWritable } from './nomenclature-edit.js';
 import {
   isMenuQuery,
   menuDishCommand,
@@ -145,6 +163,9 @@ export * from './nomenclature.js';
 export * from './menu-dishes.js';
 export * from './realization.js';
 export * from './store-documents.js';
+export * from './store-sales-acts.js';
+export * from './store-place-rules.js';
+export * from './register-settings.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -669,6 +690,14 @@ export class Backoffice {
       // «Склад как в iiko» (03.12, cloud 090): read with 084 and 090, edit with the write rights.
       const storeDocs = this.options.calculatorEnabled === true && (await storeDocumentsReady(db));
       const storeDocsEdit = storeDocs && (await storeDocumentsWritable(db));
+      // «Склады списания по типам мест приготовления» (04.12, cloud 091): the rules are edited
+      // with the write rights of 090 and of the rule table.
+      const placeRules =
+        storeDocsEdit && (await placeRulesReady(db)) && (await placeRulesWritable(db));
+      // «Справочники кассы» (04.12, cloud 092): with its flag, read with the 092 rights, published
+      // with `write`.
+      const registerSettings = this.registerSettingsOn() && (await registerSettingsReady(db));
+      const registerSettingsEdit = registerSettings && (await registerSettingsWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
@@ -701,6 +730,8 @@ export class Backoffice {
                   ...(storeDocsEdit
                     ? (['store_docs.write', 'store_docs.write_past'] as const)
                     : []),
+                  ...(placeRules ? (['stock.settings'] as const) : []),
+                  ...(registerSettingsEdit ? ([REGISTER_SETTINGS_PERMISSION] as const) : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
                 // step 5: the staff assignment, while it is available.
@@ -873,6 +904,10 @@ export class Backoffice {
           ...(storeDocs
             ? { store_documents: true, ...(storeDocsEdit ? { store_documents_edit: true } : {}) }
             : {}),
+          // 04.12: the stores of the cooking places and the automatic write-offs (cloud 091).
+          ...(placeRules ? { store_place_rules: true } : {}),
+          // 04.12: «Справочники кассы» (cloud 092): GET .../ops/nomenclature?register=settings.
+          ...(registerSettings ? { register_settings: true } : {}),
         },
       };
     });
@@ -914,6 +949,18 @@ export class Backoffice {
         requirePermission(actor.effective, 'finance.read', true);
         return readCosting(db, branch, new Date());
       }
+      // «Справочники кассы» (04.12, cloud 092, register-settings.ts): `{register: 'settings'}`
+      // rides the nomenclature view (the gateway lists the views); every role reads (the cashier
+      // settings are not the stock, so no finance.read), while registerSettingsOn.
+      if (view === 'nomenclature' && isRegisterSettingsQuery(input) && this.registerSettingsOn()) {
+        if (!(await registerSettingsReady(db))) throw new ErrorCode('NOT_READY');
+        return readRegisterSettings(db, branch, input, {
+          canEdit:
+            can(actor.effective, REGISTER_SETTINGS_PERMISSION) &&
+            (await registerSettingsWritable(db)),
+          deliveryEnabled: this.options.registerSettingsDeliveryEnabled === true,
+        });
+      }
       // «Номенклатура и техкарты» (01.12, cloud 084): the iiko nomenclature with its cards.
       if (view === 'nomenclature' && this.options.calculatorEnabled === true) {
         requirePermission(actor.effective, 'finance.read', true);
@@ -925,6 +972,12 @@ export class Backoffice {
         }
         // «Акт реализации» (02.12, stage 3): `{realization: date}`, read only (realization.ts).
         if (isRealizationQuery(input)) return readRealization(db, branch, input, new Date());
+        // «Склады списания по типам мест приготовления» (04.12, cloud 091): `{store:
+        // 'place_rules'}` (store-place-rules.ts); `ready: false` before 091.
+        if (isPlaceRulesQuery(input)) {
+          if (!(await storeDocumentsReady(db))) throw new ErrorCode('NOT_READY');
+          return readPlaceRules(db, branch, input);
+        }
         // «Склад как в iiko» (03.12, stage 3, cloud 090): `{store: …}` (store-documents.ts).
         if (isStoreQuery(input)) return readStore(db, branch, input, new Date());
         return readNomenclature(db, branch, input, new Date());
@@ -1259,9 +1312,44 @@ export class Backoffice {
     if (P2_COMMAND_FLAGS[parsed.data.command.type].some((flag) => o[flag] !== true)) return null;
     return parsed.data;
   }
+  /**
+   * «Справочники кассы» in the cabinet (read, command, capability): with
+   * BACKOFFICE_CALCULATOR_ENABLED (the view family of the nomenclature, like the stores of the
+   * cooking places) or BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED. With both off nothing
+   * changes: no key, the command is unknown, the read is the nomenclature's.
+   */
+  private registerSettingsOn() {
+    return (
+      this.options.calculatorEnabled === true ||
+      this.options.registerSettingsDeliveryEnabled === true
+    );
+  }
+  /**
+   * «Справочники кассы» (register-settings.ts): a command of type register_settings_publish is
+   * parsed by its own envelope while registerSettingsOn (it also needs cloud 092 and the write
+   * rights, checked in the transaction); its lists are checked by the contract there.
+   */
+  private registerRequest(input: unknown): RegisterSettingsRequestInput | null {
+    if (!this.registerSettingsOn()) return null;
+    const command =
+      input !== null && typeof input === 'object'
+        ? (input as { command?: unknown }).command
+        : undefined;
+    if (
+      command === null ||
+      typeof command !== 'object' ||
+      (command as { type?: unknown }).type !== 'register_settings_publish'
+    )
+      return null;
+    return parse(RegisterSettingsRequest, input);
+  }
   async command(token: string, branch: string, input: unknown) {
-    const req: z.infer<typeof Request> | P1RequestInput | P2RequestInput =
-      this.p1Request(input) ?? this.p2Request(input) ?? parse(Request, input);
+    const req:
+      z.infer<typeof Request> | P1RequestInput | P2RequestInput | RegisterSettingsRequestInput =
+      this.registerRequest(input) ??
+      this.p1Request(input) ??
+      this.p2Request(input) ??
+      parse(Request, input);
     const manualRefund = req.command.type === 'manual_refund';
     const c0 = req.command;
     // A second-wave command checks every permission of its list (receive: supply.close and
@@ -1272,12 +1360,14 @@ export class Backoffice {
         : null;
     const permission: BackofficeAnyPermission = p2Permissions
       ? p2Permissions[0]!
-      : c0.type in P1_COMMAND_PERMISSIONS
-        ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
-        : commandPermission(
-            c0 as z.infer<typeof Request>['command'],
-            this.options.calculatorEnabled === true,
-          );
+      : c0.type === 'register_settings_publish'
+        ? REGISTER_SETTINGS_PERMISSION
+        : c0.type in P1_COMMAND_PERMISSIONS
+          ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
+          : commandPermission(
+              c0 as z.infer<typeof Request>['command'],
+              this.options.calculatorEnabled === true,
+            );
     try {
       return await transaction(this.pool, async (db) => {
         const actor = await this.scope(db, token, branch, permission);
@@ -1437,6 +1527,48 @@ export class Backoffice {
             (permission) =>
               can(actor.effective, permission, this.options.calculatorEnabled === true),
           );
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'store_sales_act_post') {
+          // «Акт реализации» posted to the stock (store-sales-acts.ts, owner 03.12.2026): 084, 086
+          // and 090 with the write rights; a day before today needs store_docs.write_past, a day
+          // after today is refused. The nightly worker posts the same act as the system.
+          if (!(await salesActsReady(db))) throw new ErrorCode('NOT_READY');
+          const now = new Date();
+          if (
+            c.day < almatyDay(now) &&
+            !can(actor.effective, 'store_docs.write_past', this.options.calculatorEnabled === true)
+          )
+            throw new ErrorCode('FORBIDDEN', 'STORE_PAST_DATE');
+          before = await salesActsBefore(db, branch, c.day);
+          const done = await postSalesActs(db, branch, c.day, now, actor.id);
+          result = done;
+          // The audit names the first act of realization of the day (else its first document).
+          entity =
+            done.documents.find((d) => d.document_type === 'sales')?.id ??
+            done.documents[0]?.id ??
+            null;
+        } else if (c.type === 'register_settings_publish') {
+          // «Справочники кассы» (register-settings.ts, owner 04.12.2026): 092 with the write
+          // rights; the right register.settings (the manager). The same set is a no-op.
+          if (!(await registerSettingsReady(db)) || !(await registerSettingsWritable(db)))
+            throw new ErrorCode('NOT_READY');
+          const done = await publishRegisterSettings(db, branch, actor.id, c);
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'store_place_rules_save') {
+          // «Склады списания по типам мест приготовления» (store-place-rules.ts, owner 04.12.2026):
+          // 090 and 091 with their write rights; the right stock.settings (the manager).
+          if (
+            !(await storeDocumentsReady(db)) ||
+            !(await storeDocumentsWritable(db)) ||
+            !(await placeRulesReady(db)) ||
+            !(await placeRulesWritable(db))
+          )
+            throw new ErrorCode('NOT_READY');
+          const done = await savePlaceRules(db, branch, actor.id, c);
           result = done.result;
           before = done.before;
           entity = done.entity;

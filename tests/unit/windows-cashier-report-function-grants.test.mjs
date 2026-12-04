@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import {
   KASPI_SCHEMA_ROW,
   POS_PAIRING_SCHEMA_ROW,
+  REGISTER_SETTINGS_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -27,8 +28,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 31, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema030 required/);
+  for (const length of [15, 32, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema031 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -46,6 +47,11 @@ test('functionGrantPlan: report helpers from schema016, sales helpers from schem
   // The reviewed pairing 030 (ADR-0020) only widens a CHECK: exactly the 028 plan as well.
   assert.deepEqual(
     functionGrantPlan(30, { workerRoles: [...WORKER_ROLES] }),
+    functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
+  );
+  // The reviewed register settings 031 adds trigger functions only: the 028 plan again.
+  assert.deepEqual(
+    functionGrantPlan(31, { workerRoles: [...WORKER_ROLES] }),
     functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
   );
   assert.deepEqual(WORKER_FUNCTIONS, ['append_cashier_order_report(uuid)']);
@@ -168,6 +174,49 @@ test('030 is accepted only as the reviewed pairing file: one CHECK widened, no f
     'ALTER TABLE terminal_access_registry DROP CONSTRAINT terminal_access_registry_mode_check',
     "ALTER TABLE terminal_access_registry ADD CONSTRAINT terminal_access_registry_mode_check CHECK (mode IN ('prep','assembly','display','pos'))",
   ]);
+});
+
+test('031 is accepted only as the reviewed register settings file: trigger functions only, no helper or grant', async () => {
+  assert.deepEqual(Object.keys(REGISTER_SETTINGS_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(REGISTER_SETTINGS_SCHEMA_ROW.scope, 'edge');
+  assert.match(REGISTER_SETTINGS_SCHEMA_ROW.version, /^031_[a-z_]+\.sql$/);
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  const files = (await readdir(migrations)).filter((name) => name.startsWith('031_'));
+  if (files.length === 0) {
+    assert.ok(ledger.length <= PINNED_MIN + 2);
+    return;
+  }
+  // Once 031 is in this repository it must be the reviewed file, or this tool is reviewed again.
+  assert.deepEqual(files, [REGISTER_SETTINGS_SCHEMA_ROW.version]);
+  const text = await migration(REGISTER_SETTINGS_SCHEMA_ROW.version);
+  assert.equal(
+    createHash('sha256').update(text).digest('hex'),
+    REGISTER_SETTINGS_SCHEMA_ROW.checksum,
+  );
+  const { version, checksum, scope } = ledger[PINNED_MIN + 2];
+  assert.deepEqual({ scope, version, checksum }, REGISTER_SETTINGS_SCHEMA_ROW);
+  const created = [...text.matchAll(/CREATE (OR REPLACE )?FUNCTION (\w+)\(\) RETURNS (\w+)/g)];
+  assert.equal(created.length, (text.match(/CREATE (?:OR REPLACE )?FUNCTION/g) ?? []).length);
+  assert.deepEqual(
+    created.map(([, replace, name, returns]) => [replace, name, returns]),
+    [
+      [undefined, 'guard_register_settings_active', 'trigger'],
+      [undefined, 'guard_register_settings_receipt', 'trigger'],
+    ],
+  );
+  assert.doesNotMatch(text, /SECURITY DEFINER|GRANT |REVOKE /);
+  // No earlier non-trigger edge function is called from it.
+  const earlier = (await readdir(migrations)).filter((name) => /^0([0-2]\d|30)_/.test(name));
+  const helpers = new Set();
+  for (const name of earlier)
+    for (const [, fn, head] of (await migration(name)).matchAll(
+      /CREATE (?:OR REPLACE )?FUNCTION (\w+)\(([^$]*?)AS \$\$/g,
+    ))
+      if (!/RETURNS trigger\b/.test(head)) helpers.add(fn);
+  assert.ok(helpers.has('append_cashier_order_report') && helpers.has('pos_shift_cash'));
+  for (const fn of helpers) assert.doesNotMatch(text, new RegExp(`\\b${fn}\\s*\\(`), fn);
 });
 
 test('the tool grants or revokes EXECUTE on functions only and never prints driver text', async () => {

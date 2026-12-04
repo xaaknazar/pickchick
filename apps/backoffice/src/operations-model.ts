@@ -98,7 +98,10 @@ export function commandPermission(command: Data): string {
       return 'menu_links.write';
     case 'menu_links_approve':
       return 'menu_links.approve';
+    // «Склады списания» (04.12.2026, store_place_rules_save): the store of the sales by cooking
+    // place, as in iiko.
     case 'stock_settings':
+    case 'store_place_rules_save':
       return 'stock.settings';
     case 'consumption_retry':
     case 'consumption_skip':
@@ -141,10 +144,15 @@ export function commandPermission(command: Data): string {
     case 'assembly_chart_save':
     case 'assembly_chart_delete':
       return 'charts.write';
-    // «Склад» (stage 3, 03.12.2026): a date before today also needs store_docs.write_past.
+    // «Склад» (stage 3, 03.12.2026): a date before today also needs store_docs.write_past;
+    // «Сформировать акт реализации» (store_sales_act_post) too for a day before today.
     case 'store_document_save':
     case 'store_document_state':
+    case 'store_sales_act_post':
       return 'store_docs.write';
+    // «Справочники кассы» (stage 4, 04.12.2026): the whole set as a new version for the cash desk.
+    case 'register_settings_publish':
+      return 'register.settings';
     case 'revoke_device':
       return 'devices.write';
     case 'cancel_order':
@@ -316,6 +324,8 @@ export const RIGHTS_TEXT: Record<string, string> = {
     'Складские документы ведут управляющий, начальник смены и бухгалтер-калькулятор.',
   'store_docs.write_past':
     'Документ с датой до сегодняшнего дня создаёт и меняет только управляющий.',
+  'register.settings':
+    'Справочники кассы меняет управляющий точки. Для вашей роли они только для просмотра.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the
@@ -394,6 +404,11 @@ export class OperationsModel {
   branch = '';
   period = 'day';
   filters: ReportFilters = {};
+  /**
+   * The answer of the last command that went through (null before one, after a failure or a
+   * recovered request): «Сформировать акт реализации» shows its day, documents and warnings.
+   */
+  lastResult: unknown = null;
   private generation = 0;
   /** auditFixes of the last snapshot of this person and branch (survives a reload of the tab). */
   private known = false;
@@ -427,6 +442,7 @@ export class OperationsModel {
     this.pending = null;
     this.error = null;
     this.known = false;
+    this.lastResult = null;
   }
   async load(
     actor: string,
@@ -547,9 +563,14 @@ export class OperationsModel {
     this.error = null;
     this.changed();
     let success = false;
+    this.lastResult = null;
     try {
-      await this.api(`branches/${p.branch}/commands`, { method: 'POST', body: p.request });
+      const answer = await this.api(`branches/${p.branch}/commands`, {
+        method: 'POST',
+        body: p.request,
+      });
       if (generation !== this.generation) return false;
+      this.lastResult = answer ?? null;
       this.store.removeItem(this.key());
       this.pending = null;
       success = true;
@@ -689,6 +710,7 @@ export class OperationsModel {
       // «Номенклатура и техкарты» (01.12): 'nomenclature' (nomenclature-model.ts).
       // «Меню и блюда» (02.12): 'nomenclature' with menu=dishes (menu-dishes-model.ts).
       // «Склад» (03.12): 'nomenclature' with store=… (store-documents-model.ts).
+      // «Справочники кассы» (04.12): 'nomenclature' with register=settings.
       | 'nomenclature',
     query: Record<string, string> = {},
   ) {

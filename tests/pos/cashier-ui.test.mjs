@@ -17,7 +17,7 @@ import {
   voidSubject,
 } from '../../apps/pos/dist/model.js';
 import { ApiError, errorMessage, saleErrorMessage } from '../../apps/pos/dist/api.js';
-import { SaleView } from '../../apps/pos/dist/v2/sale-view.js';
+import { SaleView, paymentTiles } from '../../apps/pos/dist/v2/sale-view.js';
 import {
   DAY_SUM_NOTE,
   OpsView,
@@ -72,6 +72,13 @@ import {
   posSale as parseSale,
   shiftReport as parseReport,
   tenderRefundable,
+  cashChoices,
+  cashMovementBody,
+  cashMovementText,
+  paymentName,
+  paymentOrder,
+  reasonName,
+  removalReasons,
 } from '../../apps/pos/dist/types.js';
 
 const memory = () => {
@@ -5443,4 +5450,299 @@ test('ЗАКАЗЫ reads the whole branch; an edge without the route keeps the d
   await model.refreshBranchOrders('2026-11-01', '2026-11-23');
   assert.equal(calls.length, 3);
   assert.equal(model.state.error, null);
+});
+
+// ---- Register settings («Справочники кассы», edge 031) --------------------------------------
+
+const REGISTER_SETTINGS = {
+  version: 3,
+  payment_names: {
+    cash: 'Наличка',
+    kaspi_terminal: 'Каспи QR',
+    kaspi_manual: 'Kaspi вручную',
+    aggregator_yandex_eda: 'Яндекс Еда',
+    aggregator_glovo: 'Glovo',
+    chocofood: 'ChocoFood',
+    staff_meal: 'Питание сотрудника',
+    marketing: 'Маркетинг',
+  },
+  payment_order: [
+    'kaspi_terminal',
+    'cash',
+    'chocofood',
+    'kaspi_manual',
+    'marketing',
+    'staff_meal',
+    'aggregator_yandex_eda',
+    'aggregator_glovo',
+  ],
+  removal_reasons: [
+    { code: 'defect', name: 'Брак', writeoff: true },
+    { code: 'guest_changed_mind', name: 'Гость передумал', writeoff: false },
+  ],
+  cash_types: [
+    { code: 'petty_cash', name: 'Подотчёт', direction: 'out' },
+    { code: 'change_in', name: 'Размен из банка', direction: 'in' },
+  ],
+};
+
+test('register settings: the pos/config parser keeps a valid version and drops a malformed one', () => {
+  const base = posConfigFor();
+  assert.equal(parsePosConfig(base).register_settings, null, 'absent: none');
+  assert.equal(parsePosConfig({ ...base, register_settings: null }).register_settings, null);
+  assert.deepEqual(
+    parsePosConfig({ ...base, register_settings: REGISTER_SETTINGS }).register_settings,
+    REGISTER_SETTINGS,
+  );
+  const broken = [
+    { ...REGISTER_SETTINGS, version: 0 },
+    { ...REGISTER_SETTINGS, payment_names: { cash: ' ' } },
+    { ...REGISTER_SETTINGS, payment_order: ['cash', 'cash'] },
+    { ...REGISTER_SETTINGS, removal_reasons: [{ code: 'Брак', name: 'Брак', writeoff: true }] },
+    { ...REGISTER_SETTINGS, removal_reasons: [{ code: 'defect', name: 'Брак' }] },
+    { ...REGISTER_SETTINGS, cash_types: [{ code: 'x1', name: 'Подотчёт', direction: 'up' }] },
+    'settings',
+  ];
+  for (const value of broken)
+    assert.equal(
+      parsePosConfig({ ...base, register_settings: value }).register_settings,
+      null,
+      'a malformed version never refuses the config; the desk keeps today',
+    );
+});
+
+test('register settings: payment names, order, reasons and cash choices; null keeps today', () => {
+  const none = posConfigFor({ register_settings: null });
+  const set = { register_settings: REGISTER_SETTINGS };
+  assert.equal(paymentName(none, 'kaspi_terminal'), 'Kaspi терминал');
+  assert.equal(paymentName(set, 'kaspi_terminal'), 'Каспи QR');
+  assert.deepEqual(paymentOrder(none, ['cash', 'kaspi_terminal']), ['cash', 'kaspi_terminal']);
+  assert.deepEqual(paymentOrder(set, ['cash', 'staff_meal', 'kaspi_terminal']), [
+    'kaspi_terminal',
+    'cash',
+    'staff_meal',
+  ]);
+  assert.deepEqual(
+    removalReasons(none).map((r) => r.name),
+    [
+      'Гость передумал',
+      'Неверный заказ',
+      'Качество блюда',
+      'Агрегатор отменил',
+      'Ошибка кассира',
+      'Другое',
+    ],
+  );
+  assert.deepEqual(removalReasons(set), [
+    { code: 'defect', name: 'Брак' },
+    { code: 'guest_changed_mind', name: 'Гость передумал' },
+  ]);
+  assert.equal(reasonName(set, 'defect'), 'Брак');
+  assert.equal(reasonName(set, 'quality'), 'Качество блюда', 'a hidden built-in keeps its name');
+  assert.equal(reasonName(none, 'old_custom'), 'old_custom');
+  assert.deepEqual(cashChoices(none, 'in'), [{ label: 'Размен' }, { label: 'Пополнение' }]);
+  assert.deepEqual(cashChoices(none, 'out'), [
+    { label: 'Инкассация' },
+    { label: 'Выдача размена' },
+  ]);
+  assert.deepEqual(cashChoices(set, 'out'), [{ label: 'Подотчёт', type_code: 'petty_cash' }]);
+  assert.deepEqual(
+    cashChoices({ register_settings: { ...REGISTER_SETTINGS, cash_types: [] } }, 'in'),
+    [{ label: 'Размен' }, { label: 'Пополнение' }],
+    'no active type of a direction: today presets',
+  );
+  assert.deepEqual(cashMovementBody('in', '1000', { label: 'Размен' }), {
+    direction: 'in',
+    amount_minor: '1000',
+    reason: 'Размен',
+  });
+  assert.deepEqual(
+    cashMovementBody('out', '5000', { label: 'Подотчёт', type_code: 'petty_cash' }, ' Ивану '),
+    { direction: 'out', amount_minor: '5000', reason: 'Ивану', type_code: 'petty_cash' },
+  );
+  assert.equal(cashMovementText({ direction: 'in', reason: 'Размен' }), 'Внесение · Размен');
+  assert.equal(
+    cashMovementText({
+      direction: 'out',
+      reason: 'Подотчёт',
+      type_code: 'petty_cash',
+      type_name: 'Подотчёт',
+    }),
+    'Подотчёт',
+  );
+  assert.equal(
+    cashMovementText({ direction: 'out', reason: 'Ивану', type_code: 'gone' }),
+    'Изъятие · Ивану',
+    'a type of an older version without a name',
+  );
+  assert.equal(paymentTiles(none), paymentTiles(posConfigFor()), 'null: the built-in tiles');
+});
+
+test('screens: register settings order and name the payment tiles; «Смешанная» follows its methods', async () => {
+  const edge = saleEdge({ config: posConfigFor({ register_settings: REGISTER_SETTINGS }) });
+  const model = await saleCashier(edge);
+  const { view } = screens(model);
+  await reviewed(model, edge);
+  view.setState({ screen: 'pay' });
+  const labels = view.values().saleTiles.map((t) => t.label);
+  assert.deepEqual(labels, [
+    'КАСПИ QR',
+    'НАЛИЧКА',
+    'CHOCOFOOD',
+    'KASPI ВРУЧНУЮ',
+    'СМЕШАННАЯ',
+    'МАРКЕТИНГ',
+    'ПИТАНИЕ СОТРУДНИКА',
+    // Aggregators turn the order into theirs (owner 04.12.2026): always after the methods.
+    'ЯНДЕКС ЕДА',
+    'GLOVO',
+  ]);
+  assert.ok(!labels.some((l) => /тест|test/i.test(l)));
+  // The same desk without a version: today's tiles, byte for byte.
+  const plain = saleEdge({ config: posConfigFor({ register_settings: null }) });
+  const today = await saleCashier(plain);
+  const other = screens(today);
+  await reviewed(today, plain);
+  other.view.setState({ screen: 'pay' });
+  assert.deepEqual(
+    other.view.values().saleTiles.map((t) => t.label),
+    [
+      'НАЛИЧНЫЕ',
+      'KASPI ТЕРМИНАЛ',
+      'KASPI ВРУЧНУЮ',
+      'СМЕШАННАЯ',
+      'CHOCOFOOD',
+      'ПИТАНИЕ СОТРУДНИКА',
+      'МАРКЕТИНГ',
+      'ЯНДЕКС ЕДА',
+      'GLOVO',
+    ],
+  );
+});
+
+test('register settings: void with a back-office reason; a hidden one is refused; REASON_UNKNOWN ends the command', async () => {
+  const edge = saleEdge({ config: posConfigFor({ register_settings: REGISTER_SETTINGS }) });
+  const model = await saleCashier(edge);
+  const { ops } = opsScreens(model);
+  const id = await soldAndOpened(model, edge);
+  await ops.openCard(id);
+  await ops.templateValues(legacyShift, 'orders').opsCardVoidPick();
+  assert.deepEqual(
+    ops.templateValues(legacyShift, 'orders').opsReasons.map((r) => r.label),
+    ['Брак', 'Гость передумал'],
+  );
+  await model.voidSale({ reason_code: 'quality', reason: 'Качество блюда' });
+  assert.equal(model.state.error.message, 'REFUND_REASON_REQUIRED', 'not active in the version');
+  await model.requestApproval(MANAGER_PIN, 'void', voidSubject(model.state.sale));
+  // The edge has a newer version without «Брак»: the definite refusal ends the key.
+  edge.edge.opReject = new ApiError('REASON_UNKNOWN', 409);
+  const reads = edge.calls.filter((c) => c.path === 'pos/config').length;
+  edge.edge.config = posConfigFor({
+    register_settings: { ...REGISTER_SETTINGS, version: 4, removal_reasons: [] },
+  });
+  await model.voidSale({ reason_code: 'defect', reason: 'Брак', fiscal_sale_issued: false });
+  assert.equal(model.state.error.message, 'REASON_UNKNOWN');
+  assert.equal(
+    saleErrorMessage(model.state.error),
+    'Эта причина больше не действует - выберите другую',
+  );
+  assert.equal(model.state.pending, null, 'the command is over');
+  assert.equal(lastOp(edge).body.reason_code, 'defect');
+  assert.ok(edge.calls.filter((c) => c.path === 'pos/config').length > reads, 'config read again');
+  assert.equal(model.state.posConfig.register_settings.version, 4);
+  // No active reason left: the void card offers none, so nothing can be sent.
+  assert.deepEqual(removalReasons(model.state.posConfig), []);
+});
+
+test('register settings: a custom reason code reaches the edge and the journal accepts it', async () => {
+  const edge = saleEdge({ config: posConfigFor({ register_settings: REGISTER_SETTINGS }) }),
+    storage = memory();
+  const model = await saleCashier(edge, storage);
+  const id = await soldAndOpened(model, edge);
+  await model.requestApproval(MANAGER_PIN, 'void', voidSubject(model.state.sale));
+  await model.voidSale({ reason_code: 'defect', reason: 'Брак', fiscal_sale_issued: false });
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.equal(lastOp(edge).path, `pos/sales/${id}/void`);
+  assert.equal(lastOp(edge).body.reason_code, 'defect');
+  assert.equal(model.state.order.state, 'cancelled');
+  // A desk journal written with a custom code survives a restart.
+  const restored = await saleCashier(edge, storage);
+  assert.equal(restored.state.error, null, String(restored.state.error));
+});
+
+test('register settings: a typed cash movement sends type_code; an unknown type is refused', async () => {
+  const f = fixture(),
+    storage = memory();
+  f.actor.role = 'shift_manager';
+  f.credential.role = 'shift_manager';
+  let config = posConfigFor({ register_settings: REGISTER_SETTINGS }),
+    reject = null,
+    answered = null;
+  const moves = [];
+  const api = async (path, auth, options = {}) => {
+    if (path === 'pos/config') return config;
+    if (path === `cash-shifts/${f.shift.shift_id}/movements`) {
+      moves.push(globalThis.structuredClone(options));
+      if (reject) throw reject;
+      const move = {
+        id: options.key,
+        staff_id: f.actor.staff_id,
+        ...options.body,
+        created_at: new Date().toISOString(),
+        ...(options.body.type_code ? { type_name: 'Подотчёт' } : {}),
+      };
+      answered = { ...f.shift, cash_movements: [move] };
+      return answered;
+    }
+    return f.api(path, auth, options);
+  };
+  const model = new PosController(api, memory(), storage, randomUUID);
+  await model.login(JSON.stringify(f.credential));
+  assert.ok(model.state.shift, String(model.state.error));
+  await model.moveCash('out', '5000', 'Ивану', 'unknown_type');
+  assert.equal(model.state.error.message, 'CASH_TYPE_UNKNOWN', 'checked before sending');
+  await model.moveCash('in', '5000', 'Подотчёт', 'petty_cash');
+  assert.equal(model.state.error.message, 'CASH_TYPE_UNKNOWN', 'a type has one direction');
+  assert.equal(moves.length, 0);
+  let journaled;
+  const write = storage.setItem;
+  storage.setItem = (k, v) => {
+    journaled ??= JSON.parse(v).pending;
+    write(k, v);
+  };
+  await model.moveCash('out', '5000', 'Ивану', 'petty_cash');
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(moves[0].body, {
+    direction: 'out',
+    amount_minor: '5000',
+    reason: 'Ивану',
+    type_code: 'petty_cash',
+  });
+  assert.deepEqual(journaled.body, moves[0].body, 'the journal keeps the type');
+  assert.equal(model.state.pending, null);
+  assert.equal(cashMovementText(parseShift(answered).cash_movements[0]), 'Подотчёт · Ивану');
+  // The edge has a newer version without the type: the key ends and the types are read again.
+  reject = new ApiError('CASH_TYPE_UNKNOWN', 409);
+  config = posConfigFor({
+    register_settings: { ...REGISTER_SETTINGS, version: 4, cash_types: [] },
+  });
+  await model.moveCash('out', '5000', 'Ивану', 'petty_cash');
+  assert.equal(model.state.error.message, 'CASH_TYPE_UNKNOWN');
+  assert.equal(
+    errorMessage(model.state.error),
+    'Этот тип внесения или изъятия больше не действует - выберите другой',
+  );
+  assert.equal(model.state.pending, null);
+  assert.equal(model.state.posConfig.register_settings.version, 4);
+  assert.deepEqual(cashChoices(model.state.posConfig, 'out'), [
+    { label: 'Инкассация' },
+    { label: 'Выдача размена' },
+  ]);
+  // Without a version the movement is today's: three keys, no type.
+  reject = null;
+  config = posConfigFor({ register_settings: null });
+  await model.refreshPosConfig(true);
+  await model.moveCash('in', '2000', 'Размен');
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(moves.at(-1).body, { direction: 'in', amount_minor: '2000', reason: 'Размен' });
 });

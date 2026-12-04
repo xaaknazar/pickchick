@@ -4,9 +4,10 @@
 // collects what the cashier taps; every money effect goes through the durable controller.
 import {
   money,
+  paymentName,
   pickupText,
-  REFUND_REASONS,
-  REFUND_REASON_NAMES,
+  reasonName,
+  removalReasons,
   REFUNDABLE_METHODS,
   tenderRefundable,
   terminalNetMinor,
@@ -389,9 +390,14 @@ export class OpsView {
       },
     });
   }
+  /** Name of a payment method on this desk (register settings of edge 031, else built-in). */
+  methodName(code) {
+    return paymentName(this.model.state.posConfig, code);
+  }
   pickReason(code) {
     const card = this.state.card;
-    const preset = (c) => (c && c !== 'other' ? REFUND_REASON_NAMES[c] : '');
+    // The reason name is the preset text; «Другое» (built-in other) asks the cashier to type.
+    const preset = (c) => (c && c !== 'other' ? reasonName(this.model.state.posConfig, c) : '');
     // A typed reason is kept; a preset one follows the chosen code.
     const reason =
       !card.reason || card.reason === preset(card.reason_code) ? preset(code) : card.reason;
@@ -588,7 +594,7 @@ export class OpsView {
       })),
       opsCardTenders: sale.tenders.map((x) => ({
         key: x.tender_id,
-        name: METHOD_NAMES[x.method] + (x.reference ? ' · ' + x.reference : ''),
+        name: this.methodName(x.method) + (x.reference ? ' · ' + x.reference : ''),
         sum: money(x.amount_minor),
         left:
           tenderRefundable(sale, x.tender_id) === BigInt(x.amount_minor)
@@ -597,7 +603,7 @@ export class OpsView {
       })),
       opsCardRefunds: sale.refunds.map((r) => ({
         key: r.refund_id,
-        text: `${r.kind === 'void' ? 'Отмена' : 'Возврат'} · ${time(r.created_at)} · ${REFUND_REASON_NAMES[r.reason_code] ?? r.reason_code}`,
+        text: `${r.kind === 'void' ? 'Отмена' : 'Возврат'} · ${time(r.created_at)} · ${reasonName(this.model.state.posConfig, r.reason_code)}`,
         sum: '-' + money(r.amount_minor),
         print: g(() => this.print(refundTicket(sale, r, this.terminalLabel))),
       })),
@@ -627,8 +633,8 @@ export class OpsView {
     if (card.mode === 'view') return values;
     const ready = !this.missing();
     Object.assign(values, {
-      opsReasons: REFUND_REASONS.map((code) => ({
-        label: REFUND_REASON_NAMES[code],
+      opsReasons: removalReasons(this.model.state.posConfig).map(({ code, name }) => ({
+        label: name,
         pressed: card.reason_code === code ? 'true' : 'false',
         bg: card.reason_code === code ? 'var(--blue)' : '#fff',
         fg: card.reason_code === code ? '#fff' : 'var(--n900)',
@@ -672,7 +678,7 @@ export class OpsView {
           const amount = a.all ? left : tiyn(a.digits);
           return {
             key: x.tender_id,
-            name: METHOD_NAMES[x.method],
+            name: this.methodName(x.method),
             left: 'можно вернуть ' + money(left.toString()),
             amount: amount > 0n ? money(amount.toString()) : '-',
             border: card.edit === x.tender_id ? 'var(--blue)' : 'var(--n300)',
@@ -746,7 +752,7 @@ export class OpsView {
         no: '№' + r.display_number,
         time: time(r.created_at),
         kind: r.kind === 'refund' ? 'Возврат' : 'Продажа',
-        methods: r.methods.map((m) => METHOD_NAMES[m]).join(' + '),
+        methods: r.methods.map((m) => this.methodName(m)).join(' + '),
         sum: money(r.amount_minor),
         record: g(() => this.askPending(r)),
       })),
@@ -766,7 +772,7 @@ export class OpsView {
       shiftPays: report
         ? report.methods.map((m) => ({
             name:
-              METHOD_NAMES[m.method] +
+              this.methodName(m.method) +
               (m.refunds_minor === '0' ? '' : ' · возвраты ' + money(m.refunds_minor)),
             sum: money(m.sales_minor),
             color: NO_REVENUE.includes(m.method) ? 'var(--n600)' : 'var(--blue)',
@@ -987,7 +993,7 @@ export class OpsView {
         value: money(amount),
       })),
       opsReportMethods: report.methods.map((m) => ({
-        name: `${METHOD_NAMES[m.method]} · ${m.count}`,
+        name: `${this.methodName(m.method)} · ${m.count}`,
         value:
           money(m.sales_minor) + (m.refunds_minor === '0' ? '' : ' / -' + money(m.refunds_minor)),
       })),
@@ -1154,7 +1160,7 @@ export class OpsView {
         title: '1 · Сводка смены',
         rows: [
           ...report.methods.map((m) => ({
-            label: METHOD_NAMES[m.method],
+            label: this.methodName(m.method),
             value:
               money(m.sales_minor) +
               (m.refunds_minor === '0' ? '' : ' / -' + money(m.refunds_minor)),

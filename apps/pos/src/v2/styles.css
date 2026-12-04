@@ -296,6 +296,22 @@ button:focus-visible {
 .cash-actions button {
   flex: 1;
 }
+.cash-reasons {
+  flex-wrap: wrap;
+}
+.cash-reasons button {
+  min-width: 30%;
+}
+.cash-comment {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  margin: 0 0 12px;
+  padding: 0 14px;
+  border: 1px solid #c9cfd9;
+  border-radius: 12px;
+  font: 600 18px Montserrat;
+}
 .cash-reasons .selected {
   background: #0047bb;
   color: white;

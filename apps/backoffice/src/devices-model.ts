@@ -1,4 +1,4 @@
-import { ApiError, type Request } from './api.js';
+import { ApiError, message, type Request } from './api.js';
 import { object, type Data } from './operations-model.js';
 type Api = (path: string, request?: Request) => Promise<unknown>;
 export type DeviceRow = {
@@ -95,6 +95,9 @@ export class DevicesModel {
   private epoch = 0;
   private loadSequence = 0;
   private receivedAt = 0;
+  /** What the page last showed: a background refresh that changes nothing does not redraw it. */
+  private shown = '';
+  private shownAt = 0;
   private pendingInventory: { fingerprint: string; request_id: string } | null = null;
   now() {
     return this.data
@@ -116,6 +119,7 @@ export class DevicesModel {
     this.pendingInventory = null;
     this.busy = false;
     this.uncertain = false;
+    this.shown = '';
   }
   hideCode() {
     this.code = null;
@@ -168,7 +172,24 @@ export class DevicesModel {
         this.kiosk = null;
       }
     }
-    if (epoch === this.epoch) this.changed();
+    if (epoch !== this.epoch) return;
+    // Owner 03.12.2026: the page froze and jumped to the top every 3 s. Redraw only when the
+    // devices, the error, or the shown code changed, and at least every 30 s for «в сети».
+    // Heartbeat times move every few seconds; they alone wait for the 30 s redraw.
+    const beat = new Set(['as_of', 'observed_at', 'last_seen_at', 'edge_last_seen_at']);
+    const shown = JSON.stringify(
+      [
+        this.data,
+        this.error ? message(this.error) : null,
+        this.code?.command_id ?? null,
+        this.kiosk?.login ?? null,
+      ],
+      (key, value: unknown) => (beat.has(key) ? undefined : value),
+    );
+    if (shown === this.shown && Date.now() - this.shownAt < 30_000) return;
+    this.shown = shown;
+    this.shownAt = Date.now();
+    this.changed();
   }
   async issue(body: Data) {
     return this.send('pairing-codes', body);

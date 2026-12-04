@@ -123,6 +123,9 @@ test('ErrorSchema lists every POS code of PosErrorCodeSchema and the KDS handove
     'TERMINAL_NOT_LINKED',
     'TERMINAL_BUSY',
     'TERMINAL_ATTEMPT_INVALID',
+    // «Справочники кассы» (04.12, edge 031): a reason or cash type not active on this point.
+    'REASON_UNKNOWN',
+    'CASH_TYPE_UNKNOWN',
   ]);
   const listed = ErrorSchema.shape.code.options;
   for (const code of [...POS_CODES, ...KDS_CODES]) {

@@ -34,7 +34,16 @@ import {
   newDraft,
   pastBlocked,
   periodProblem,
+  positionsText,
   priceMinor,
+  SALES_ITEM_WARNING_LABELS,
+  SALES_WARNING_LABELS,
+  salesActCommand,
+  salesActHeadline,
+  salesActReason,
+  salesActResult,
+  salesDayProblem,
+  salesWarningText,
   saveCommand,
   stateCommand,
   storeChoices,
@@ -43,6 +52,32 @@ import {
   storeText,
   storesView,
   unitPrice,
+  // «Склады списания» and the automatic acts of writeoff (04.12.2026).
+  PLACE_RULES_REASON,
+  SOURCE_FILTER_LABELS,
+  autoNoteText,
+  bySource,
+  documentKindText,
+  isAutoDocument,
+  lastAutoDay,
+  mainStore,
+  mainStoreLabel,
+  placeRows,
+  placeRulesCommand,
+  placeRulesCount,
+  placeRulesDirty,
+  placeRulesDraft,
+  placeRulesErrorText,
+  placeRulesProblem,
+  placeRulesQuery,
+  placeRulesView,
+  placeRulesWritable,
+  placeStoreOptions,
+  placeStoreText,
+  rulesText,
+  salesActGroups,
+  salesDocumentText,
+  storePlaceRulesAvailable,
 } from '../../apps/backoffice/dist/store-documents-model.js';
 
 const branch = randomUUID();
@@ -125,7 +160,7 @@ test('ops/nomenclature?store=… in the cabinet and the operator proxy', async (
     new URL('../../apps/backoffice/server.mjs', import.meta.url),
     'utf8',
   );
-  for (const module of ['store-documents', 'store-documents-model'])
+  for (const module of ['store-documents', 'store-documents-model', 'store-opening-import'])
     assert.match(server, new RegExp(`'${module}',`), module + ' is served');
 });
 
@@ -587,4 +622,520 @@ test('buttons by status, read only act of realization and the past', () => {
     commandReason({ document_type: 'inventory', date_at: '2026-12-03T09:05' }, null, 'save'),
     'Склад: сохранение, Инвентаризация от 03.12.2026 09:05',
   );
+});
+
+test('«Сформировать акт реализации»: the day, the command and its result in words', () => {
+  const today = '2026-12-03';
+  assert.equal(salesDayProblem('2026-12-02', today, true), null);
+  assert.equal(salesDayProblem('2026-12-03', today, false), null, 'today: the act so far');
+  assert.equal(salesDayProblem('2026-12-02', today, false), 'past');
+  assert.match(salesDayProblem('2026-12-04', today, true), /Будущий день/);
+  assert.match(salesDayProblem('', today, true), /Выберите день/);
+  assert.deepEqual(salesActCommand('2026-12-02'), {
+    type: 'store_sales_act_post',
+    day: '2026-12-02',
+  });
+  assert.equal(salesActReason('2026-12-02'), 'Склад: акт реализации за 02.12.2026');
+  assert.equal(commandPermission({ type: 'store_sales_act_post' }), 'store_docs.write');
+  assert.equal(auditAction('store_sales_act_post').section, 'Склад');
+  for (const reason of ['SALES_DAY_FUTURE', 'STORE_NO_DEFAULT', 'SALES_ACT_TOO_LARGE'])
+    assert.ok(reasonMessage(reason), reason);
+  assert.deepEqual([1, 2, 4, 5, 11, 12, 21, 22, 25, 111].map(positionsText), [
+    '1 позиция',
+    '2 позиции',
+    '4 позиции',
+    '5 позиций',
+    '11 позиций',
+    '12 позиций',
+    '21 позиция',
+    '22 позиции',
+    '25 позиций',
+    '111 позиций',
+  ]);
+
+  const act = randomUUID(),
+    gone = randomUUID();
+  const answer = {
+    day: '2026-12-02',
+    date_at: '2026-12-02T23:59',
+    documents: [
+      {
+        id: act,
+        number: 4,
+        store_id: KITCHEN,
+        status: 'processed',
+        revision: 2,
+        lines: 12,
+        action: 'updated',
+      },
+      {
+        id: gone,
+        number: '1',
+        store_id: BAR,
+        status: 'deleted',
+        revision: 3,
+        lines: 0,
+        action: 'deleted',
+      },
+    ],
+    warnings: [
+      { code: 'no_link', name: 'Синтетический бургер', quantity: '2', kind: 'product' },
+      {
+        code: 'no_chart',
+        name: 'Сырный соус',
+        product_name: 'Синтетический бургер',
+        quantity: 1.5,
+      },
+      { code: 'item_missing', name: '', quantity: '1.000000000' },
+      { code: 'other', name: 'X', quantity: 'много' },
+    ],
+    item_warnings: [{ code: 'NESTED_NO_CHART', item_id: FILLET, name: 'С* Заготовка' }],
+    truncated: false,
+    totals: { positions: 4, sold_quantity: '6', not_written_off: '5.5', lines: 12 },
+  };
+  // The gateway envelope or the bare result: the same.
+  const r = salesActResult({ status: 'applied', result: answer }, '2026-12-02');
+  assert.deepEqual(salesActResult(answer, '2026-12-02'), r);
+  assert.equal(r.positions, 12);
+  assert.deepEqual(
+    r.documents.map((d) => [d.number, d.status, d.lines, d.action]),
+    [
+      ['4', 'processed', 12, 'updated'],
+      ['1', 'deleted', 0, 'deleted'],
+    ],
+  );
+  assert.equal(salesActHeadline(r), 'Акт за 02.12.2026 проведён: 12 позиций');
+  assert.deepEqual(r.warnings.map(salesWarningText), [
+    'Не списано: Синтетический бургер × 2 (нет связи с меню)',
+    'Не списано: Сырный соус (Синтетический бургер) × 1,5 (нет техкарты)',
+    'Не списано: позиция без названия × 1 (позиция удалена)',
+    'Не списано: X × ? (причина не указана)',
+  ]);
+  assert.deepEqual(r.item_warnings, [{ code: 'NESTED_NO_CHART', name: 'С* Заготовка' }]);
+  assert.equal(SALES_WARNING_LABELS.no_link, 'нет связи с меню');
+  assert.equal(SALES_WARNING_LABELS.no_chart, 'нет техкарты');
+  assert.equal(SALES_WARNING_LABELS.item_missing, 'позиция удалена');
+  // Lines as an array count the same.
+  assert.equal(
+    salesActResult(
+      { ...answer, documents: [{ ...answer.documents[0], lines: [{}, {}, {}] }] },
+      '2026-12-02',
+    ).positions,
+    3,
+  );
+  // A day without sales.
+  const none = salesActResult({ day: '2026-12-02', documents: [], warnings: [] }, '2026-12-02');
+  assert.equal(salesActHeadline(none), 'Акт за 02.12.2026: продаж для списания нет.');
+  const deleted = salesActResult({ ...answer, documents: [answer.documents[1]] }, '2026-12-02');
+  assert.match(salesActHeadline(deleted), /прежний акт удалён/);
+  // Not the day asked, not an act.
+  assert.equal(salesActResult(answer, '2026-12-01'), null);
+  assert.equal(salesActResult({ result: { day: '2026-12-02' } }, '2026-12-02'), null);
+  assert.equal(
+    salesActResult({ ...answer, documents: [{ ...answer.documents[0], id: 'x' }] }, '2026-12-02'),
+    null,
+  );
+  assert.equal(salesActResult(null, '2026-12-02'), null);
+  for (const t of [
+    ...Object.values(SALES_WARNING_LABELS),
+    ...Object.values(SALES_ITEM_WARNING_LABELS),
+    salesActHeadline(r),
+  ]) {
+    assert.doesNotMatch(t, /[—–]/);
+    assert.doesNotMatch(t.toLowerCase(), /тест/);
+  }
+});
+
+// ------------------------------------------------ «Склады списания» (owner 04.12.2026) ----
+
+const KITCHEN_PLACE = randomUUID(),
+  HOT = randomUUID(),
+  BAR_PLACE = randomUUID(),
+  GONE_PLACE = randomUUID(),
+  GONE_EMPTY = randomUUID(),
+  SUPPLIES_STORE = randomUUID();
+const RULE_STORES = [
+  ...STORES,
+  { id: SUPPLIES_STORE, name: 'Склад Расходный материал', is_default: false, deleted: false },
+];
+const rulesAnswer = (over = {}) => ({
+  places: [
+    { id: KITCHEN_PLACE, name: 'Кухня', deleted: false },
+    { id: BAR_PLACE, name: 'Бар', deleted: false },
+    { id: HOT, name: 'Гор цех', deleted: false },
+    { id: GONE_PLACE, name: 'Старый цех', deleted: true },
+    { id: GONE_EMPTY, name: 'Пустой цех', deleted: true },
+  ],
+  rules: [
+    { place_id: BAR_PLACE, store_id: BAR },
+    { place_id: GONE_PLACE, store_id: KITCHEN },
+    { place_id: HOT, store_id: null },
+  ],
+  default_store_id: KITCHEN,
+  ready: true,
+  ...over,
+});
+
+test('«Склады списания»: the query, the capability, the right and the audit', () => {
+  assert.deepEqual(placeRulesQuery(), { store: 'place_rules' });
+  for (const [query, ok] of Object.entries({
+    'store=place_rules': true,
+    'store=place_rules&at=2026-12-03T10:00': false,
+    [`store=place_rules&id=${randomUUID()}`]: false,
+    'store=place_rules&store=place_rules': false,
+  })) {
+    const path = `operations/branches/${branch}/ops/nomenclature?${query}`;
+    assert.equal(allowedPath(path), ok, 'cabinet ' + query);
+    assert.equal(
+      allowed('GET', `/v1/admin/backoffice/branches/${branch}/ops/nomenclature?${query}`),
+      ok,
+      'proxy ' + query,
+    );
+  }
+  assert.equal(storePlaceRulesAvailable({ capabilities: { store_place_rules: true } }), true);
+  assert.equal(storePlaceRulesAvailable({ capabilities: { store_documents: true } }), false);
+  assert.equal(storePlaceRulesAvailable(null), false);
+  assert.equal(commandPermission({ type: 'store_place_rules_save' }), 'stock.settings');
+  assert.equal(auditAction('store_place_rules_save').section, 'Склад');
+  assert.equal(PLACE_RULES_REASON, 'Склад: склады списания по типам мест приготовления');
+  assert.ok(reasonMessage('PLACE_UNKNOWN'));
+});
+
+test('«Склады списания»: the view is checked, rows, draft, dirty and the save payload', () => {
+  const v = placeRulesView(rulesAnswer(), branch);
+  assert.equal(v.ready, true);
+  assert.equal(v.default_store_id, KITCHEN);
+  assert.equal(
+    placeRulesView({ ...rulesAnswer(), default_store_id: undefined }, branch).default_store_id,
+    null,
+  );
+  assert.throws(() => placeRulesView({ ...rulesAnswer(), ready: 'yes' }, branch), /INVALID/);
+  assert.throws(
+    () => placeRulesView({ ...rulesAnswer(), branch_id: randomUUID() }, branch),
+    /INVALID/,
+  );
+  assert.throws(
+    () =>
+      placeRulesView(
+        { ...rulesAnswer(), places: [{ id: 'kitchen', name: 'Кухня', deleted: false }] },
+        branch,
+      ),
+    /INVALID/,
+  );
+  assert.throws(
+    () =>
+      placeRulesView(
+        { ...rulesAnswer(), rules: [{ place_id: BAR_PLACE, store_id: 'bar' }] },
+        branch,
+      ),
+    /INVALID/,
+  );
+  assert.throws(
+    () =>
+      placeRulesView(
+        {
+          ...rulesAnswer(),
+          rules: [
+            { place_id: BAR_PLACE, store_id: BAR },
+            { place_id: BAR_PLACE, store_id: KITCHEN },
+          ],
+        },
+        branch,
+      ),
+    /INVALID/,
+    'one rule per place',
+  );
+  // Live places by name, then a deleted place that still has a rule; a deleted one without a
+  // rule is not shown.
+  assert.deepEqual(
+    placeRows(v).map((r) => [r.place.name, r.store_id]),
+    [
+      ['Бар', BAR],
+      ['Гор цех', ''],
+      ['Кухня', ''],
+      ['Старый цех', KITCHEN],
+    ],
+  );
+  const draft = placeRulesDraft(v);
+  assert.equal(placeRulesDirty(v, draft), false);
+  draft[KITCHEN_PLACE] = SUPPLIES_STORE;
+  draft[BAR_PLACE] = '';
+  assert.equal(placeRulesDirty(v, draft), true);
+  // Every row of the table goes; '' (the main store) is null: no rule.
+  assert.deepEqual(placeRulesCommand(v, draft), {
+    type: 'store_place_rules_save',
+    rules: [
+      { place_id: BAR_PLACE, store_id: null },
+      { place_id: HOT, store_id: null },
+      { place_id: KITCHEN_PLACE, store_id: SUPPLIES_STORE },
+      { place_id: GONE_PLACE, store_id: KITCHEN },
+    ],
+  });
+  // Back to the saved state: not dirty.
+  draft[KITCHEN_PLACE] = '';
+  draft[BAR_PLACE] = BAR;
+  assert.equal(placeRulesDirty(v, draft), false);
+  assert.equal(placeRulesCount(v), 2);
+  assert.deepEqual([1, 2, 5, 11, 21].map(rulesText), [
+    '1 правило',
+    '2 правила',
+    '5 правил',
+    '11 правил',
+    '21 правило',
+  ]);
+});
+
+test('«Склады списания»: the choices, a deleted store, the card, read only without the right', () => {
+  const v = placeRulesView(rulesAnswer(), branch);
+  assert.equal(mainStore(v, RULE_STORES).name, 'Склад Кухня');
+  assert.equal(mainStoreLabel(v, RULE_STORES), 'Основной склад (Склад Кухня)');
+  // The server's main store wins over the flag of the list.
+  assert.equal(
+    mainStoreLabel({ ...v, default_store_id: BAR }, RULE_STORES),
+    'Основной склад (Склад Бар)',
+  );
+  assert.equal(mainStoreLabel(null, []), 'Основной склад');
+  assert.deepEqual(placeStoreOptions(v, RULE_STORES, ''), [
+    { value: '', label: 'Основной склад (Склад Кухня)' },
+    { value: BAR, label: 'Склад Бар' },
+    { value: SUPPLIES_STORE, label: 'Склад Расходный материал' },
+  ]);
+  assert.deepEqual(
+    placeStoreOptions(v, RULE_STORES, OLD).find((o) => o.value === OLD),
+    {
+      value: OLD,
+      label: 'Склад Старый (удалён)',
+    },
+  );
+  const unknown = randomUUID();
+  assert.deepEqual(placeStoreOptions(v, RULE_STORES, unknown).at(-1), {
+    value: unknown,
+    label: 'Склад не найден',
+  });
+  // A rule on a store deleted since blocks the save, in words.
+  const draft = placeRulesDraft(v);
+  assert.equal(placeRulesProblem(v, draft, RULE_STORES), null);
+  draft[BAR_PLACE] = OLD;
+  assert.match(placeRulesProblem(v, draft, RULE_STORES), /«Бар»: склад удалён или не найден/);
+  draft[BAR_PLACE] = unknown;
+  assert.match(placeRulesProblem(v, draft, RULE_STORES), /«Бар»/);
+  // The item card: the store of the dish's cooking place, the main one without a rule.
+  assert.equal(placeStoreText(v, RULE_STORES, BAR_PLACE), 'Склад Бар');
+  assert.equal(placeStoreText(v, RULE_STORES, HOT), 'Основной склад (Склад Кухня)');
+  assert.equal(placeStoreText(v, RULE_STORES, null), 'Основной склад (Склад Кухня)');
+  assert.equal(
+    placeStoreText({ ...v, ready: false }, RULE_STORES, BAR_PLACE),
+    'Основной склад (Склад Кухня)',
+    'not ready: every sale goes to the main store',
+  );
+  // Read only without stock.settings, and while the server does not write off by the rules.
+  const rights = (list) => (p) => list.includes(p);
+  assert.equal(placeRulesWritable(v, rights(['stock.settings'])), true);
+  assert.equal(placeRulesWritable(v, rights(['store_docs.write'])), false);
+  assert.equal(placeRulesWritable({ ...v, ready: false }, rights(['stock.settings'])), false);
+  assert.equal(placeRulesWritable(null, rights(['stock.settings'])), false);
+  // Refusals in words.
+  assert.match(placeRulesErrorText({ code: 'FORBIDDEN' }), /только управляющий/);
+  assert.match(placeRulesErrorText({ code: 'NOT_READY' }), /не включены на сервере/);
+  assert.match(placeRulesErrorText({ code: 'CONFLICT' }), /изменили в другом окне/);
+  assert.match(
+    placeRulesErrorText({ code: 'INVALID_REQUEST', reason: 'STORE_UNKNOWN' }),
+    /Склад не найден или удалён/,
+  );
+  assert.match(
+    placeRulesErrorText({ code: 'INVALID_REQUEST', reason: 'PLACE_UNKNOWN' }),
+    /места приготовления/,
+  );
+  assert.equal(placeRulesErrorText({ code: 'INVALID_REQUEST' }), null);
+  for (const t of [
+    mainStoreLabel(v, RULE_STORES),
+    placeRulesErrorText({ code: 'FORBIDDEN' }),
+    placeRulesErrorText({ code: 'NOT_READY' }),
+    placeRulesErrorText({ code: 'CONFLICT' }),
+    placeRulesProblem(v, draft, RULE_STORES),
+  ]) {
+    assert.doesNotMatch(t, /[—–]/);
+    assert.doesNotMatch(t.toLowerCase(), /тест/);
+  }
+});
+
+test('journal: automatic acts of writeoff are labelled, read only and filtered', () => {
+  const day = '2026-12-02';
+  const list = documentsView(
+    {
+      documents: [
+        {
+          ...header({
+            document_type: 'writeoff',
+            account: 'staff_meal',
+            source: 'auto',
+            source_day: day,
+            date_at: `${day}T23:59`,
+            counteragent: '',
+          }),
+          sum_minor: '12000',
+          lines: 3,
+        },
+        {
+          ...header({
+            document_type: 'sales',
+            source: 'auto',
+            source_day: '2026-12-01',
+            date_at: '2026-12-01T23:59',
+          }),
+          sum_minor: null,
+          lines: 4,
+        },
+        { ...header({ status: 'new' }), sum_minor: '500000', lines: 1 },
+        {
+          ...header({
+            document_type: 'writeoff',
+            account: 'marketing',
+            source: 'auto',
+            source_day: '2026-12-03',
+            date_at: '2026-12-03T23:59',
+            status: 'deleted',
+          }),
+          sum_minor: null,
+          lines: 0,
+        },
+      ],
+      truncated: false,
+    },
+    branch,
+  );
+  const [writeoff, sales, manual] = list.documents;
+  assert.equal(isAutoDocument(writeoff), true);
+  assert.equal(isAutoDocument(sales), true);
+  assert.equal(isAutoDocument(manual), false);
+  assert.equal(documentKindText(writeoff), 'Акт списания: 6.06 Питание персонала');
+  assert.equal(
+    documentKindText({ document_type: 'writeoff', account: 'marketing' }),
+    'Акт списания: Маркетинг',
+  );
+  assert.equal(
+    documentKindText({ document_type: 'writeoff', account: 'dish_removal' }),
+    'Акт списания: 5.07 Удаление блюд со списанием',
+  );
+  assert.equal(documentKindText(sales), 'Акт реализации');
+  assert.equal(documentKindText(manual), 'Приходная накладная');
+  assert.equal(
+    autoNoteText(writeoff),
+    'Создан автоматически по продажам дня 02.12.2026, счёт «6.06 Питание персонала», как в iiko. Вручную он не правится: его пересчитывает ночной расчёт или кнопка «Сформировать акт реализации».',
+  );
+  assert.match(
+    autoNoteText(sales),
+    /^Создан автоматически по продажам дня 01\.12\.2026 и техкартам блюд/,
+  );
+  // Read only: no edit, post, unpost or delete.
+  assert.deepEqual(documentActions(writeoff), []);
+  assert.deepEqual(documentActions({ ...writeoff, status: 'new' }), []);
+  // The quick filter.
+  assert.deepEqual(Object.values(SOURCE_FILTER_LABELS), [
+    'Все документы',
+    'Автоматические',
+    'Ручные',
+  ]);
+  assert.equal(bySource(list.documents, '').length, 4);
+  assert.deepEqual(
+    bySource(list.documents, 'auto').map((d) => d.document_type),
+    ['writeoff', 'sales', 'writeoff'],
+  );
+  assert.deepEqual(bySource(list.documents, 'manual'), [manual]);
+  // The last automatic act: a deleted one does not count.
+  assert.equal(lastAutoDay(list.documents), day);
+  assert.equal(lastAutoDay([manual]), null);
+});
+
+test('«Сформировать акт реализации»: the documents of the day by store with their kind', () => {
+  const day = '2026-12-02';
+  const doc = (over) => ({
+    id: randomUUID(),
+    number: '1',
+    store_id: KITCHEN,
+    status: 'processed',
+    revision: 1,
+    lines: 2,
+    action: 'created',
+    ...over,
+  });
+  const answer = {
+    day,
+    date_at: `${day}T23:59`,
+    documents: [
+      doc({
+        document_type: 'writeoff',
+        account: 'marketing',
+        number: '8',
+        store_id: BAR,
+        lines: 1,
+      }),
+      doc({ document_type: 'writeoff', account: 'staff_meal', number: '7', lines: 3 }),
+      doc({ document_type: 'sales', number: '4', store_id: BAR, lines: 5, account: '' }),
+      doc({ document_type: 'sales', number: '3', lines: 10, account: '' }),
+      doc({
+        document_type: 'writeoff',
+        account: 'dish_removal',
+        number: '6',
+        status: 'deleted',
+        lines: 0,
+      }),
+    ],
+    warnings: [],
+    item_warnings: [],
+  };
+  const r = salesActResult({ status: 'applied', result: answer }, day);
+  assert.equal(r.positions, 19);
+  assert.equal(salesActHeadline(r), 'Документы за 02.12.2026 проведены: 19 позиций');
+  const groups = salesActGroups(r, STORES);
+  // The main store first, then the others in the order of the list.
+  assert.deepEqual(
+    groups.map((g) => g.name),
+    ['Склад Кухня', 'Склад Бар'],
+  );
+  assert.deepEqual(groups[0].documents.map(salesDocumentText), [
+    'Акт реализации № 3: 10 позиций',
+    'Акт списания № 7 (6.06 Питание персонала): 3 позиции',
+    'Акт списания № 6 (5.07 Удаление блюд со списанием): удалён, списаний за день нет',
+  ]);
+  assert.deepEqual(groups[1].documents.map(salesDocumentText), [
+    'Акт реализации № 4: 5 позиций',
+    'Акт списания № 8 (Маркетинг): 1 позиция',
+  ]);
+  // An unknown store goes last, by its words.
+  const stray = randomUUID();
+  const withStray = salesActResult(
+    {
+      ...answer,
+      documents: [doc({ store_id: stray, document_type: 'sales' }), ...answer.documents],
+    },
+    day,
+  );
+  assert.deepEqual(
+    salesActGroups(withStray, STORES).map((g) => g.name),
+    ['Склад Кухня', 'Склад Бар', 'склад удалён'],
+  );
+  // An older server: no document_type, acts of realization only, the old headline.
+  const old = salesActResult(
+    {
+      day,
+      documents: [
+        { id: randomUUID(), number: 2, store_id: KITCHEN, status: 'processed', lines: 2 },
+      ],
+    },
+    day,
+  );
+  assert.equal(old.documents[0].document_type, 'sales');
+  assert.equal(old.documents[0].account, '');
+  assert.equal(salesActHeadline(old), 'Акт за 02.12.2026 проведён: 2 позиции');
+  // Not a document of the day.
+  assert.equal(
+    salesActResult({ ...answer, documents: [doc({ document_type: 'inventory' })] }, day),
+    null,
+  );
+  for (const g of groups)
+    for (const d of g.documents) {
+      assert.doesNotMatch(salesDocumentText(d), /[—–]/);
+      assert.doesNotMatch(salesDocumentText(d).toLowerCase(), /тест/);
+    }
 });

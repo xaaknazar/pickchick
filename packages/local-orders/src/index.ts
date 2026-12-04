@@ -29,3 +29,4 @@ export * from './kaspi-client.js';
 export * from './terminal-payments.js';
 export * from '@pickchick/webkassa';
 export * from './webkassa-fiscal.js';
+export * from './register-settings.js';

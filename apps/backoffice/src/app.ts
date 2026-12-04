@@ -23,6 +23,13 @@ import { WorkforceView } from './workforce.js';
 import { ManagerShiftView } from './manager-shift.js';
 import { DiscountsPage } from './discounts.js';
 import { DISCOUNTS_SECTION } from './discounts-model.js';
+import {
+  REGISTER_SECTION,
+  registerSettingsAvailable,
+  registerSettingsQuery,
+  registerSettingsView,
+} from './register-settings-model.js';
+import { RegisterSettingsPage } from './register-settings.js';
 import { SupplyPage } from './supply.js';
 import { NomenclaturePage } from './nomenclature.js';
 import { MenuDishesPage } from './menu-dishes.js';
@@ -33,8 +40,11 @@ import {
   balancesView,
   documentView,
   documentsView,
+  placeRulesQuery,
+  placeRulesView,
   storeDocumentsAvailable,
   storeDocumentsEditable,
+  storePlaceRulesAvailable,
   storesView,
 } from './store-documents-model.js';
 import { menuDishes, menuDishesAvailable, menuDishesEditable } from './menu-dishes-model.js';
@@ -105,10 +115,13 @@ const nomenclatureShown = () =>
   nomenclatureAvailable(operations.data) && permitted(operations.data, 'finance.read');
 // Lane bo-ui2 step 5 «Расстановка»: #assignment opens once the server reports staff_assignment.
 let wantAssignment = location.hash === '#assignment';
+// «Справочники кассы» (stage 4, 04.12): #register opens once the server reports register_settings.
+let wantRegister = location.hash === '#register';
 // «Расходы» (cloud077): #expenses opens once the server answers GET expenses/meta for this login.
 let wantExpenses = location.hash === '#expenses';
 /**
  * The sections of this server: `sections`, plus «Касса» after «Заказы» while pos_day is on,
+ * «Справочники кассы» after «Касса» while register_settings is on,
  * «Закупки» after «Остатки» while supply is on, «Расстановка» after «Смены» while the staff
  * assignment is on and «Скидки» after «Промо и баннеры» while discounts is on.
  */
@@ -116,6 +129,13 @@ const allSections = (): readonly (readonly [string, string, string])[] => {
   let list: readonly (readonly [string, string, string])[] = posDayAvailable(operations.data)
     ? [...sections.slice(0, 2), POS_SECTION, ...sections.slice(2)]
     : sections;
+  // «Справочники кассы» right after «Касса» (or «Заказы» on a server without it): the settings
+  // of the same cash desk, the administrator looks for them next to its day.
+  if (registerSettingsAvailable(operations.data)) {
+    const after = list.some((s) => s[0] === 'pos') ? 'pos' : 'orders';
+    const at = list.findIndex((s) => s[0] === after) + 1;
+    list = [...list.slice(0, at), REGISTER_SECTION, ...list.slice(at)];
+  }
   if (nomenclatureShown()) {
     const at = list.findIndex((s) => s[0] === 'items') + 1;
     list = [...list.slice(0, at), NOMENCLATURE_SECTION, ...list.slice(at)];
@@ -271,6 +291,26 @@ const managerShift = new ManagerShiftView({
   changed: () => softRender(),
 });
 // Lane bo-ui step 7 «Скидки», only with capabilities.discounts (the POS does not apply them yet).
+// «Справочники кассы» (stage 4, 04.12.2026), only with capabilities.register_settings.
+const registerPage = new RegisterSettingsPage({
+  load: async () => {
+    const out = await operations.opsView('nomenclature', registerSettingsQuery());
+    return registerSettingsView(out.value, out.branch);
+  },
+  execute: async (command, reason) => {
+    try {
+      if (await operations.execute(command, reason)) return null;
+      return operations.error ?? new ApiError('PENDING');
+    } catch (e) {
+      return e;
+    }
+  },
+  lastResult: () => operations.lastResult,
+  can: (permission) => operations.data !== null && permitted(operations.data, permission),
+  rights: (permission) => rightsText(operations.data, permission),
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+});
 const discountPage = new DiscountsPage({
   load: (id) => operations.discounts(id),
   execute: async (command, reason) => {
@@ -372,8 +412,15 @@ const storeDocumentsPage = new StoreDocumentsPage({
   changed: () => softRender(),
   editable: () => storeDocumentsEditable(operations.data),
   execute: nomenclatureExecute,
+  lastResult: () => operations.lastResult,
   can: (permission) => operations.data !== null && permitted(operations.data, permission),
   rights: (permission) => rightsText(operations.data, permission),
+  // «Склады списания» (04.12.2026) with capabilities.store_place_rules.
+  placeRules: async () => {
+    const out = await operations.opsView('nomenclature', placeRulesQuery());
+    return placeRulesView(out.value, out.branch);
+  },
+  rulesAvailable: () => storePlaceRulesAvailable(operations.data),
 });
 // «Номенклатура и техкарты» (owner 01.12.2026), only with capabilities.nomenclature.
 const nomenclaturePage = new NomenclaturePage({
@@ -402,6 +449,8 @@ const nomenclaturePage = new NomenclaturePage({
   menu: () => (menuDishesAvailable(operations.data) ? menuDishesPage : null),
   realization: () => (menuDishesAvailable(operations.data) ? realizationPage : null),
   store: () => (storeDocumentsAvailable(operations.data) ? storeDocumentsPage : null),
+  placeStore: (place) =>
+    storeDocumentsAvailable(operations.data) ? storeDocumentsPage.placeStore(place) : null,
   // «Добавить в меню» (as in iiko): the draft of «Меню и цены» of the same branch, saved by its
   // own model (revision check, catalog right), then linked with capabilities.menu_dishes_edit.
   menuAdd: () =>
@@ -638,10 +687,19 @@ function login() {
       'login-reveal',
     );
     show.setAttribute('aria-pressed', 'false');
+    // Owner 03.12.2026: a personal device stays signed in (7 idle days, at most 30 days).
+    let remember = true;
+    const keep = check(
+      'Не выходить на этом устройстве',
+      remember,
+      (v) => (remember = v),
+      'remember',
+    );
+    keep.classList.add('login-remember');
     const submit = el('button', 'button primary', loginBusy ? 'Входим…' : 'Войти');
     submit.type = 'submit';
     submit.disabled = loginBusy;
-    form.append(userLabel, passLabel, show, submit);
+    form.append(userLabel, passLabel, show, keep, submit);
     const errorBox = notice('', 'notice error');
     errorBox.hidden = true;
     form.append(errorBox);
@@ -653,7 +711,11 @@ function login() {
       submit.textContent = 'Входим…';
       errorBox.hidden = true;
       try {
-        await staffAuth('login', { username: username.value.trim(), password: password.value });
+        await staffAuth('login', {
+          username: username.value.trim(),
+          password: password.value,
+          remember,
+        });
         password.value = '';
         await model.login(JSON.stringify({ token: 'session' }));
       } catch (error) {
@@ -672,7 +734,7 @@ function login() {
       el(
         'p',
         'muted',
-        'Доступ только для сотрудников PickChick. После работы на общем устройстве нажмите «Выйти».',
+        'Доступ только для сотрудников PickChick. На общем устройстве снимите галочку «Не выходить» и после работы нажмите «Выйти».',
       ),
     );
     if (model.error) card.append(notice(message(model.error), 'notice error'));
@@ -722,6 +784,8 @@ function login() {
 }
 /** Audit F07: the pages whose data follows the header period (with the audit fixes). */
 const PERIOD_PAGES = ['dash', 'orders', 'reports', 'shifts'];
+/** The page the shell was last drawn for: its scroll survives a redraw of the same page. */
+let renderedPage = '';
 function render() {
   if (page !== 'devices') {
     devices.hideCode();
@@ -740,6 +804,12 @@ function render() {
     if (posDayAvailable(operations.data)) page = 'pos';
   }
   if (page === 'pos' && operations.data && !posDayAvailable(operations.data)) page = 'dash';
+  if (wantRegister && operations.data) {
+    wantRegister = false;
+    if (registerSettingsAvailable(operations.data)) page = 'register';
+  }
+  if (page === 'register' && operations.data && !registerSettingsAvailable(operations.data))
+    page = 'dash';
   if (wantDiscounts && operations.data) {
     wantDiscounts = false;
     if (discountsAvailable(operations.data)) page = 'discounts';
@@ -779,6 +849,7 @@ function render() {
     'dash',
     'orders',
     'pos',
+    'register',
     'items',
     'nomenclature',
     'stoplist',
@@ -987,6 +1058,7 @@ function render() {
     page !== 'finance' &&
     page !== 'expenses' &&
     page !== 'pos' &&
+    page !== 'register' &&
     page !== 'discounts' &&
     page !== 'supply' &&
     page !== 'assignment' &&
@@ -1180,7 +1252,12 @@ function render() {
   shell.append(sidebar, main);
   // Keep the menu where the user left it: the whole shell is rebuilt on every render.
   const menuScroll = root.querySelector('.sidebar')?.scrollTop ?? 0;
+  // Owner 03.12.2026: a redraw of the same page kept throwing the manager back to the top.
+  const pageScroll = renderedPage === page ? window.scrollY : 0;
   root.replaceChildren(shell);
+  renderedPage = page;
+  // Restored after this render has filled the page, before the browser paints it.
+  if (pageScroll) queueMicrotask(() => window.scrollTo(0, pageScroll));
   sidebar.scrollTop = menuScroll;
   sidebar.querySelector('.nav-item.active')?.scrollIntoView({ block: 'nearest' });
   const hidden = (permission: string) =>
@@ -1232,6 +1309,25 @@ function render() {
       content.append(n);
     }
     discountPage.render(content);
+    return;
+  }
+  if (page === 'register') {
+    // A send whose answer did not arrive is checked here, before the next one.
+    if (operations.pending) {
+      const n = notice(
+        'Результат прошлой операции ещё не подтверждён. Проверьте его, прежде чем отправлять справочники на кассу.',
+      );
+      const recover = button(
+        'Проверить результат',
+        () => void operations.recover().then(() => registerPage.reload()),
+        'button primary',
+        'rs-recover',
+      );
+      recover.disabled = operations.busy;
+      n.append(recover);
+      content.append(n);
+    }
+    registerPage.render(content);
     return;
   }
   if (page === 'nomenclature') {

@@ -708,3 +708,396 @@ export function commandReason(
   };
   return `Склад: ${verb[action]}, ${what}`;
 }
+
+// ------------------------------------------------------------------ act of realization ----
+
+/**
+ * «Сформировать акт реализации» (owner 03.12.2026): store_sales_act_post writes off the sales of
+ * one Almaty day by the tech cards now, as the nightly run does (iiko). Today is allowed (the act
+ * so far; the night run posts it again), a future day is not, a day before today needs
+ * store_docs.write_past.
+ */
+export const salesActCommand = (value: string) => ({ type: 'store_sales_act_post', day: value });
+/** The problem of a chosen day in words, 'past' for a day closed to this person, or null. */
+export function salesDayProblem(value: string, today: string, canPast: boolean): string | null {
+  if (!day(value) || Number.isNaN(Date.parse(value))) return 'Выберите день.';
+  if (value > today) return 'Будущий день выбрать нельзя: продаж ещё нет.';
+  if (value < today && !canPast) return 'past';
+  return null;
+}
+export const salesActReason = (value: string) => `Склад: акт реализации за ${dmy(value)}`;
+/** «1 позиция», «3 позиции», «12 позиций». */
+export function positionsText(n: number): string {
+  const d = n % 10,
+    h = n % 100;
+  const word =
+    d === 1 && h !== 11
+      ? 'позиция'
+      : d >= 2 && d <= 4 && (h < 12 || h > 14)
+        ? 'позиции'
+        : 'позиций';
+  return `${n} ${word}`;
+}
+export const SALES_WARNING_LABELS: Record<string, string> = {
+  no_link: 'нет связи с меню',
+  no_chart: 'нет техкарты',
+  item_missing: 'позиция удалена',
+};
+export const SALES_ITEM_WARNING_LABELS: Record<string, string> = {
+  NESTED_NO_CHART: 'у заготовки нет техкарты',
+  CYCLE: 'техкарта входит сама в себя',
+  DEPARTMENT_UNKNOWN: 'не найден склад цеха',
+  ITEM_MISSING: 'позиция удалена',
+  NOT_STOCK_ITEM: 'не складская позиция',
+};
+export type SalesActDocument = {
+  id: string;
+  number: string;
+  store_id: string;
+  status: DocumentState;
+  lines: number;
+  action: string;
+  /** 'writeoff' for the automatic acts of writeoff of the day (staff meal, marketing, removal). */
+  document_type: 'sales' | 'writeoff';
+  account: WriteoffAccount | '';
+};
+export type SalesActResult = {
+  day: string;
+  documents: SalesActDocument[];
+  warnings: { code: string; name: string; quantity: string }[];
+  item_warnings: { code: string; name: string }[];
+  /** Lines of the posted acts. */
+  positions: number;
+};
+/** A quantity of the result («1.5» or 1.5) as the cabinet writes it («1,5»), «?» otherwise. */
+const quantityOf = (v: unknown) => {
+  const s = typeof v === 'number' && Number.isFinite(v) ? String(v) : v;
+  return signed(s) ? amountText(s) : '?';
+};
+/**
+ * The result of store_sales_act_post, checked: the command answer may carry it as `result`
+ * (the envelope of the gateway) or be it. Null when it is not the day asked or not an act.
+ */
+export function salesActResult(value: unknown, asked: string): SalesActResult | null {
+  const v = isObject(value) && isObject(value.result) ? value.result : value;
+  if (!isObject(v) || v.day !== asked || !Array.isArray(v.documents)) return null;
+  const documents: SalesActDocument[] = [];
+  for (const d of v.documents as unknown[]) {
+    if (!isObject(d) || !uuid(d.id) || !uuid(d.store_id) || !isState(d.status)) return null;
+    const lines = Array.isArray(d.lines) ? d.lines.length : d.lines;
+    if (typeof lines !== 'number' || !Number.isSafeInteger(lines) || lines < 0) return null;
+    // Older servers send acts of realization only, without document_type.
+    const type = d.document_type ?? 'sales';
+    if (type !== 'sales' && type !== 'writeoff') return null;
+    documents.push({
+      id: d.id,
+      number: d.number === undefined || d.number === null ? '' : String(d.number),
+      store_id: d.store_id,
+      status: d.status,
+      lines,
+      action: typeof d.action === 'string' ? d.action : '',
+      document_type: type,
+      account: type === 'writeoff' && isAccount(d.account) ? d.account : '',
+    });
+  }
+  const list = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).filter(isObject) : []);
+  const warnings = list(v.warnings).map((w) => {
+    const name = typeof w.name === 'string' && w.name ? w.name : 'позиция без названия';
+    const product =
+      typeof w.product_name === 'string' && w.product_name && w.product_name !== name
+        ? ` (${w.product_name})`
+        : '';
+    return { code: String(w.code ?? ''), name: name + product, quantity: quantityOf(w.quantity) };
+  });
+  const item_warnings = list(v.item_warnings).map((w) => ({
+    code: String(w.code ?? ''),
+    name: typeof w.name === 'string' && w.name ? w.name : 'позиция удалена',
+  }));
+  return {
+    day: asked,
+    documents,
+    warnings,
+    item_warnings,
+    positions: documents.filter((d) => d.status === 'processed').reduce((s, d) => s + d.lines, 0),
+  };
+}
+/** «Не списано: Бургер × 2 (нет техкарты)». */
+export const salesWarningText = (w: { code: string; name: string; quantity: string }) =>
+  `Не списано: ${w.name} × ${w.quantity} (${SALES_WARNING_LABELS[w.code] ?? 'причина не указана'})`;
+/** The headline of a done act (with automatic acts of writeoff: «Документы за … проведены»). */
+export function salesActHeadline(r: SalesActResult): string {
+  if (!r.documents.some((d) => d.status === 'processed'))
+    return r.documents.length
+      ? `Акт за ${dmy(r.day)}: продаж для списания нет, прежний акт удалён.`
+      : `Акт за ${dmy(r.day)}: продаж для списания нет.`;
+  if (r.documents.some((d) => d.document_type === 'writeoff' && d.status === 'processed'))
+    return `Документы за ${dmy(r.day)} проведены: ${positionsText(r.positions)}`;
+  return `Акт за ${dmy(r.day)} проведён: ${positionsText(r.positions)}`;
+}
+/** «Акт реализации» or «Акт списания: 6.06 Питание персонала» (the kind with its account). */
+export function documentKindText(d: {
+  document_type: StoreDocumentType;
+  account?: WriteoffAccount | '' | undefined;
+}): string {
+  const label = DOCUMENT_TYPE_LABELS[d.document_type];
+  return d.document_type === 'writeoff' && d.account
+    ? `${label}: ${ACCOUNT_LABELS[d.account]}`
+    : label;
+}
+/** One document of the result: «Акт списания № 3 (5.07 Удаление блюд со списанием): 2 позиции». */
+export function salesDocumentText(d: SalesActDocument): string {
+  const title =
+    DOCUMENT_TYPE_LABELS[d.document_type] +
+    (d.number ? ` № ${d.number}` : '') +
+    (d.document_type === 'writeoff' && d.account ? ` (${ACCOUNT_LABELS[d.account]})` : '');
+  if (d.status === 'processed') return `${title}: ${positionsText(d.lines)}`;
+  return d.document_type === 'writeoff'
+    ? `${title}: удалён, списаний за день нет`
+    : `${title}: удалён, продаж для списания нет`;
+}
+/**
+ * The documents of the result by store: the stores in the order of the list (the main one first),
+ * an unknown store last; in a store the act of realization first, then the acts of writeoff by
+ * account in the order of iiko.
+ */
+export function salesActGroups(
+  r: SalesActResult,
+  list: readonly Store[],
+): { store_id: string; name: string; documents: SalesActDocument[] }[] {
+  const order = (id: string) => {
+    const s = list.find((x) => x.id === id);
+    if (!s) return list.length + 1;
+    return s.is_default && !s.deleted ? -1 : list.indexOf(s);
+  };
+  const rank = (d: SalesActDocument) =>
+    d.document_type === 'sales'
+      ? -1
+      : d.account
+        ? WRITEOFF_ACCOUNTS.indexOf(d.account)
+        : WRITEOFF_ACCOUNTS.length;
+  const ids = [...new Set(r.documents.map((d) => d.store_id))].sort((a, b) => order(a) - order(b));
+  return ids.map((id) => ({
+    store_id: id,
+    name: storeText(list, { store_id: id, store_to_id: null }),
+    documents: r.documents.filter((d) => d.store_id === id).sort((a, b) => rank(a) - rank(b)),
+  }));
+}
+
+// ---------------------------------------------------- automatic documents of the day ----
+
+/** Written by the day's run (акт реализации and the automatic acts of writeoff), read only. */
+export const isAutoDocument = (d: {
+  document_type: StoreDocumentType;
+  source?: string | undefined;
+}) => d.document_type === 'sales' || d.source === 'auto';
+/** The note of an automatic document in its card. */
+export function autoNoteText(d: {
+  document_type: StoreDocumentType;
+  account: WriteoffAccount | '';
+  source_day: string | null;
+}): string {
+  const day = d.source_day ? ` ${dmy(d.source_day)}` : '';
+  const tail =
+    'Вручную он не правится: его пересчитывает ночной расчёт или кнопка «Сформировать акт реализации».';
+  if (d.document_type === 'writeoff')
+    return `Создан автоматически по продажам дня${day}${d.account ? `, счёт «${ACCOUNT_LABELS[d.account]}»` : ''}, как в iiko. ${tail}`;
+  return `Создан автоматически по продажам дня${day} и техкартам блюд, как в iiko. ${tail}`;
+}
+export const SOURCE_FILTER_LABELS = {
+  '': 'Все документы',
+  auto: 'Автоматические',
+  manual: 'Ручные',
+} as const;
+export type SourceFilter = keyof typeof SOURCE_FILTER_LABELS;
+/** The quick filter of the journal: automatic documents of the day, or the ones typed by hand. */
+export function bySource<T extends { document_type: StoreDocumentType; source?: string }>(
+  documents: readonly T[],
+  filter: SourceFilter,
+): T[] {
+  if (!filter) return [...documents];
+  return documents.filter((d) => isAutoDocument(d) === (filter === 'auto'));
+}
+/** The day of the last automatic act in a list (not deleted), or null. */
+export function lastAutoDay(
+  documents: readonly {
+    document_type: StoreDocumentType;
+    source?: string;
+    source_day: string | null;
+    date_at: string;
+    status: DocumentState;
+  }[],
+): string | null {
+  let last: string | null = null;
+  for (const d of documents) {
+    if (!isAutoDocument(d) || d.status === 'deleted') continue;
+    const value = d.source_day ?? d.date_at.slice(0, 10);
+    if (last === null || value > last) last = value;
+  }
+  return last;
+}
+
+// ------------------------------------------------- stores of writeoff by cooking place ----
+
+/**
+ * «Склады списания» (iiko: настройки складов торгового предприятия): the store the sales of a
+ * dish are written off from, by the type of its cooking place («Кухня», «Гор цех», «Бар»).
+ * Without a rule the main store of the branch. GET ?store=place_rules, the command
+ * store_place_rules_save with the right stock.settings, the capability store_place_rules.
+ */
+export const storePlaceRulesAvailable = (
+  data: { capabilities?: unknown; features?: unknown } | null | undefined,
+) => flag(data, 'store_place_rules');
+export type CookingPlace = { id: string; name: string; deleted: boolean };
+export type PlaceRule = { place_id: string; store_id: string | null };
+export type PlaceRules = {
+  places: CookingPlace[];
+  rules: PlaceRule[];
+  default_store_id: string | null;
+  /** The server writes off by these rules (else every sale goes to the main store). */
+  ready: boolean;
+};
+/** The query of the rules. */
+export const placeRulesQuery = () => ({ store: 'place_rules' });
+/** ?store=place_rules, checked (one rule per place). */
+export function placeRulesView(value: unknown, branch: string): PlaceRules {
+  checkEnvelope(value, branch);
+  if (
+    !Array.isArray(value.places) ||
+    !Array.isArray(value.rules) ||
+    typeof value.ready !== 'boolean'
+  )
+    invalid();
+  const def = value.default_store_id ?? null;
+  if (!(def === null || uuid(def))) invalid();
+  const places = (value.places as unknown[]).map((p): CookingPlace => {
+    if (!isObject(p) || !uuid(p.id) || !text(p.name) || typeof p.deleted !== 'boolean') invalid();
+    return { id: p.id, name: p.name, deleted: p.deleted };
+  });
+  const seen = new Set<string>();
+  const rules = (value.rules as unknown[]).map((r): PlaceRule => {
+    if (!isObject(r) || !uuid(r.place_id) || !(r.store_id === null || uuid(r.store_id))) invalid();
+    if (seen.has(r.place_id)) invalid();
+    seen.add(r.place_id);
+    return { place_id: r.place_id, store_id: r.store_id as string | null };
+  });
+  return { places, rules, default_store_id: def as string | null, ready: value.ready };
+}
+/** The store of a place by its rule, or null (the main store). */
+const ruleOf = (v: PlaceRules, place: string) =>
+  v.rules.find((r) => r.place_id === place)?.store_id ?? null;
+/**
+ * The rows of the table: the live places by name, then a deleted place that still has a rule (so
+ * it can be cleared). `store_id` '' is «Основной склад».
+ */
+export function placeRows(v: PlaceRules): { place: CookingPlace; store_id: string }[] {
+  return v.places
+    .filter((p) => !p.deleted || ruleOf(v, p.id) !== null)
+    .sort((a, b) => Number(a.deleted) - Number(b.deleted) || a.name.localeCompare(b.name, 'ru'))
+    .map((place) => ({ place, store_id: ruleOf(v, place.id) ?? '' }));
+}
+/** The table changes only while the server writes off by it and with the right stock.settings. */
+export const placeRulesWritable = (
+  v: Pick<PlaceRules, 'ready'> | null,
+  can: (permission: string) => boolean,
+) => Boolean(v?.ready) && can('stock.settings');
+export type PlaceRulesDraft = Record<string, string>;
+/** The editor's copy of the rules: place -> store id, '' for the main store. */
+export const placeRulesDraft = (v: PlaceRules): PlaceRulesDraft =>
+  Object.fromEntries(placeRows(v).map((r) => [r.place.id, r.store_id]));
+/** Whether the draft differs from the saved rules. */
+export function placeRulesDirty(v: PlaceRules, draft: PlaceRulesDraft): boolean {
+  return placeRows(v).some((r) => (draft[r.place.id] ?? '') !== r.store_id);
+}
+/** The main store of the branch: the one the server names, else the default of the list. */
+export function mainStore(v: PlaceRules | null, list: readonly Store[]): Store | null {
+  const id = v?.default_store_id ?? defaultStore(list);
+  return list.find((s) => s.id === id) ?? null;
+}
+/** «Основной склад (Склад Кухня)». */
+export const mainStoreLabel = (v: PlaceRules | null, list: readonly Store[]) => {
+  const main = mainStore(v, list);
+  return main ? `Основной склад (${main.name})` : 'Основной склад';
+};
+/**
+ * The choices of one place: the main store (''), then the live stores other than the main one;
+ * a deleted or unknown store the rule already names stays, marked.
+ */
+export function placeStoreOptions(
+  v: PlaceRules,
+  list: readonly Store[],
+  current: string,
+): { value: string; label: string }[] {
+  const main = mainStore(v, list);
+  const options = [{ value: '', label: mainStoreLabel(v, list) }];
+  for (const s of list)
+    if ((!s.deleted && s.id !== main?.id) || s.id === current)
+      options.push({ value: s.id, label: s.deleted ? `${s.name} (удалён)` : s.name });
+  if (current && !list.some((s) => s.id === current))
+    options.push({ value: current, label: 'Склад не найден' });
+  return options;
+}
+/** The first problem of the draft in words (a store deleted since), or null. */
+export function placeRulesProblem(
+  v: PlaceRules,
+  draft: PlaceRulesDraft,
+  list: readonly Store[],
+): string | null {
+  for (const { place } of placeRows(v)) {
+    const id = draft[place.id] ?? '';
+    if (id && !list.some((s) => s.id === id && !s.deleted))
+      return `«${place.name}»: склад удалён или не найден. Выберите другой склад или основной.`;
+  }
+  return null;
+}
+/** store_place_rules_save: every place of the table, null for the main store (no rule). */
+export function placeRulesCommand(v: PlaceRules, draft: PlaceRulesDraft) {
+  return {
+    type: 'store_place_rules_save',
+    rules: placeRows(v).map((r) => ({
+      place_id: r.place.id,
+      store_id: (draft[r.place.id] ?? '') || null,
+    })),
+  };
+}
+export const PLACE_RULES_REASON = 'Склад: склады списания по типам мест приготовления';
+/** The rules that name a store (the other places go to the main store). */
+export const placeRulesCount = (v: PlaceRules) =>
+  v.rules.filter((r) => r.store_id !== null && v.places.some((p) => p.id === r.place_id)).length;
+/** «2 правила». */
+export function rulesText(n: number): string {
+  const d = n % 10,
+    h = n % 100;
+  const word =
+    d === 1 && h !== 11 ? 'правило' : d >= 2 && d <= 4 && (h < 12 || h > 14) ? 'правила' : 'правил';
+  return `${n} ${word}`;
+}
+/** The store the sales of a dish with this cooking place are written off from, by name. */
+export function placeStoreText(
+  v: PlaceRules,
+  list: readonly Store[],
+  place: string | null,
+): string {
+  const id = place && v.ready ? ruleOf(v, place) : null;
+  if (!id) return mainStoreLabel(v, list);
+  return storeText(list, { store_id: id, store_to_id: null });
+}
+/**
+ * The refusal of store_place_rules_save in words, or null for the common text: the right
+ * (stock.settings), the server not ready, a request sent twice or changed elsewhere, a store or
+ * place gone.
+ */
+export function placeRulesErrorText(e: {
+  code: string;
+  reason?: string | undefined;
+}): string | null {
+  if (e.reason === 'STORE_UNKNOWN')
+    return 'Склад не найден или удалён. Обновите страницу и выберите другой склад или основной.';
+  if (e.reason === 'PLACE_UNKNOWN')
+    return 'Тип места приготовления не найден или удалён. Обновите страницу.';
+  if (e.code === 'FORBIDDEN') return 'Склады списания меняет только управляющий.';
+  if (e.code === 'NOT_READY')
+    return 'Склады списания пока не включены на сервере: продажи списываются с основного склада. Обновите страницу позже.';
+  if (e.code === 'CONFLICT' && !e.reason)
+    return 'Склады списания только что изменили в другом окне. Загрузите их заново и повторите.';
+  return null;
+}

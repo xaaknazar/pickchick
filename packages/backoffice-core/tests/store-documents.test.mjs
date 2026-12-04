@@ -225,7 +225,7 @@ test('склад: documents, posting, rights, balances and costs on PostgreSQL',
       id: randomUUID(),
       expected_revision: 0,
       document_type: 'incoming_invoice',
-      date_at: `${day(0)}T09:00`,
+      date_at: `${day(0)}T00:01`,
       store_id: KITCHEN,
       store_to_id: null,
       counteragent: 'Синтетический поставщик',
@@ -289,7 +289,7 @@ test('склад: documents, posting, rights, balances and costs on PostgreSQL',
     // A transfer to the bar today at the average cost.
     const t = save({
       document_type: 'internal_transfer',
-      date_at: `${day(0)}T10:00`,
+      date_at: `${day(0)}T00:02`,
       store_to_id: BAR,
       counteragent: '',
       lines: [
@@ -362,7 +362,7 @@ test('склад: documents, posting, rights, balances and costs on PostgreSQL',
     // Inventory in the kitchen: book 17, counted 15.
     const inv = save({
       document_type: 'inventory',
-      date_at: `${day(0)}T23:00`,
+      date_at: `${day(0)}T00:03`,
       counteragent: '',
       lines: [
         { item_id: I.fillet, amount: '0', sum_minor: null, actual_amount: '15', direction: null },

@@ -246,6 +246,11 @@ export const ErrorSchema = z.strictObject({
     'TERMINAL_NOT_LINKED',
     'TERMINAL_BUSY',
     'TERMINAL_ATTEMPT_INVALID',
+    // Cashier edge register settings (schema031, 409): a removal reason or cash in/out type that
+    // is not active in the applied version. Only a POS that knows register_settings sends codes
+    // outside the six built-ins; cloud routes never send them.
+    'REASON_UNKNOWN',
+    'CASH_TYPE_UNKNOWN',
     'SHIFT_CLOSED',
     // Kitchen edge only (cutover KDS-4, CR kds-6): handoff of a delivery order without the three
     // courier marks. Only kitchen clients with the KDS layout send marks; cloud routes never
@@ -423,10 +428,19 @@ export const ModifierSelectionSchema = z.strictObject({
 // (contracts 4.2: the pos lane edits only this region of index.ts; imports are hoisted).
 import {
   AggregatorChannelSchema,
+  FiscalModeSchema,
   PosServiceModeSchema,
   SalesChannelSchema,
 } from './cutover-enums.js';
-import { PosApprovalProofSchema, PosSaleSchema } from './pos-sales.js';
+import {
+  POS_APPROVAL_TTL_SECONDS,
+  PosApprovalProofSchema,
+  PosConfigChannelSchema,
+  PosConfigMethodSchema,
+  PosDeskNumberSchema,
+  PosSaleSchema,
+} from './pos-sales.js';
+import { PosRegisterSettingsSchema, RegisterCashTypeCodeSchema } from './register-settings.js';
 export const QuoteModifierSchema = ModifierSelectionSchema.extend({
   group_name: LocalizedTextSchema,
   name: LocalizedTextSchema,
@@ -579,11 +593,18 @@ export const CashMovementInputSchema = z.strictObject({
   direction: z.enum(['in', 'out']),
   amount_minor: MoneyMinorSchema.refine((v) => BigInt(v) > 0n),
   reason: z.string().trim().min(1).max(300),
+  /**
+   * Register settings (edge schema031): a cash in/out type of the applied version, active and of
+   * the same direction (else CASH_TYPE_UNKNOWN). Absent: a free-text movement as before.
+   */
+  type_code: RegisterCashTypeCodeSchema.optional(),
 });
 export const CashMovementSchema = CashMovementInputSchema.extend({
   id: UuidSchema,
   staff_id: UuidSchema,
   created_at: z.iso.datetime(),
+  /** Name of type_code in the applied register settings; absent without a type or a name. */
+  type_name: z.string().trim().min(1).max(60).optional(),
 });
 export const CashShiftSchema = z.strictObject({
   shift_id: UuidSchema,
@@ -646,6 +667,35 @@ export const PosCashShiftCloseSchema = CashShiftCloseSchema.extend({
   terminal_reported_minor: MoneyMinorSchema.optional(),
   approval: PosApprovalProofSchema.optional(),
 });
+/** GET pos/config: what the POS may offer now. */
+export const PosConfigSchema = z.strictObject({
+  mode: PosServiceModeSchema,
+  methods: z.array(PosConfigMethodSchema).max(8),
+  channels: z.array(PosConfigChannelSchema).max(3),
+  fiscal_mode: FiscalModeSchema,
+  approval_ttl_seconds: z.literal(POS_APPROVAL_TTL_SECONDS),
+  server_time: z.iso.datetime(),
+  /**
+   * The session terminal's desk number (lead decision 07.11 (1), CR pos-7): null until the
+   * operator sets one, and on an edge without schema028. The last key, so every earlier byte of
+   * the answer stays as before; a POS reads a 026 edge's answer without it as null.
+   */
+  desk_number: PosDeskNumberSchema.nullable(),
+  /**
+   * ADR-0017: the session's cash desk has an active Kaspi Smart POS (edge schema029
+   * kaspi_pos_devices), so the POS sends the amount to the terminal. The last key: a POS that
+   * does not know it reads it as false and marks the terminal payment by hand as in 026.
+   */
+  kaspi_terminal_link: z.boolean(),
+  /**
+   * Register settings applied by this edge (schema031, docs/operations/backoffice-register-settings.md):
+   * payment names and order, active removal reasons and cash in/out types. null before the first
+   * applied version and on an edge without schema031; a POS that does not know the key reads it
+   * as null and keeps its built-in names, reasons and free-text cash movements.
+   */
+  register_settings: PosRegisterSettingsSchema.nullable(),
+});
+export type PosConfig = z.infer<typeof PosConfigSchema>;
 /** 201 of POST pos/sales and 200 of POST pos/sales/{orderId}/void. */
 export const PosSaleResultSchema = z.strictObject({ order: LocalOrderSchema, sale: PosSaleSchema });
 export type PosSaleResult = z.infer<typeof PosSaleResultSchema>;
@@ -663,6 +713,7 @@ export * from './cutover-enums.js';
 export * from './device-access.js';
 export * from './notifications.js';
 export * from './station-plans.js';
+export * from './register-settings.js';
 export * from './kds.js';
 
 export * from './combo-rewards.js';
