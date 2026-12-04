@@ -4,7 +4,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:net';
 import { existsSync } from 'node:fs';
-import { mkdtemp, writeFile, rm, chmod, readFile, mkdir } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdtemp,
+  writeFile,
+  rm,
+  chmod,
+  readFile,
+  mkdir,
+  readdir,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { createRequire } from 'node:module';
@@ -24,6 +33,7 @@ import { assertRemoteStopPrivileges } from '../../infra/windows/remote-stops-upg
 import { deviceAclEntries } from '../../infra/windows/terminal-access-upgrade-db.mjs';
 import { assertSyncRelationRights } from '../../infra/windows/native-pos-sync-db.mjs';
 import { assertBackupPrivileges } from '../../infra/windows/edge-backup-setup.mjs';
+import { registerSettingsMigration } from '../../infra/windows/register-settings-upgrade-db.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const execute = promisify(execFile);
@@ -123,7 +133,7 @@ test(
         migrationsDir: join(repo, 'db/edge/migrations'),
       });
       assert.equal(result.installed, true);
-      assert.equal(result.migrations, 30);
+      assert.equal(result.migrations, 31);
       assert.match(result.systemIdentifier, /^\d{10,20}$/);
       assert.ok(!JSON.stringify(result).includes(credentials.passwords.pickchick_edge_owner));
 
@@ -266,6 +276,123 @@ test(
     } finally {
       if (started) await run('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']).catch(() => {});
       await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+// The test monoblock of 04.12.2026 was installed clean at schema030 (this installer before 031).
+// Install 030 the same way, then the guarded 030 -> 031 step with the CLI defaults (menu-sync and
+// runtime roles, PUBLIC database defaults revoked): inspect changes nothing, apply leaves the
+// relation, column and function privileges of a clean 031 install. Opt-in like the test above.
+test(
+  'clean point install at 030, then the guarded 030 -> 031 step: equal to a clean 031 install',
+  { skip: !process.env.PICKCHICK_TEST_PG_BIN, timeout: 300_000 },
+  async () => {
+    const { Client } = createRequire(join(repo, 'packages/database/package.json'))('pg');
+    const relationRows = (catalog) =>
+      catalog.filter((row) => /^(relation|column|function)\|/.test(row));
+    const cluster = async (head, migrationsDir, inspect) => {
+      const reservation = createServer();
+      await new Promise((done, reject) => {
+        reservation.once('error', reject);
+        reservation.listen(0, '127.0.0.1', done);
+      });
+      const port = reservation.address().port;
+      const root = await mkdtemp(join(tmpdir(), 'pickchick-point-031-test-'));
+      await chmod(root, 0o700);
+      const data = join(root, 'data');
+      const credentials = foundation();
+      const run = (name, args) =>
+        execute(join(process.env.PICKCHICK_TEST_PG_BIN, name), args, {
+          timeout: 60_000,
+          maxBuffer: 1024 * 1024,
+        }).catch(() => {
+          throw new Error(`Disposable database command failed: ${name}`);
+        });
+      let started = false;
+      try {
+        const pwFile = join(root, 'initdb-password');
+        await writeFile(pwFile, credentials.passwords.pickchick_bootstrap + '\n', { mode: 0o600 });
+        await run('initdb', [
+          '-D',
+          data,
+          '--username=pickchick_bootstrap',
+          '--pwfile=' + pwFile,
+          '--encoding=UTF8',
+          '--locale=C',
+          '--data-checksums',
+          '--auth-host=scram-sha-256',
+          '--auth-local=scram-sha-256',
+        ]);
+        await rm(pwFile);
+        await writeFile(
+          join(data, 'postgresql.conf'),
+          `listen_addresses='127.0.0.1'\nport=${port}\npassword_encryption='scram-sha-256'\nunix_socket_directories=''\n`,
+          { mode: 0o600 },
+        );
+        await new Promise((done) => reservation.close(done));
+        started = true;
+        await run('pg_ctl', ['-D', data, '-l', join(root, 'postgres.log'), '-w', 'start']);
+        const result = await installPointDatabase(Client, {
+          credentials,
+          servicePasswords: services(),
+          pgData: data,
+          port,
+          migrationsDir,
+          head,
+        });
+        assert.equal(result.migrations, head);
+        const owner = new Client({
+          host: '127.0.0.1',
+          port,
+          user: 'pickchick_edge_owner',
+          password: credentials.passwords.pickchick_edge_owner,
+          database: 'pickchick_edge',
+          ssl: false,
+        });
+        owner.on('error', () => {});
+        await owner.connect();
+        try {
+          await owner.query(
+            "INSERT INTO branch_config(id,code,name,timezone) VALUES($1,'point','Точка','Asia/Almaty')",
+            [credentials.branchId],
+          );
+          return await inspect(owner, credentials.branchId);
+        } finally {
+          await owner.end();
+        }
+      } finally {
+        if (started) await run('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']).catch(() => {});
+        await rm(root, { recursive: true, force: true });
+      }
+    };
+    const work = await mkdtemp(join(tmpdir(), 'pickchick-point-030-migrations-'));
+    try {
+      const all = join(repo, 'db/edge/migrations');
+      for (const name of (await readdir(all)).filter((n) => n.endsWith('.sql') && n < '031'))
+        await copyFile(join(all, name), join(work, name));
+      const step = (owner, branchId, mode) =>
+        registerSettingsMigration(owner, { mode, appRoot: repo, branchId });
+      const upgraded = await cluster(30, work, async (owner, branchId) => {
+        const before = await privilegeCatalog(owner);
+        const inspected = await step(owner, branchId, 'inspect');
+        assert.deepEqual(
+          [inspected.migrations, inspected.applied, inspected.alreadyInstalled],
+          [30, false, false],
+        );
+        assert.deepEqual(await privilegeCatalog(owner), before);
+        assert.equal((await step(owner, branchId, 'apply')).applied, true);
+        assert.equal((await step(owner, branchId, 'inspect')).alreadyInstalled, true);
+        return relationRows(await privilegeCatalog(owner));
+      });
+      const fresh = await cluster(31, all, async (owner, branchId) => {
+        // A clean 031 install is what the step leaves: a verified no-op for it.
+        assert.equal((await step(owner, branchId, 'inspect')).alreadyInstalled, true);
+        return relationRows(await privilegeCatalog(owner));
+      });
+      assert.deepEqual(upgraded, fresh);
+    } finally {
+      await rm(work, { recursive: true, force: true });
     }
   },
 );

@@ -7,6 +7,8 @@ import {
 } from '@pickchick/contracts';
 import type { PosConfig, PosFiscalPolicy, PosPaymentMethod } from '@pickchick/contracts';
 import { activeKaspiDevice } from './terminal-payments.js';
+import { posRegisterSettings } from '@pickchick/menu-sync';
+import { runtimeRegisterSettings } from './register-settings.js';
 import { transaction } from '@pickchick/database';
 import type { DatabaseClient, DatabasePool } from '@pickchick/database';
 import { authenticateStaff, requirePermission } from './staff.js';
@@ -43,7 +45,8 @@ const CLIENT_VERSION = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 /**
  * GET pos/config (contracts 5.1): the service mode, the eight methods with their operator state
  * and pinned policy, the channels (a channel is enabled while one of its methods is), the manual
- * Webkassa mode, the approval TTL and the desk number of this terminal (schema028, else null).
+ * Webkassa mode, the approval TTL, the desk number of this terminal (schema028, else null), the
+ * Kaspi terminal link (schema029) and the applied register settings (schema031, else null).
  * Every fetch records this cash desk's last fetch (staff and optional client build), so the
  * operator enables pos_sale only after every desk runs the new POS. 404 on an edge without
  * schema026 (the POS then keeps its unpaid UI).
@@ -90,6 +93,8 @@ export async function readPosConfig(
         [actor.terminal_id, branchId],
       )
     ).rows[0];
+    // Schema031: the applied register settings (null before one, without 031 or its read grant).
+    const settings = await runtimeRegisterSettings(client, branchId);
     return PosConfigSchema.parse({
       mode: branch.pos_service_mode,
       methods: methods.map(({ code, enabled, requires_approval, allow_in_mix, fiscal_policy }) => ({
@@ -110,6 +115,7 @@ export async function readPosConfig(
       server_time: time.toISOString(),
       desk_number: desk?.desk_number ?? null,
       kaspi_terminal_link: (await activeKaspiDevice(client, branchId, actor.terminal_id)) !== null,
+      register_settings: settings ? posRegisterSettings(settings) : null,
     });
   });
 }

@@ -19,6 +19,7 @@ import { consumeApproval } from './approvals.js';
 import type { ConsumedApproval } from './approvals.js';
 import { buildShiftReport, pendingShiftReceipts, shiftCash } from './shift-reports.js';
 import { appendPosSaleEvent } from './pos-outbox.js';
+import { requireCashType, runtimeRegisterSettings } from './register-settings.js';
 
 /** Cash of a sales_mode shift (cutover 5.1); null for every other shift (no sales, as before). */
 type SalesCash = { cash_sales_minor: string; cash_refunds_minor: string } | null;
@@ -309,12 +310,23 @@ async function drawer(
   opening: string,
   cash: SalesCash = null,
 ) {
+  // Schema031 type_code read through to_jsonb names no column: the same statement before 031.
   const rows = (
     await client.query(
-      'SELECT id,staff_id,direction,amount_minor,reason,created_at FROM local_cash_movements WHERE branch_id=$1 AND shift_id=$2 ORDER BY created_at,id',
+      `SELECT id,staff_id,direction,amount_minor,reason,created_at,to_jsonb(m)->>'type_code' AS type_code
+       FROM local_cash_movements m WHERE branch_id=$1 AND shift_id=$2 ORDER BY created_at,id`,
       [branchId, shiftId],
     )
   ).rows;
+  // Names of typed movements come from the applied version (hidden types keep their name).
+  const types = rows.some((row) => row.type_code)
+    ? new Map(
+        ((await runtimeRegisterSettings(client, branchId))?.cash_types ?? []).map((type) => [
+          type.code,
+          type.name,
+        ]),
+      )
+    : new Map<string, string>();
   const sales = cash ? BigInt(cash.cash_sales_minor) - BigInt(cash.cash_refunds_minor) : 0n;
   return {
     expected_cash_minor: rows
@@ -323,7 +335,13 @@ async function drawer(
         BigInt(opening) + sales,
       )
       .toString(),
-    cash_movements: rows.map((row) => ({ ...row, created_at: row.created_at.toISOString() })),
+    cash_movements: rows.map(({ type_code, ...row }) => ({
+      ...row,
+      created_at: row.created_at.toISOString(),
+      // Untyped movements keep their pre-031 shape (no type keys).
+      ...(type_code ? { type_code } : {}),
+      ...(type_code && types.has(type_code) ? { type_name: types.get(type_code) } : {}),
+    })),
   };
 }
 export function moveCash(
@@ -353,18 +371,27 @@ export function moveCash(
         next =
           BigInt(shift.expected_cash_minor) + (parsed.data.direction === 'in' ? amount : -amount);
       if (next < 0n || next > 9223372036854775807n) throw new OrderError('INVALID_REQUEST');
-      await client.query(
-        'INSERT INTO local_cash_movements(id,branch_id,shift_id,staff_id,direction,amount_minor,reason) VALUES($1,$2,$3,$4,$5,$6,$7)',
-        [
-          key,
-          branchId,
-          shiftId,
-          actor.staff_id,
-          parsed.data.direction,
-          parsed.data.amount_minor,
-          parsed.data.reason,
-        ],
-      );
+      const values = [
+        key,
+        branchId,
+        shiftId,
+        actor.staff_id,
+        parsed.data.direction,
+        parsed.data.amount_minor,
+        parsed.data.reason,
+      ];
+      // Schema031: a typed movement (register settings); untyped ones keep the pre-031 statement.
+      if (parsed.data.type_code !== undefined) {
+        await requireCashType(client, branchId, parsed.data.type_code, parsed.data.direction);
+        await client.query(
+          'INSERT INTO local_cash_movements(id,branch_id,shift_id,staff_id,direction,amount_minor,reason,type_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+          [...values, parsed.data.type_code],
+        );
+      } else
+        await client.query(
+          'INSERT INTO local_cash_movements(id,branch_id,shift_id,staff_id,direction,amount_minor,reason) VALUES($1,$2,$3,$4,$5,$6,$7)',
+          values,
+        );
       await audit(client, branchId, actor.staff_id, 'cash_shift.movement', key);
       return loadCashShift(client, branchId, actor, shiftId);
     },

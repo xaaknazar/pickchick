@@ -152,8 +152,11 @@ function proof(value) {
   id(value.approval_id);
   if (typeof value.token !== 'string' || !APPROVAL_TOKEN.test(value.token)) fail();
 }
+/** Register settings (edge schema031): a back-office reason code; built-ins stay valid. */
+const REASON_CODE = /^[a-z][a-z0-9_]{1,47}$/;
 function refundReason(code, value) {
-  if (!REFUND_REASONS.includes(code)) fail();
+  if (typeof code !== 'string' || !(REFUND_REASONS.includes(code) || REASON_CODE.test(code)))
+    fail();
   if (typeof value !== 'string' || value.trim().length < 3 || value.trim().length > 300) fail();
 }
 function tenderCount(tenders) {
@@ -300,11 +303,21 @@ export function validateJournal(key, raw, scope) {
       const parts = p.path.split('/');
       if (parts.length !== 3 || parts[0] !== 'cash-shifts' || parts[2] !== 'movements') fail();
       id(parts[1]);
-      exact(p.body, ['direction', 'amount_minor', 'reason']);
+      // type_code: a register settings cash in/out type (edge schema031), optional.
+      only(
+        p.body,
+        ['direction', 'amount_minor', 'reason', 'type_code'],
+        ['direction', 'amount_minor', 'reason'],
+      );
       if (!['in', 'out'].includes(p.body.direction)) fail();
       money(p.body.amount_minor);
       text(p.body.reason);
       if (!p.body.reason.trim()) fail();
+      if (
+        Object.hasOwn(p.body, 'type_code') &&
+        (typeof p.body.type_code !== 'string' || !REASON_CODE.test(p.body.type_code))
+      )
+        fail();
     } else if (p.kind === 'shift_close') {
       text(p.path, 160);
       const parts = p.path.split('/');

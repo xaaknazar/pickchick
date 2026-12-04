@@ -6,7 +6,7 @@ import {
   PosPaymentConfirmationSchema,
   PosPaymentMethodSchema,
   PosRefundKindSchema,
-  PosRefundReasonSchema,
+  PosRemovalReasonCodeSchema,
   PosRevenueKindSchema,
   PosShiftReportSchema,
   QuoteSchema,
@@ -97,7 +97,9 @@ export const PosSaleRefundPayloadSchema = z.strictObject({
   approved_by_staff_id: uuid,
   approval_id: uuid,
   amount_minor: positiveMoney,
-  reason_code: PosRefundReasonSchema,
+  // «Справочники кассы» (cloud 092 widened cloud_pos_refunds.reason_code): a built-in reason or a
+  // custom slug published from the back office.
+  reason_code: PosRemovalReasonCodeSchema,
   reason: z.string().trim().min(3).max(300),
   tenders: z
     .array(

@@ -8,9 +8,7 @@ import {
   PosPaymentConfirmationSchema,
   PosPaymentMethodSchema,
   PosRefundKindSchema,
-  PosRefundReasonSchema,
   PosRevenueKindSchema,
-  PosServiceModeSchema,
   SalesChannelSchema,
 } from './cutover-enums.js';
 import type {
@@ -162,26 +160,10 @@ export const PosConfigChannelSchema = z.strictObject({
 });
 /** Number of a cash desk (edge schema028 local_terminals.desk_number), set by the operator. */
 export const PosDeskNumberSchema = z.number().int().min(1).max(99);
-export const PosConfigSchema = z.strictObject({
-  mode: PosServiceModeSchema,
-  methods: z.array(PosConfigMethodSchema).max(8),
-  channels: z.array(PosConfigChannelSchema).max(3),
-  fiscal_mode: FiscalModeSchema,
-  approval_ttl_seconds: z.literal(POS_APPROVAL_TTL_SECONDS),
-  server_time: datetime,
-  /**
-   * The session terminal's desk number (lead decision 07.11 (1), CR pos-7): null until the
-   * operator sets one, and on an edge without schema028. The last key, so every earlier byte of
-   * the answer stays as before; a POS reads a 026 edge's answer without it as null.
-   */
-  desk_number: PosDeskNumberSchema.nullable(),
-  /**
-   * ADR-0017: the session's cash desk has an active Kaspi Smart POS (edge schema029
-   * kaspi_pos_devices), so the POS sends the amount to the terminal. The last key: a POS that
-   * does not know it reads it as false and marks the terminal payment by hand as in 026.
-   */
-  kaspi_terminal_link: z.boolean(),
-});
+/**
+ * PosConfigSchema (GET pos/config) lives in the pos region of index.ts: its register_settings key
+ * is PosRegisterSettingsSchema of register-settings.ts, which itself imports this module.
+ */
 
 /** One-time manager confirmation attached to a command (POST staff/approvals result). */
 export const PosApprovalProofSchema = z.strictObject({ approval_id: uuid, token: hex64 });
@@ -230,11 +212,17 @@ const refundTenders = z
     (tenders) => new Set(tenders.map((tender) => tender.tender_id)).size === tenders.length,
     'Duplicate tender',
   );
+/**
+ * Removal/refund reason code (register settings, stage 4): one of the six built-ins of
+ * PosRefundReasonSchema (cutover-enums) or a custom slug published from the back office. The edge accepts only
+ * codes active in its applied register settings (built-ins while none is applied).
+ */
+export const PosRemovalReasonCodeSchema = z.string().regex(/^[a-z][a-z0-9_]{1,47}$/);
 export const PosSaleRefundSchema = z.strictObject({
   refund_id: uuid,
   kind: PosRefundKindSchema,
   amount_minor: positiveMoney,
-  reason_code: PosRefundReasonSchema,
+  reason_code: PosRemovalReasonCodeSchema,
   approved_by_staff_id: uuid,
   created_at: datetime,
   tenders: refundTenders,
@@ -274,7 +262,7 @@ export const PosSaleSchema = z.strictObject({
 /** POST pos/sales/{orderId}/void: only before the kitchen starts (else ORDER_IN_PRODUCTION). */
 export const PosVoidRequestSchema = z.strictObject({
   expected_version: version,
-  reason_code: PosRefundReasonSchema,
+  reason_code: PosRemovalReasonCodeSchema,
   reason: reasonText,
   fiscal_sale_issued: z.boolean(),
   approval: PosApprovalProofSchema,
@@ -283,7 +271,7 @@ export const PosVoidRequestSchema = z.strictObject({
 export const PosRefundRequestSchema = z.strictObject({
   refund_id: uuid,
   tenders: refundTenders,
-  reason_code: PosRefundReasonSchema,
+  reason_code: PosRemovalReasonCodeSchema,
   reason: reasonText,
   approval: PosApprovalProofSchema,
 });
@@ -407,6 +395,9 @@ export const PosErrorCodeSchema = z.enum([
   'TERMINAL_NOT_LINKED',
   'TERMINAL_BUSY',
   'TERMINAL_ATTEMPT_INVALID',
+  // Register settings (edge schema031): reason or cash type not active in the applied version.
+  'REASON_UNKNOWN',
+  'CASH_TYPE_UNKNOWN',
 ]);
 export type PosErrorCode = z.infer<typeof PosErrorCodeSchema>;
 const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze({
@@ -429,6 +420,8 @@ const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze
   TERMINAL_NOT_LINKED: 'Терминал Kaspi не подключён к этой кассе',
   TERMINAL_BUSY: 'Терминал Kaspi занят прошлой операцией - завершите её на терминале',
   TERMINAL_ATTEMPT_INVALID: 'Оплата на терминале не подходит к этому заказу',
+  REASON_UNKNOWN: 'Эта причина больше не действует - выберите другую',
+  CASH_TYPE_UNKNOWN: 'Этот тип внесения или изъятия больше не действует - выберите другой',
 });
 const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = Object.freeze({
   yandex_eda: 'Нет в меню Яндекс Еды',
@@ -492,7 +485,6 @@ export type PosTerminalPaymentRequest = z.infer<typeof PosTerminalPaymentRequest
 export type PosTerminalPayment = z.infer<typeof PosTerminalPaymentSchema>;
 export type PosTerminalPaymentList = z.infer<typeof PosTerminalPaymentListSchema>;
 
-export type PosConfig = z.infer<typeof PosConfigSchema>;
 export type PosApprovalProof = z.infer<typeof PosApprovalProofSchema>;
 export type PosSaleRequest = z.infer<typeof PosSaleRequestSchema>;
 export type PosSale = z.infer<typeof PosSaleSchema>;

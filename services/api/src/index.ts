@@ -104,6 +104,7 @@ import {
 } from './app-splash-controller.js';
 import { FulfillmentTransportController } from './fulfillment-transport-controller.js';
 import { StationPlanTransportController } from './station-plan-controller.js';
+import { RegisterSettingsTransportController } from './register-settings-controller.js';
 import { PosOrderSyncController } from './pos-order-sync-controller.js';
 import {
   CLOUD_KITCHEN,
@@ -319,6 +320,7 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       KioskPresenceController,
       DeviceAccessTransportController,
       StationPlanTransportController,
+      RegisterSettingsTransportController,
       FulfillmentTransportController,
       PosOrderSyncController,
       ...(kitchenApi.enabled ? [CloudKitchenController] : []),

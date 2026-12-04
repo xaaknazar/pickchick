@@ -1,7 +1,7 @@
 ## 4 декабря: инструмент безопасной доустановки пропущенной миграции 078 в облаке (код готов, PR, не установлено)
 
 Для закрытия пробела пропущенной миграции `078_cloud_app_splash.sql` на облачной базе (где уже
-применены миграции 079-091+) добавлен owner-скрипт `infra/staging/app-splash-owner.mjs`
+применены миграции 079-092+) добавлен owner-скрипт `infra/staging/app-splash-owner.mjs`
 (`inspect-078`, `deploy-078`, `grants on|off`). В одной транзакции `SERIALIZABLE` он сверяет
 контрольные суммы всех применённых миграций, проверяет отсутствие более ранних пробелов и
 существующих таблиц 078, накатывает 078 с записью в `schema_migrations` и сразу отзывает права
@@ -9,8 +9,26 @@
 VPS журнал `schema_migrations` выравнивается и снова готов к обычному последовательному `migrate()`.
 Проверки: `tests/unit/app-splash-owner.test.mjs` и `tests/unit/app-splash-grants.test.mjs`
 пройдены локально (4/4); PostgreSQL-проверка `tests/integration/app-splash-owner.test.mjs` (на
-срезе 001..091 без 078) и lint/format - через Foundation CI на PR. На VPS не запускалось.
+срезе 001..092 без 078) и lint/format - через Foundation CI на PR. На VPS не запускалось.
 [app-splash.md](operations/app-splash.md).
+
+## 4 декабря: касса и зал как в iiko, срез 1 - справочники кассы (облако, кабинет, сервер точки, касса; код готов, не установлено)
+
+Решение владельца 04.12: типы оплат, причины удаления (со списанием или без) и типы внесений и
+изъятий меняются в бэк-офисе и сами приходят на кассу, как в iiko. Контракт
+`packages/contracts/src/register-settings.ts`, описание
+[backoffice-register-settings.md](operations/backoffice-register-settings.md). Облако: миграция 092
+(неизменяемые версии, доставка и квитанции точки), чтение `ops/nomenclature?register=settings`,
+команда `register_settings_publish` (право `register.settings`, управляющий), транспорт
+`internal/v1/edge/register-settings/{pull,receipt}` за флагом
+`BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED`, ночной акт списывает удаление блюд только по
+причинам «со списанием» из применённой точкой версии. Кабинет: раздел «Справочники кассы».
+Сервер точки: миграция 031, применение версии с журналом `pos_sales_setting_changes`, режим
+`EDGE_REGISTER_SETTINGS_SYNC_MODE`. Касса: названия и порядок оплат, причины и типы внесений из
+версии; без версии всё как раньше. Обновление работающей точки 030 -> 031: охраняемый шаг
+`register-settings-upgrade-db.mjs` и оператор `update-runtime-head-031.ps1` (проверено в
+контейнере на PostgreSQL; функции оператора - только в Windows CI; на точке не запускалось). Не
+сделано: названия оплат в печатном чеке, новая сборка кассы.
 
 ## 4 декабря: склад как в iiko, срез 5 - склады списания и автоматические акты списания (сервер, код готов, не установлено)
 

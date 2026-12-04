@@ -727,6 +727,13 @@ export function cashShift(value: unknown): CashShift {
               amount_minor: minor(m.amount_minor),
               reason: text(m.reason),
               created_at: date(m.created_at),
+              // Edge 031: a typed movement (register settings) and the name of its type.
+              ...(typeof m.type_code === 'string' && SETTINGS_CODE.test(m.type_code)
+                ? { type_code: m.type_code }
+                : {}),
+              ...(typeof m.type_name === 'string' && m.type_name.trim()
+                ? { type_name: text(m.type_name, 60) }
+                : {}),
             };
           }),
         }),
@@ -827,6 +834,19 @@ export type PosConfig = {
   desk_number: number | null;
   /** This desk has a linked Kaspi Smart POS (edge 029, ADR-0017); an older edge omits it. */
   kaspi_terminal_link: boolean;
+  /**
+   * Register settings from the back office (edge 031, «Справочники кассы»): payment names and
+   * order, removal reasons and cash in/out types. null: an older edge or no version applied yet;
+   * the desk then keeps its built-in names, the six reasons and the preset cash buttons.
+   */
+  register_settings: PosRegisterSettings | null;
+};
+export type PosRegisterSettings = {
+  version: number;
+  payment_names: Partial<Record<PosPaymentMethod, string>>;
+  payment_order: PosPaymentMethod[];
+  removal_reasons: { code: string; name: string; writeoff: boolean }[];
+  cash_types: { code: string; name: string; direction: 'in' | 'out' }[];
 };
 export const TERMINAL_STATES = [
   'created',
@@ -956,7 +976,68 @@ export function posConfig(value: unknown): PosConfig {
     server_time: date(c.server_time),
     desk_number: deskNumber(c.desk_number),
     kaspi_terminal_link: c.kaspi_terminal_link === true,
+    register_settings: registerSettings(c.register_settings),
   };
+}
+/** RegisterCashTypeCodeSchema / PosRemovalReasonCodeSchema (contracts register-settings.ts). */
+export const SETTINGS_CODE = /^[a-z][a-z0-9_]{1,47}$/;
+const label = (value: unknown) => {
+  const name = text(value, 60).trim();
+  if (!name) throw new Error('INVALID_RESPONSE');
+  return name;
+};
+/**
+ * register_settings of pos/config (edge 031). Absent or null: none. A malformed value is treated
+ * as none too (the desk keeps today's names and reasons), never as a refused config. Unknown
+ * payment codes are skipped like in methods.
+ */
+export function registerSettings(value: unknown): PosRegisterSettings | null {
+  if (value === undefined || value === null) return null;
+  try {
+    const r = record(value);
+    const names = record(r.payment_names);
+    const payment_names: PosRegisterSettings['payment_names'] = {};
+    for (const code of PAYMENT_METHODS)
+      if (names[code] !== undefined) payment_names[code] = label(names[code]);
+    const payment_order = array(r.payment_order, 32).filter((code): code is PosPaymentMethod =>
+      (PAYMENT_METHODS as readonly unknown[]).includes(code),
+    );
+    const removal_reasons = array(r.removal_reasons, 50).map((v) => {
+      const x = record(v);
+      if (
+        typeof x.code !== 'string' ||
+        !SETTINGS_CODE.test(x.code) ||
+        typeof x.writeoff !== 'boolean'
+      )
+        throw new Error('INVALID_RESPONSE');
+      return { code: x.code, name: label(x.name), writeoff: x.writeoff };
+    });
+    const cash_types = array(r.cash_types, 50).map((v) => {
+      const x = record(v);
+      if (typeof x.code !== 'string' || !SETTINGS_CODE.test(x.code))
+        throw new Error('INVALID_RESPONSE');
+      return {
+        code: x.code,
+        name: label(x.name),
+        direction: oneOf(x.direction, ['in', 'out'] as const),
+      };
+    });
+    if (
+      new Set(payment_order).size !== payment_order.length ||
+      new Set(removal_reasons.map((x) => x.code)).size !== removal_reasons.length ||
+      new Set(cash_types.map((x) => x.code)).size !== cash_types.length
+    )
+      throw new Error('INVALID_RESPONSE');
+    return {
+      version: integer(r.version),
+      payment_names,
+      payment_order,
+      removal_reasons,
+      cash_types,
+    };
+  } catch {
+    return null;
+  }
 }
 export function terminalPayment(value: unknown): TerminalPayment {
   const t = record(value);
@@ -1159,6 +1240,97 @@ export const REFUND_REASON_NAMES: Record<RefundReason, string> = {
   cashier_error: 'Ошибка кассира',
   other: 'Другое',
 };
+/** Built-in names of the eight payment methods (contracts section 00). */
+export const PAYMENT_METHOD_NAMES: Record<PosPaymentMethod, string> = {
+  cash: 'Наличные',
+  kaspi_terminal: 'Kaspi терминал',
+  kaspi_manual: 'Kaspi вручную',
+  aggregator_yandex_eda: 'Яндекс Еда',
+  aggregator_glovo: 'Glovo',
+  chocofood: 'ChocoFood',
+  staff_meal: 'Питание сотрудника',
+  marketing: 'Маркетинг',
+};
+type SettingsHolder = { register_settings?: PosRegisterSettings | null } | null | undefined;
+/** Name of a payment method on this desk: the back-office name when a version is applied. */
+export const paymentName = (config: SettingsHolder, code: PosPaymentMethod): string =>
+  config?.register_settings?.payment_names[code] ?? PAYMENT_METHOD_NAMES[code];
+/**
+ * `codes` in the back-office order when a version is applied (codes it does not list keep their
+ * order after it), else unchanged.
+ */
+export function paymentOrder<T extends string>(config: SettingsHolder, codes: readonly T[]): T[] {
+  const order = config?.register_settings?.payment_order;
+  if (!order) return [...codes];
+  const rank = (code: T) => {
+    const index = (order as readonly string[]).indexOf(code);
+    return index < 0 ? order.length : index;
+  };
+  return codes
+    .map((code, index) => ({ code, index }))
+    .sort((a, b) => rank(a.code) - rank(b.code) || a.index - b.index)
+    .map(({ code }) => code);
+}
+/** Reasons offered for a void or refund: the version's active ones, else the six built-ins. */
+export function removalReasons(config: SettingsHolder): { code: string; name: string }[] {
+  const reasons = config?.register_settings?.removal_reasons;
+  return reasons
+    ? reasons.map(({ code, name }) => ({ code, name }))
+    : REFUND_REASONS.map((code) => ({ code, name: REFUND_REASON_NAMES[code] }));
+}
+/** Name of a stored reason code (history may hold a hidden or custom one). */
+export const reasonName = (config: SettingsHolder, code: string): string =>
+  config?.register_settings?.removal_reasons.find((r) => r.code === code)?.name ??
+  (REFUND_REASON_NAMES as Record<string, string>)[code] ??
+  code;
+/** Built-in cash buttons of a desk without register settings (free-text reasons, no type). */
+export const CASH_PRESETS: Record<'in' | 'out', string[]> = {
+  in: ['Размен', 'Пополнение'],
+  out: ['Инкассация', 'Выдача размена'],
+};
+/**
+ * Choices of the cash in/out dialog: the version's active types of that direction (each sends
+ * its type_code), else today's presets. A typed comment becomes the reason text; the type stays.
+ */
+export function cashChoices(
+  config: SettingsHolder,
+  direction: 'in' | 'out',
+): { label: string; type_code?: string }[] {
+  const types = (config?.register_settings?.cash_types ?? []).filter(
+    (type) => type.direction === direction,
+  );
+  // No version, or none of this direction is active: today's untyped presets.
+  if (!types.length) return CASH_PRESETS[direction].map((label) => ({ label }));
+  return types.map((type) => ({ label: type.name, type_code: type.code }));
+}
+/** Body of POST cash-shifts/{id}/movements for a choice and an optional comment. */
+export function cashMovementBody(
+  direction: 'in' | 'out',
+  amountMinor: string,
+  choice: { label: string; type_code?: string },
+  comment = '',
+): { direction: 'in' | 'out'; amount_minor: string; reason: string; type_code?: string } {
+  const reason = comment.trim() || choice.label;
+  return {
+    direction,
+    amount_minor: amountMinor,
+    reason,
+    ...(choice.type_code ? { type_code: choice.type_code } : {}),
+  };
+}
+/** "Внесение · Размен" or, for a typed movement, "Подотчёт · выдано Ивану". */
+export function cashMovementText(m: {
+  direction: 'in' | 'out';
+  reason: string;
+  type_code?: string;
+  type_name?: string;
+}): string {
+  const kind = m.type_code
+    ? (m.type_name ?? (m.direction === 'in' ? 'Внесение' : 'Изъятие'))
+    : null;
+  if (!kind) return (m.direction === 'in' ? 'Внесение' : 'Изъятие') + ' · ' + m.reason;
+  return kind === m.reason ? kind : kind + ' · ' + m.reason;
+}
 /**
  * Tenders whose money the desk gives back itself. Aggregator and ChocoFood refunds are made in
  * their own cabinets (REFUND_NOT_SUPPORTED); staff meal and marketing carry no money.

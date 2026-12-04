@@ -20,6 +20,7 @@ import {
   type Chart,
 } from './nomenclature.js';
 import { readable } from './stops.js';
+import { appliedRemovalWriteoff, removalWritesOff } from './register-settings.js';
 
 /**
  * «Акт реализации» (owner 02.12.2026: the stock of the back office repeats iiko; stage 3 «Склад
@@ -34,7 +35,11 @@ import { readable } from './stops.js';
  *    kiosk (commerce captures, the Almaty date of the first capture; channel hall). Staff meals and
  *    marketing are written off too (the food left the kitchen). A void or a full refund is not
  *    written off unless the kitchen had started the order (the rule of consumption-store.ts: the
- *    food was made). Lines are read in the catalog version the order was sold from.
+ *    food was made). «Справочники кассы» (cloud 092, register-settings.ts): once the edge applied
+ *    a version, such an order is written off only when one of its void/refund reasons is «со
+ *    списанием» in the newest applied version (removalWritesOff); without an applied version, or
+ *    for an order without a recorded reason, it is written off as before. Lines are read in the
+ *    catalog version the order was sold from.
  * 2. Every sold product and option of a channel takes its dish of «Единое меню» (cloud 086
  *    bo_menu_dish_links, the same channel: an aggregator sells its own wrapper dish, as in iiko).
  *    An option counts line quantity × option quantity.
@@ -311,6 +316,8 @@ type Order = {
   revenue: boolean;
   /** cloud_pos_sales.revenue_kind: revenue, staff_meal or marketing (an app order: revenue). */
   revenueKind: string;
+  /** Reason codes of the cashier's voids and refunds of the order (cloud_pos_refunds). */
+  reasons: string[];
 };
 /**
  * The class of an order at the close of the day (iiko): a cancelled order the kitchen had started
@@ -386,6 +393,7 @@ export async function readRealization(
         lines: unknown;
         kitchen_state: string | null;
         refunded: string;
+        reasons: string[] | null;
       }>(
         `SELECT s.sales_channel,s.revenue_kind,s.state,s.total_minor::text,s.release_id,s.lines,
            k.state kitchen_state,
@@ -394,7 +402,13 @@ export async function readRealization(
                ? `(SELECT coalesce(sum(r.amount_minor),0) FROM cloud_pos_refunds r
                    WHERE r.order_id=s.order_id AND r.branch_id=s.branch_id AND r.kind='refund')::text`
                : `'0'`
-           } refunded
+           } refunded,
+           ${
+             refunds
+               ? `(SELECT array_agg(DISTINCT r.reason_code ORDER BY r.reason_code) FROM cloud_pos_refunds r
+                   WHERE r.order_id=s.order_id AND r.branch_id=s.branch_id)`
+               : 'NULL::text[]'
+           } reasons
          FROM cloud_pos_sales s
          LEFT JOIN pos_kitchen_sync_projection k ON k.order_id=s.order_id AND k.branch_id=s.branch_id
          WHERE s.branch_id=$1 AND s.business_date=$2::date
@@ -427,6 +441,7 @@ export async function readRealization(
         started: STARTED.includes(s.kitchen_state ?? ''),
         revenue: s.revenue_kind === 'revenue',
         revenueKind: s.revenue_kind,
+        reasons: s.reasons ?? [],
       });
     }
   }
@@ -459,6 +474,7 @@ export async function readRealization(
       started: STARTED.includes(o.kitchen_state ?? ''),
       revenue: true,
       revenueKind: 'revenue',
+      reasons: [],
     });
   }
 
@@ -513,8 +529,10 @@ export async function readRealization(
     soldSplit.set(`${cls}|${id}`, q);
   };
   const tally = { orders: 0, excluded: 0, without_revenue: 0, unknown_lines: 0 };
+  // «Справочники кассы»: the «со списанием» flags of the newest version the edge applied.
+  const writeoff = await appliedRemovalWriteoff(db, branch);
   for (const o of orders) {
-    if (o.cancelled && !o.started) {
+    if (o.cancelled && (!o.started || !removalWritesOff(writeoff, o.reasons))) {
       tally.excluded += 1;
       continue;
     }

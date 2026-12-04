@@ -22,6 +22,7 @@ import { OrderError } from './errors.js';
 import { loadOrder, orderEvent } from './orders.js';
 import type { LocalOrderExecutionPort } from './orders.js';
 import { consumeApproval } from './approvals.js';
+import { requireActiveReason } from './register-settings.js';
 import type { ConsumedApproval } from './approvals.js';
 import { loadPosSale } from './sales.js';
 import { loadCashShift } from './shifts.js';
@@ -288,6 +289,7 @@ export async function voidPosSale(
     async (client, actor, branch) => {
       if (branch.pos_service_mode !== 'pos_sale' || !execution)
         throw new OrderError('SERVICE_MODE_DISABLED');
+      await requireActiveReason(client, branchId, request.reason_code);
       const sale = await loadPosSale(client, branchId, actor, id);
       const plan = planPosVoid(sale, await loadOrder(client, branchId, actor, id), request);
       const shiftId = await refundingShift(client, branchId, actor, plan.parts);
@@ -377,6 +379,7 @@ export async function refundPosSale(
     { order_id: id, ...request },
     async (client, actor, branch) => {
       if (branch.pos_service_mode !== 'pos_sale') throw new OrderError('SERVICE_MODE_DISABLED');
+      await requireActiveReason(client, branchId, request.reason_code);
       const sale = await loadPosSale(client, branchId, actor, id);
       const state = (
         await client.query<{ state: string }>(

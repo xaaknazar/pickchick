@@ -124,6 +124,7 @@ export const errorMessage = (error: unknown): string => {
         INVALID_CASH_AMOUNT:
           'Введите сумму в тенге: например, 5000 или 5000,50. Не больше двух знаков после запятой.',
         CASH_SHIFT_REQUIRED: 'Сначала откройте кассовую смену, затем создайте заказ.',
+        CASH_TYPE_UNKNOWN: 'Этот тип внесения или изъятия больше не действует - выберите другой',
         CASH_SHIFT_STATUS_UNKNOWN:
           'Состояние смены не подтверждено. Обновите его перед созданием заказа.',
         SERVICE_MODE_DISABLED: 'Передача без оплаты сейчас отключена. Обратитесь к управляющему.',
@@ -175,6 +176,9 @@ export const saleErrorMessage = (error: unknown, context: SaleErrorContext = {})
       : 'Возврат агрегатора оформляется в кабинете агрегатора',
     DRAWER_INSUFFICIENT: 'В кассе недостаточно наличных',
     FISCAL_PENDING: 'Есть неоформленные чеки Webkassa',
+    // Register settings of the back office (edge 031): the list changed meanwhile.
+    REASON_UNKNOWN: 'Эта причина больше не действует - выберите другую',
+    CASH_TYPE_UNKNOWN: 'Этот тип внесения или изъятия больше не действует - выберите другой',
     // Checks the cashier screen makes before anything is sent.
     SERVICE_MODE_REQUIRED: 'Выберите: в зале или с собой',
     ORDER_REVIEW_REQUIRED: 'Сначала повторите заказ гостю',

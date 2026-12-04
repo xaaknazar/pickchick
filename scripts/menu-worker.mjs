@@ -1,7 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPool } from '@pickchick/database';
 import { loadConfig } from '@pickchick/platform';
-import { syncMenuOnce, syncStationPlanOnce, localCloudOrigin } from '@pickchick/menu-sync';
+import {
+  syncMenuOnce,
+  syncRegisterSettingsOnce,
+  syncStationPlanOnce,
+  localCloudOrigin,
+} from '@pickchick/menu-sync';
 import { readIdentity } from './private-identity.mjs';
 
 const config = loadConfig('edge');
@@ -10,6 +15,10 @@ const origin = localCloudOrigin(process.env.EDGE_SYNC_ORIGIN ?? 'http://127.0.0.
 const stationPlanMode = process.env.EDGE_STATION_PLAN_SYNC_MODE ?? 'off';
 if (!['off', 'report', 'apply'].includes(stationPlanMode))
   throw new Error('EDGE_STATION_PLAN_SYNC_MODE must be off, report or apply');
+// Register settings (edge schema031): off (default) or apply; isolated from menu sync.
+const registerSettingsMode = process.env.EDGE_REGISTER_SETTINGS_SYNC_MODE ?? 'off';
+if (!['off', 'apply'].includes(registerSettingsMode))
+  throw new Error('EDGE_REGISTER_SETTINGS_SYNC_MODE must be off or apply');
 const pool = createPool(config.databaseUrl);
 const stop = new AbortController();
 const once = process.argv.includes('--once');
@@ -44,6 +53,20 @@ try {
           console.log(JSON.stringify({ event: 'station_plan_sync', ...plan }));
       } catch {
         console.error(JSON.stringify({ event: 'station_plan_sync_failed', retrying: !once }));
+        if (once) process.exitCode = 1;
+      }
+    if (registerSettingsMode !== 'off')
+      try {
+        const settings = await syncRegisterSettingsOnce(
+          pool,
+          config.branchId,
+          origin,
+          await readIdentity(),
+        );
+        if (once || settings.state !== 'idle')
+          console.log(JSON.stringify({ event: 'register_settings_sync', ...settings }));
+      } catch {
+        console.error(JSON.stringify({ event: 'register_settings_sync_failed', retrying: !once }));
         if (once) process.exitCode = 1;
       }
     if (once || stop.signal.aborted) break;

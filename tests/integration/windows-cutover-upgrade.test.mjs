@@ -48,6 +48,8 @@ import {
 import { setDeskNumber } from '../../scripts/pos-sales-setup.mjs';
 import { kaspiPosMigration } from '../../infra/windows/kaspi-pos-upgrade-db.mjs';
 import { posPairingMigration } from '../../infra/windows/pos-pairing-upgrade-db.mjs';
+import { registerSettingsMigration } from '../../infra/windows/register-settings-upgrade-db.mjs';
+import { menuSyncWorkerGrants } from '../../infra/windows/menu-sync-worker-grants.mjs';
 import {
   KDS_TABLES,
   assertKdsRuntimePrivileges,
@@ -1336,6 +1338,10 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
         const posSync = await loginRole(ctx, (role) =>
           pool.query(posSyncWorkerGrants(role, schema)),
         );
+        // The installed menu-sync worker (station plans since 024): 031 adds its register rights.
+        const menuSync = await loginRole(ctx, (role) =>
+          pool.query(menuSyncWorkerGrants(role, schema, { stationPlans: true })),
+        );
         const tool = async (migration, options) => {
           const client = await pool.connect();
           try {
@@ -1402,18 +1408,7 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
           // ADR-0020: the cash desk pairing step 030 accepts what the 029 tool left.
           assert.equal((await tool(posPairingMigration, { mode: 'inspect' })).applied, false);
           assert.equal((await tool(posPairingMigration, { mode: 'apply' })).applied, true);
-
-          // The ledger is the reviewed 001-030 of the repository, byte for byte.
-          const pinned = JSON.parse(
-            await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
-          );
-          assert.deepEqual(
-            await ledger(pool),
-            pinned.map(({ version, checksum }) => ({ version, checksum })),
-          );
-          assert.equal(pinned.length, 30);
-
-          // Every tool still verifies after the whole chain; the operator's grants survived it.
+          // Every tool still verifies after the chain up to 030; the operator's grants survived it.
           assert.equal((await tool(posSalesMigration, { mode: 'inspect', ...pos })).applied, true);
           assert.equal((await tool(kdsMigration, { mode: 'inspect', ...kds })).applied, true);
           assert.equal(
@@ -1428,10 +1423,48 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             /Expected schema024/,
           );
 
+          // Register settings (owner 04.12.2026): the guarded 031 accepts what the 030 tool left.
+          const settings = {
+            workerRole: menuSync.role,
+            runtimeRole: runtime.role,
+            databaseDefaultsRevoked: false,
+          };
+          assert.equal(
+            (await tool(registerSettingsMigration, { mode: 'inspect', ...settings })).applied,
+            false,
+          );
+          assert.equal(
+            (await tool(registerSettingsMigration, { mode: 'apply', ...settings })).applied,
+            true,
+          );
+          assert.equal(
+            (await tool(registerSettingsMigration, { mode: 'inspect', ...settings }))
+              .alreadyInstalled,
+            true,
+          );
+          // The ledger is the reviewed 001-031 of the repository, byte for byte.
+          const pinned = JSON.parse(
+            await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
+          );
+          assert.deepEqual(
+            await ledger(pool),
+            pinned.map(({ version, checksum }) => ({ version, checksum })),
+          );
+          assert.equal(pinned.length, 31);
+          assert.equal(pinned[30].version, '031_edge_register_settings.sql');
+          // 031 deliberately lets the menu-sync worker reach two 026 relations (payment methods
+          // and their audit), so the historical 026 tool, which admits only the runtime and the POS
+          // sync worker there, now refuses: it belongs to schema026 and is not run on 031.
+          await assert.rejects(
+            tool(posSalesMigration, { mode: 'inspect', ...pos }),
+            /Unexpected role can reach POS sales relations/,
+          );
+          assert.equal((await tool(kdsMigration, { mode: 'inspect', ...kds })).applied, true);
+
           // The day of the cashier is untouched: orders, reservations, cashier reports.
           assert.deepEqual(await stateRows(pool), before);
         } finally {
-          for (const role of [runtime, fulfillment, posSync]) await role.drop();
+          for (const role of [runtime, fulfillment, posSync, menuSync]) await role.drop();
         }
       },
       { edgeMigrationDirectory: edge024 },

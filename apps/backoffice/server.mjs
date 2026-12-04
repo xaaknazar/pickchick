@@ -369,12 +369,16 @@ export const allowed = (method, path) => {
         (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
       // «Склад» (stage 3, 03.12): store=stores|balances|documents|document with its own keys.
       (q.get('store') === null || storeQuery(q)) &&
+      // «Справочники кассы» (stage 4, 04.12): register=settings alone.
+      (q.get('register') === null ||
+        (q.get('register') === 'settings' && [...q.keys()].length === 1)) &&
       [...q.keys()].every(
         (k) =>
           k === 'id' ||
           k === 'date' ||
           k === 'menu' ||
           k === 'realization' ||
+          k === 'register' ||
           (q.get('store') !== null && STORE_KEYS.includes(k)),
       ) &&
       q.getAll('id').length <= 1 &&
@@ -615,6 +619,9 @@ const assets = new Map([
     'store-documents',
     'store-documents-model',
     'store-opening-import',
+    // «Справочники кассы» (stage 4, 04.12, shown only with register_settings).
+    'register-settings',
+    'register-settings-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,

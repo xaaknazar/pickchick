@@ -513,3 +513,107 @@
     flex: 1 1 auto;
   }
 }
+/* «Справочники кассы» (stage 4, 04.12.2026, register-settings.ts). */
+.register-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.rs-head {
+  display: flex;
+  justify-content: flex-end;
+}
+/* The arrows take only their width; the names get the room. */
+.register-settings td:first-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.rs-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.rs-status {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.rs-status.rs-good {
+  border-color: #8fd1a8;
+  background: #eefaf2;
+}
+.rs-status.rs-bad {
+  border-color: #f0a3a3;
+  background: #fff1f1;
+}
+.rs-status.rs-off {
+  background: #f4f6fa;
+}
+.rs-hint {
+  margin: 0;
+}
+.rs-order {
+  display: inline-flex;
+  gap: 4px;
+}
+.rs-order .rs-arrow {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+}
+.rs-name {
+  display: grid;
+  gap: 2px;
+  min-width: 240px;
+}
+.register-settings td input[type='text'] {
+  width: 100%;
+  min-width: 160px;
+  min-height: 40px;
+  font: inherit;
+}
+.register-settings td .field {
+  margin: 0;
+  min-width: 140px;
+}
+.register-settings td select {
+  width: 100%;
+  min-height: 40px;
+  font: inherit;
+}
+.rs-switch {
+  white-space: nowrap;
+}
+.rs-problems {
+  margin: 0;
+  padding-left: 28px;
+}
+.rs-problems[hidden] {
+  display: none;
+}
+.rs-actions,
+.rs-add {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .register-settings td:first-child {
+    width: auto;
+  }
+  .rs-name,
+  .register-settings td input[type='text'],
+  .register-settings td .field {
+    min-width: 0;
+  }
+  .bo-cards[data-testid='rs-payments'] td,
+  .bo-cards[data-testid='rs-reasons'] td,
+  .bo-cards[data-testid='rs-cash'] td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .rs-actions .button {
+    flex: 1 1 auto;
+  }
+}
+[data-testid='rs-payments'] td {
+  vertical-align: middle;
+}

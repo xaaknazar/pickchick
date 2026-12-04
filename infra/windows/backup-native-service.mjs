@@ -93,8 +93,10 @@ export const SERVICE_BACKUP_SCHEMAS = Object.freeze({
   schema029: 29,
   // ADR-0020: the guarded 029 -> 030 upgrade (cash desk pairing by code) follows a schema029 copy.
   schema030: 30,
+  // Register settings (owner 04.12.2026): the guarded 030 -> 031 upgrade follows a schema030 copy.
+  schema031: 31,
 });
-const PINNED_LEDGER_LENGTH = 30;
+const PINNED_LEDGER_LENGTH = 31;
 
 /** The exact expected ledger for a mode, after validating the shape of the pinned file. */
 export function expectedServiceLedger(pinned, ledgerMode = 'schema014') {
