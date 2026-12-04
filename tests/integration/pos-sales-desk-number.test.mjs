@@ -653,6 +653,27 @@ test('desk: owner only, audited first, idempotent, one number per active desk; e
       await ctx.edge.admin.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
     }
     assert.equal((await audit(pool)).length, 5);
+
+    // A desk linked by a back-office code (030) keeps a registry row of mode 'pos': it is a cash
+    // desk all the same, listed by status and numbered like any other (monoblock 04.12.2026).
+    const paired = await provisionStaff(pool, ctx.branch, desks.person('cashier'));
+    const pairing = randomUUID();
+    await pool.query(
+      `INSERT INTO terminal_access_commands(command_id,branch_id,edge_device_id,terminal_id,generation,payload,state)
+       VALUES ($1,$2,$3,$4,1,'{}','applied')`,
+      [pairing, ctx.branch, ctx.device, paired.terminal_id],
+    );
+    await pool.query(
+      `INSERT INTO terminal_access_registry(terminal_id,branch_id,edge_device_id,mode,name,generation,command_id,state,key_hash,expires_at)
+       VALUES ($1,$2,$3,'pos','Касса у окна',1,$4,'paired',repeat('b',64),clock_timestamp()+interval '1 day')`,
+      [paired.terminal_id, ctx.branch, ctx.device, pairing],
+    );
+    assert.ok(paired.terminal_id in desksOf(await posSalesStatus(pool, ctx.branch)));
+    assert.deepEqual((await set(paired.terminal_id, 4, 'Касса по коду')).desk, {
+      terminal_id: paired.terminal_id,
+      desk_number: 4,
+    });
+    assert.equal((await audit(pool)).length, 6);
   });
 });
 
