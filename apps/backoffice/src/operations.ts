@@ -1,6 +1,7 @@
 import { InventoryView, inventoryEditor } from './inventory.js';
 import { KitchenSpeedView, SalesReportView } from './sales-report.js';
 import { PosDayView, PosHomeView, receiptDetails } from './pos-day.js';
+import { CashShiftsView } from './cash-shifts.js';
 import { almatyTime, csvTenge } from './sales-report-model.js';
 import {
   deskLabel,
@@ -698,7 +699,26 @@ export class OperationsView {
         channel_prices_minor?: Partial<Record<string, string | undefined>> | undefined;
       }[];
     } | null = () => null,
-  ) {}
+  ) {
+    // «Кассовые смены» of «Касса» (stage 4, owner 04.12.2026, cloud 095): the same command
+    // envelope, request id and recovery as every other cabinet command.
+    this.posDay.cashShifts = new CashShiftsView({
+      load: (q) => this.model.cashShifts(q),
+      execute: async (command, reason) => {
+        try {
+          if (await this.model.execute(command, reason)) return null;
+          return this.model.error ?? new ApiError('PENDING');
+        } catch (e) {
+          return e;
+        }
+      },
+      can: (permission) => permitted(this.model.data, permission),
+      rights: (permission) => rightsText(this.model.data, permission),
+      pending: () => this.model.pending !== null,
+      recover: () => this.model.recover(),
+      scope: () => `${this.model.actor}:${this.model.branch}`,
+    });
+  }
   /**
    * Lane bo-ui2 step 4: «Создать заявку» of «К заказу» opens the request editor of «Закупки»
    * (app.ts sets it while the supply page exists); null keeps the button away.

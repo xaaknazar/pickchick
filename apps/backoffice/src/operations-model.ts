@@ -2,6 +2,12 @@ import { ApiError, type Request } from './api.js';
 import { salesReport, type SalesReport } from './sales-report-model.js';
 import type { KitchenSpeed } from './sales-report.js';
 import { posDay, type PosDay } from './pos-day-model.js';
+import {
+  cashShiftsQuery,
+  cashShiftsView,
+  type CashShiftsQuery,
+  type CashShiftsView,
+} from './cash-shifts-model.js';
 import { ordersSearch, ordersView, type OrdersParams, type OrdersView } from './orders-model.js';
 import {
   consumptionView,
@@ -153,6 +159,9 @@ export function commandPermission(command: Data): string {
     // «Справочники кассы» (stage 4, 04.12.2026): the whole set as a new version for the cash desk.
     case 'register_settings_publish':
       return 'register.settings';
+    // «Кассовые смены» (stage 4, 04.12.2026, cloud 095): accept a closed cash shift.
+    case 'cash_shift_accept':
+      return 'cash_shifts.accept';
     case 'revoke_device':
       return 'devices.write';
     case 'cancel_order':
@@ -326,6 +335,8 @@ export const RIGHTS_TEXT: Record<string, string> = {
     'Документ с датой до сегодняшнего дня создаёт и меняет только управляющий.',
   'register.settings':
     'Справочники кассы меняет управляющий точки. Для вашей роли они только для просмотра.',
+  'cash_shifts.accept':
+    'Принять кассовую смену может управляющий точки или старший смены с этим правом.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the
@@ -621,6 +632,22 @@ export class OperationsModel {
     const value = await this.api(`branches/${branch}/ops/pos-day?${query.toString()}`);
     if (generation !== this.generation) throw new ApiError('FORBIDDEN');
     return posDay(value, branch);
+  }
+  /**
+   * «Кассовые смены» of «Касса» (GET .../ops/cash-shifts, cloud 095): the shifts of a period by
+   * cash desk, optionally one desk and only the accepted ones.
+   */
+  async cashShifts(q: CashShiftsQuery): Promise<CashShiftsView> {
+    const generation = this.generation;
+    const branch = this.branch;
+    const query = new URLSearchParams(cashShiftsQuery(q));
+    const value = await this.api(`branches/${branch}/ops/cash-shifts?${query.toString()}`);
+    if (generation !== this.generation) throw new ApiError('FORBIDDEN');
+    try {
+      return cashShiftsView(value, branch);
+    } catch {
+      throw new ApiError('INVALID_RESPONSE');
+    }
   }
   /**
    * GET branches/:id of one Almaty day, not kept as the shown snapshot (audit F13: «Оплаты и
