@@ -24,6 +24,7 @@ import {
   chartCommand,
   chartDraft,
   chartDraftProblem,
+  chartPrintModel,
   decimalInput,
   draftCost,
   itemCommand,
@@ -439,4 +440,69 @@ test('editing (owner 02.12.2026): numbers as typed, losses, drafts and commands'
   assert.equal(versionEditable({ date_from: '2026-12-02' }, '2026-12-02', true, false), true);
   assert.equal(versionEditable({ date_from: '2026-12-01' }, '2026-12-02', true, false), false);
   assert.equal(versionEditable({ date_from: '2026-12-01' }, '2026-12-02', true, true), true);
+});
+
+test('chartPrintModel builds printable TTK sheet with facts, lines, sections, and plain hyphens', () => {
+  const card = {
+    schema_version: 1,
+    branch_id: branch,
+    view: 'nomenclature',
+    as_of: '2026-12-01T00:00:00Z',
+    date: '2026-12-01',
+    imported: null,
+    item: {
+      ...item({ id: randomUUID(), sale_price_minor: '250000', cost_minor: '30362' }),
+      unit_id: randomUUID(),
+      tax_category_id: null,
+      updated_at: '2026-12-01T00:00:00Z',
+      description: '',
+      unit_weight: '0.25',
+      containers: [],
+      modifiers: [],
+      modifier_names: {},
+    },
+    versions: [],
+    used_in: [],
+    menu: null,
+  };
+  const version = {
+    id: randomUUID(),
+    date_from: '2026-12-01',
+    date_to: null,
+    in_force: true,
+    assembled_amount: '1',
+    writeoff_strategy: 'ASSEMBLE',
+    writeoff_departments: null,
+    technology: 'Обжарить филе и собрать бургер.',
+    description: '',
+    appearance: '',
+    organoleptic: '',
+    output_comment: '',
+    lines: [
+      {
+        item_id: randomUUID(),
+        name: 'Филе',
+        type: 'GOODS',
+        unit: 'кг',
+        deleted: false,
+        amount_in: '0.15',
+        amount_middle: '0.14',
+        amount_out: '0.12',
+        package_count: '0',
+        store_spec: null,
+        unit_cost_minor: '200000',
+        cost_minor: '30000',
+      },
+    ],
+  };
+  const sheet = chartPrintModel(card, version, { group: 'Бургеры', cookingPlace: 'Гор цех' });
+  assert.equal(sheet.title, 'Технологическая карта - Бургер');
+  assert.equal(sheet.rows.length, 1);
+  assert.equal(sheet.rows[0][3], '0,15');
+  assert.equal(sheet.footer[7], '300,00 ₸');
+  assert.deepEqual(sheet.sections, [
+    ['Технология приготовления', 'Обжарить филе и собрать бургер.'],
+  ]);
+  assert.ok(sheet.facts.some(([k, v]) => k === 'Место приготовления' && v === 'Гор цех'));
+  assert.doesNotMatch(sheet.title, /[—–]/);
 });

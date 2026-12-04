@@ -5,6 +5,7 @@ import {
   TYPE_LABELS,
   TYPE_TABS,
   agreesWithIiko,
+  chartPrintModel,
   dmy,
   filterItems,
   foodCost,
@@ -24,6 +25,7 @@ import {
   type NomenclatureCard,
   type NomenclatureList,
   type NomenclatureListItem,
+  type PrintSheetModel,
 } from './nomenclature-model.js';
 import type { MenuDishesPage } from './menu-dishes.js';
 import type { RealizationPage } from './realization.js';
@@ -107,6 +109,45 @@ function download(name: string, rows: string[][]) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function printSheet(sheet: PrintSheetModel) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'nm-print-root';
+  root.append(el('h1', '', sheet.title));
+  for (const [k, v] of sheet.facts) root.append(el('p', '', `${k}: ${v}`));
+  const t = el('table', 'costing-sheet');
+  const thead = el('thead');
+  const headRow = el('tr');
+  for (const h of sheet.head) headRow.append(el('th', '', h));
+  thead.append(headRow);
+  const tbody = el('tbody');
+  for (const cells of sheet.rows) {
+    const tr = el('tr');
+    for (const c of cells) tr.append(el('td', '', c));
+    tbody.append(tr);
+  }
+  if (sheet.footer.length) {
+    const tr = el('tr');
+    for (const c of sheet.footer) tr.append(el('th', '', c));
+    tbody.append(tr);
+  }
+  t.append(thead, tbody);
+  root.append(t);
+  for (const [heading, text] of sheet.sections)
+    root.append(el('h2', '', heading), el('p', '', text));
+  root.append(el('p', '', sheet.signatures));
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 60000);
 }
 const costText = (minor: string | null) => (minor === null ? '-' : tenge(minor));
 
@@ -672,6 +713,24 @@ export class NomenclaturePage {
     host.append(versions);
     const v: ChartVersion | undefined = c.versions.find((x) => x.id === this.version);
     if (!v) return;
+    const refs = new Map((this.list?.refs ?? []).map((r) => [`${r.kind}:${r.id}`, r.name]));
+    const cookingPlace = c.item.cooking_place_id
+      ? refs.get(`cooking_place:${c.item.cooking_place_id}`)
+      : undefined;
+    const group = groupPath(this.list?.groups ?? [], c.item.group_id);
+    const printBtn = button(
+      'Печать ТТК',
+      () =>
+        printSheet(
+          chartPrintModel(c, v, {
+            ...(group ? { group } : {}),
+            ...(cookingPlace ? { cookingPlace } : {}),
+            departments,
+          }),
+        ),
+      'button subtle',
+      'nomenclature-chart-print',
+    );
     if (this.canEdit('charts.write') && !c.item.deleted && chartable(c.item.type)) {
       const today = almatyToday();
       const past = this.callbacks.can('charts.write_past');
@@ -708,7 +767,7 @@ export class NomenclaturePage {
         'nomenclature-version-delete',
       );
       edit.disabled = remove.disabled = !mayEdit;
-      actions.append(create, edit, remove);
+      actions.append(create, edit, remove, printBtn);
       host.append(actions);
       if (!mayEdit)
         host.append(
@@ -718,6 +777,10 @@ export class NomenclaturePage {
             'Эта версия началась в прошлом: менять или удалять её может только тот, у кого есть право работы с техкартой в прошлом. Создайте новую версию с сегодняшней даты.',
           ),
         );
+    } else {
+      const actions = el('div', 'inventory-report-actions');
+      actions.append(printBtn);
+      host.append(actions);
     }
     const total = versionCost(v);
     const unit = c.item.unit;
