@@ -36,7 +36,7 @@ export const SERVICE_ROLES = Object.freeze({
   menuSync: 'pickchick_menu_sync',
 });
 export const BACKUP_ROLE = 'pickchick_edge_backup';
-export const HEAD_MIGRATIONS = 30;
+export const HEAD_MIGRATIONS = 31;
 const FOUNDATION_ROLES = ['pickchick_bootstrap', 'pickchick_edge_owner', 'pickchick_edge_runtime'];
 const hex64 = /^[a-f0-9]{64}$/;
 
@@ -79,9 +79,12 @@ export function serviceGrantSql(
     // PosSync with the 026 sales sender.
     connect(SERVICE_ROLES.posSync),
     posSyncWorkerGrants(SERVICE_ROLES.posSync, schema, { posSales: true }),
-    // MenuSyncWorker with station plans (024).
+    // MenuSyncWorker with station plans (024) and register settings (031).
     connect(SERVICE_ROLES.menuSync),
-    menuSyncWorkerGrants(SERVICE_ROLES.menuSync, schema, { stationPlans: true }),
+    menuSyncWorkerGrants(SERVICE_ROLES.menuSync, schema, {
+      stationPlans: true,
+      registerSettings: true,
+    }),
   ].join('\n');
 }
 

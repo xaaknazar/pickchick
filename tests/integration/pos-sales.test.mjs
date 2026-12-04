@@ -1568,6 +1568,8 @@ test('GET pos/config: 404 on an edge without schema026; fetch record per desk', 
           desk_number: null,
           // Schema029 (ADR-0017): no desk has a Kaspi Smart POS until the owner links one.
           kaspi_terminal_link: false,
+          // Schema031: no register settings version applied yet.
+          register_settings: null,
         },
       );
       const fetch = async () =>

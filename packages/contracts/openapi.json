@@ -2004,6 +2004,134 @@
                     },
                     "kaspi_terminal_link": {
                       "type": "boolean"
+                    },
+                    "register_settings": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            },
+                            "payment_names": {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string",
+                                "enum": [
+                                  "cash",
+                                  "kaspi_terminal",
+                                  "aggregator_yandex_eda",
+                                  "aggregator_glovo",
+                                  "staff_meal",
+                                  "marketing",
+                                  "kaspi_manual",
+                                  "chocofood"
+                                ]
+                              },
+                              "additionalProperties": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 60
+                              },
+                              "required": [
+                                "cash",
+                                "kaspi_terminal",
+                                "aggregator_yandex_eda",
+                                "aggregator_glovo",
+                                "staff_meal",
+                                "marketing",
+                                "kaspi_manual",
+                                "chocofood"
+                              ]
+                            },
+                            "payment_order": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "cash",
+                                  "kaspi_terminal",
+                                  "aggregator_yandex_eda",
+                                  "aggregator_glovo",
+                                  "staff_meal",
+                                  "marketing",
+                                  "kaspi_manual",
+                                  "chocofood"
+                                ]
+                              }
+                            },
+                            "removal_reasons": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "code": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{1,47}$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60
+                                  },
+                                  "writeoff": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "code",
+                                  "name",
+                                  "writeoff"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "cash_types": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "code": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{1,47}$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60
+                                  },
+                                  "direction": {
+                                    "type": "string",
+                                    "enum": [
+                                      "in",
+                                      "out"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "code",
+                                  "name",
+                                  "direction"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "payment_names",
+                            "payment_order",
+                            "removal_reasons",
+                            "cash_types"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -2014,7 +2142,8 @@
                     "approval_ttl_seconds",
                     "server_time",
                     "desk_number",
-                    "kaspi_terminal_link"
+                    "kaspi_terminal_link",
+                    "register_settings"
                   ],
                   "additionalProperties": false
                 }
@@ -19741,6 +19870,8 @@
               "TERMINAL_NOT_LINKED",
               "TERMINAL_BUSY",
               "TERMINAL_ATTEMPT_INVALID",
+              "REASON_UNKNOWN",
+              "CASH_TYPE_UNKNOWN",
               "SHIFT_CLOSED",
               "HANDOVER_MARKS_REQUIRED",
               "KIOSK_TERMINAL_TAKEN",
@@ -20989,6 +21120,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 300
+          },
+          "type_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,47}$"
           }
         },
         "required": [
@@ -22301,6 +22436,10 @@
                   "minLength": 1,
                   "maxLength": 300
                 },
+                "type_code": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{1,47}$"
+                },
                 "id": {
                   "type": "string",
                   "format": "uuid",
@@ -22315,6 +22454,11 @@
                   "type": "string",
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "type_name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
                 }
               },
               "required": [
@@ -22568,6 +22712,10 @@
                           "minLength": 1,
                           "maxLength": 300
                         },
+                        "type_code": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{1,47}$"
+                        },
                         "id": {
                           "type": "string",
                           "format": "uuid",
@@ -22582,6 +22730,11 @@
                           "type": "string",
                           "format": "date-time",
                           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "type_name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60
                         }
                       },
                       "required": [
@@ -22813,6 +22966,10 @@
                         "minLength": 1,
                         "maxLength": 300
                       },
+                      "type_code": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{1,47}$"
+                      },
                       "id": {
                         "type": "string",
                         "format": "uuid",
@@ -22827,6 +22984,11 @@
                         "type": "string",
                         "format": "date-time",
                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "type_name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
                       }
                     },
                     "required": [

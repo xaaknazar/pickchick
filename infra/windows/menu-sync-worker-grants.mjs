@@ -6,6 +6,11 @@
  * Every UPDATE column below is one that edge.ts or worker.ts actually writes; FOR UPDATE on
  * branch_config/fulfillment_config needs an UPDATE privilege, so the narrowest one is used.
  */
+import {
+  REGISTER_SETTINGS_MIGRATION,
+  REGISTER_SETTINGS_WORKER_PRIVILEGES,
+} from './register-settings-grants.mjs';
+
 export const MENU_SYNC_ROLE = 'pickchick_menu_sync';
 
 /** Expected privileges per table: SELECT/INSERT on the whole table, UPDATE on listed columns. */
@@ -44,12 +49,26 @@ export const STATION_PLAN_PRIVILEGES = Object.freeze({
   station_plan_receipts: { select: true, insert: true, update: ['reported_at'] },
 });
 
-/** Reviewed privilege set of the role; with stationPlans after edge schema024. */
-export function menuSyncPrivileges({ stationPlans = false } = {}) {
-  if (typeof stationPlans !== 'boolean') throw new Error('Invalid menu sync grant option');
-  return stationPlans
-    ? Object.freeze({ ...MENU_SYNC_PRIVILEGES, ...STATION_PLAN_PRIVILEGES })
-    : MENU_SYNC_PRIVILEGES;
+/**
+ * Edge schema031 register settings, applied by the same worker (packages/menu-sync
+ * register-settings.ts; register-settings-grants.mjs). Opt-in like the station plans.
+ */
+export const REGISTER_SETTINGS_SCHEMA = REGISTER_SETTINGS_MIGRATION;
+export const REGISTER_SETTINGS_PRIVILEGES = REGISTER_SETTINGS_WORKER_PRIVILEGES;
+
+/**
+ * Reviewed privilege set of the role; with stationPlans after edge schema024 and with
+ * registerSettings after edge schema031.
+ */
+export function menuSyncPrivileges({ stationPlans = false, registerSettings = false } = {}) {
+  if (typeof stationPlans !== 'boolean' || typeof registerSettings !== 'boolean')
+    throw new Error('Invalid menu sync grant option');
+  if (!stationPlans && !registerSettings) return MENU_SYNC_PRIVILEGES;
+  return Object.freeze({
+    ...MENU_SYNC_PRIVILEGES,
+    ...(stationPlans ? STATION_PLAN_PRIVILEGES : {}),
+    ...(registerSettings ? REGISTER_SETTINGS_PRIVILEGES : {}),
+  });
 }
 
 function identifier(value) {
@@ -65,14 +84,19 @@ function identifier(value) {
 export function menuSyncWorkerGrants(
   role = MENU_SYNC_ROLE,
   schema = 'public',
-  { stationPlans = false } = {},
+  { stationPlans = false, registerSettings = false } = {},
 ) {
   const target = identifier(role),
     namespace = identifier(schema);
   return [
     `GRANT USAGE ON SCHEMA ${namespace} TO ${target};`,
-    ...grantLines(menuSyncPrivileges({ stationPlans }), target, namespace),
+    ...grantLines(menuSyncPrivileges({ stationPlans, registerSettings }), target, namespace),
   ].join('\n');
+}
+
+/** Only the schema031 additions, for the guarded 030 -> 031 upgrade of an installed role. */
+export function registerSettingsWorkerGrants(role = MENU_SYNC_ROLE, schema = 'public') {
+  return grantLines(REGISTER_SETTINGS_PRIVILEGES, identifier(role), identifier(schema)).join('\n');
 }
 
 /** Only the schema024 additions, for the guarded 023 -> 024 upgrade of an installed role. */
@@ -142,11 +166,12 @@ export async function assertMenuSyncPrivileges(
   // The native foundation revokes PUBLIC CREATE/TEMP on pickchick_edge; shared development
   // databases keep the PostgreSQL defaults, so isolated tests opt out of that one check.
   // stationPlans: the role also holds the schema024 station plan privileges (and nothing else).
-  { databaseDefaultsRevoked = true, stationPlans = false } = {},
+  // registerSettings: also the schema031 register settings privileges.
+  { databaseDefaultsRevoked = true, stationPlans = false, registerSettings = false } = {},
 ) {
   identifier(role);
   identifier(schema);
-  const privileges = menuSyncPrivileges({ stationPlans });
+  const privileges = menuSyncPrivileges({ stationPlans, registerSettings });
   const relations = (
     await client.query(
       `SELECT c.oid,c.relname,

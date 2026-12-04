@@ -3,6 +3,10 @@ import { displayNumberGrant } from './fulfillment-worker-grants.mjs';
 import { MIGRATION as POS_SALES_MIGRATION, posSalesRuntimeGrants } from './pos-sales-grants.mjs';
 import { MIGRATION as KDS_MIGRATION, kdsRuntimeGrantSql } from './kds-grants.mjs';
 import { MIGRATION as KASPI_POS_MIGRATION, kaspiPosRuntimeGrantSql } from './kaspi-pos-grants.mjs';
+import {
+  REGISTER_SETTINGS_MIGRATION,
+  registerSettingsRuntimeGrantSql,
+} from './register-settings-grants.mjs';
 
 const posRead = [
   'schema_migrations',
@@ -383,6 +387,17 @@ export async function applyEdgeRuntimeGrants(pool, role, options = {}) {
     ).rows[0];
     if (kaspi.applied !== kaspi.attempts) throw new Error('Kaspi POS migration objects differ');
     if (kaspi.applied) await client.query(kaspiPosRuntimeGrantSql(role, schema));
+    // Edge schema031 (register settings): read-only for the runtime (register-settings-grants.mjs).
+    const settings = (
+      await client.query(
+        `SELECT EXISTS(SELECT 1 FROM ${namespace}.schema_migrations WHERE scope='edge' AND version=$1) AS applied,
+       to_regclass($2) IS NOT NULL AS active`,
+        [REGISTER_SETTINGS_MIGRATION, `${namespace}.register_settings_active`],
+      )
+    ).rows[0];
+    if (settings.applied !== settings.active)
+      throw new Error('Register settings migration objects differ');
+    if (settings.applied) await client.query(registerSettingsRuntimeGrantSql(role, schema));
 
     const create = await client.query("SELECT has_schema_privilege($1,$2,'CREATE') AS permitted", [
       role,

@@ -458,7 +458,10 @@ test('paid sale, void, refund, Webkassa number and sales close survive a native 
       { ...cashSale, body: { ...cashSale.body, approval: { ...approval, pin: '1234' } } },
       { ...cashSale, body: { ...cashSale.body, approval: { ...approval, token: 'short' } } },
       { ...cashSale, path: 'orders' },
-      { ...voided, body: { ...voided.body, reason_code: 'mistake' } },
+      // A back-office reason code (edge 031) is a slug; anything else is not a reason.
+      { ...voided, body: { ...voided.body, reason_code: 'Mistake' } },
+      { ...voided, body: { ...voided.body, reason_code: 'брак' } },
+      { ...voided, body: { ...voided.body, reason_code: 'x' } },
       { ...voided, body: { ...voided.body, reason: ' ab ' } },
       { ...voided, body: { ...voided.body, approval: undefined } },
       { ...voided, path: `pos/sales/${id(42)}/refunds` },

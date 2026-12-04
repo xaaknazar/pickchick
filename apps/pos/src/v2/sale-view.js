@@ -8,6 +8,9 @@ import {
   EXTERNAL_ORDER_REF,
   aggregatorMethod,
   lineKey,
+  PAYMENT_METHOD_NAMES,
+  paymentName,
+  paymentOrder,
 } from '../types.js';
 import { saleErrorMessage } from '../api.js';
 import {
@@ -27,16 +30,28 @@ const TILES = [
   ['staff_meal', 'ПИТАНИЕ СОТРУДНИКА', '0', 'var(--n600)'],
   ['marketing', 'МАРКЕТИНГ', '0', 'var(--n600)'],
 ];
-export const METHOD_NAMES = {
-  cash: 'Наличные',
-  kaspi_terminal: 'Kaspi терминал',
-  kaspi_manual: 'Kaspi вручную',
-  aggregator_yandex_eda: 'Яндекс Еда',
-  aggregator_glovo: 'Glovo',
-  chocofood: 'ChocoFood',
-  staff_meal: 'Питание сотрудника',
-  marketing: 'Маркетинг',
-};
+/** Built-in names; a desk with register settings (edge 031) names methods by paymentName. */
+export const METHOD_NAMES = PAYMENT_METHOD_NAMES;
+/**
+ * Payment tiles of a desk. Without register settings: today's TILES. With them (edge 031): the
+ * back-office order and names (upper case like the built-in tiles); «Смешанная» follows the last
+ * method it mixes.
+ */
+export function paymentTiles(config) {
+  if (!config?.register_settings) return TILES;
+  const byCode = new Map(TILES.map((tile) => [tile[0], tile]));
+  const methods = paymentOrder(
+    config,
+    TILES.map(([code]) => code).filter((code) => code !== 'mixed'),
+  ).map((code) => {
+    const [, , icon, color] = byCode.get(code);
+    return [code, paymentName(config, code).toLocaleUpperCase('ru-RU'), icon, color];
+  });
+  const mixable = ['cash', 'kaspi_terminal', 'kaspi_manual'];
+  const last = methods.reduce((at, [code], index) => (mixable.includes(code) ? index : at), -1);
+  methods.splice(last + 1, 0, byCode.get('mixed'));
+  return methods;
+}
 const CHANNEL_LABELS = { hall: 'ЗАЛ', yandex_eda: 'ЯНДЕКС ЕДА', glovo: 'GLOVO' };
 /** "в Яндекс Еде", "в Glovo"; "Яндекс Еды", "Glovo". */
 const IN_CHANNEL = { yandex_eda: 'в Яндекс Еде', glovo: 'в Glovo' };
@@ -632,7 +647,7 @@ export class SaleView {
             d.channel === 'glovo' ? '#C79A00' : 'var(--ya)',
           ],
         ].filter(() => methodEnabled(config, aggregatorMethod(d.channel)))
-      : TILES.filter(([code]) =>
+      : paymentTiles(config).filter(([code]) =>
           code === 'mixed' ? mixableMethods(config).length >= 2 : methodEnabled(config, code),
         );
     const payment = this.payment();
@@ -872,8 +887,8 @@ export class SaleView {
         border: index === 0 && s.mixEdit === 'first' ? 'var(--blue)' : 'var(--n300)',
         amount: amounts[index] > 0n ? money(amounts[index].toString()) : '-',
         pick: g(() => this.setState({ mixEdit: 'first' })),
-        methods: allowed.map((code) => ({
-          label: METHOD_NAMES[code],
+        methods: paymentOrder(this.config, allowed).map((code) => ({
+          label: paymentName(this.config, code),
           pressed: method === code ? 'true' : 'false',
           bg: method === code ? 'var(--blue)' : '#fff',
           fg: method === code ? '#fff' : 'var(--n900)',
@@ -919,7 +934,8 @@ export class SaleView {
       saleDoneMethod: sale.tenders
         .map(
           (t) =>
-            METHOD_NAMES[t.method] + (sale.tenders.length > 1 ? ' ' + money(t.amount_minor) : ''),
+            paymentName(this.config, t.method) +
+            (sale.tenders.length > 1 ? ' ' + money(t.amount_minor) : ''),
         )
         .join(' + '),
       saleDoneSum: money(sale.total_minor),

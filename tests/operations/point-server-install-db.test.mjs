@@ -123,7 +123,7 @@ test(
         migrationsDir: join(repo, 'db/edge/migrations'),
       });
       assert.equal(result.installed, true);
-      assert.equal(result.migrations, 30);
+      assert.equal(result.migrations, 31);
       assert.match(result.systemIdentifier, /^\d{10,20}$/);
       assert.ok(!JSON.stringify(result).includes(credentials.passwords.pickchick_edge_owner));
 

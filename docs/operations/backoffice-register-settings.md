@@ -157,19 +157,125 @@ applied`).
 
 ## Сервер точки (edge 031) и касса
 
-- `register_settings_snapshots`, `register_settings_active` (одна строка на точку),
-  квитанции. Применение в одной транзакции: для каждого способа оплаты, у которого меняется
-  `enabled` или `fiscal_policy`, сначала строка аудита `pos_sales_setting_changes` (actor
-  `operator`, причина «Бэк-офис: справочники кассы vN»), затем `pos_payment_methods`. Если включён
-  режим продаж `pos_sale`, а версия не оставляет ни одного включённого способа, версия
-  отклоняется `NO_ENABLED_PAYMENT`.
-- `pos_refunds.reason_code` принимает маску; касса может прислать только причину, активную в
-  применённой версии (встроенные, пока версии нет).
-- `local_cash_movements.type_code` (необязательный). Тип должен быть активным и совпадать по
-  направлению.
-- `GET pos/config` отдаёт `register_settings` (`PosRegisterSettingsSchema`) или `null`.
-- Касса показывает названия и порядок оплат, список причин и выбор типа внесения/изъятия из
-  версии; без версии работает как раньше.
+Миграция `db/edge/migrations/031_edge_register_settings.sql` (аддитивная):
+
+- `register_settings_snapshots` (каждая применённая версия как пришла, неизменяемая, контрольная
+  сумма SHA-256 канонического JSON), `register_settings_active` (одна строка на точку, заменяется
+  только более новой версией, удалить нельзя), `register_settings_receipts` (одна квитанция на
+  версию: `applied` или `rejected` с причиной `SCHEMA_UNSUPPORTED`, `INVALID_SETTINGS`,
+  `VERSION_NOT_NEWER`, `NO_ENABLED_PAYMENT`; `reported_at` ставится один раз).
+- `pos_refunds.reason_code`: вместо шести встроенных кодов - маска `^[a-z][a-z0-9_]{1,47}$`.
+- `local_cash_movements.type_code` (необязательный, та же маска). Внесения без типа остаются
+  `NULL`.
+
+Применение (`packages/menu-sync/src/register-settings.ts`, `syncRegisterSettingsOnce`), как план
+станций 024:
+
+- Воркер `pickchick_menu_sync` берёт версию через `POST internal/v1/edge/register-settings/pull`
+  и отвечает `POST internal/v1/edge/register-settings/receipt`. 404 облака = `unavailable`
+  (флаг доставки выключен), повтор через минуту.
+- Одна транзакция: проверка схемы и контракта, версия новее активной, затем для каждого способа
+  оплаты, у которого меняется `enabled` или `fiscal_policy`, строка аудита
+  `pos_sales_setting_changes` (actor `operator`, `staff_id` пустой, причина «Бэк-офис: справочники
+  кассы vN»; этого требует guard 026), затем `pos_payment_methods`. Снимок, активная версия и
+  квитанция пишутся в той же транзакции. Отклонённая версия пишет только квитанцию и ничего не
+  меняет. Если режим продаж `pos_sale`, а версия не оставляет ни одного включённого способа,
+  версия отклоняется `NO_ENABLED_PAYMENT`.
+- Повторная доставка той же версии отвечает сохранённой квитанцией; квитанция, которую облако не
+  приняло, отправляется снова на следующем шаге.
+
+Переключатель воркера: `EDGE_REGISTER_SETTINGS_SYNC_MODE`.
+
+- Windows-служба (`infra/windows/native-menu-sync-worker.mjs`): `auto` (по умолчанию), `off`,
+  `apply`. В `auto` шаг идёт после плана станций и до прав 031 отвечает `grants_missing` /
+  `schema_missing`, в облако не ходит. Нужен `EDGE_MENU_SYNC_MODE` не `off`.
+- Локальный воркер `scripts/menu-worker.mjs`: `off` (по умолчанию) или `apply`.
+- Журнал: события `register_settings_sync` (`applied`, `rejected`, `reported`, `idle`,
+  `unavailable`, `grants_missing`, `schema_missing`) и `register_settings_sync_failed` (только
+  код ошибки, без токенов).
+
+Права (без `GRANT` в SQL, как 024):
+
+- Воркер: `registerSettingsWorkerGrants` в `infra/windows/menu-sync-worker-grants.mjs` -
+  `register_settings_snapshots` SELECT, INSERT; `register_settings_active` SELECT, INSERT,
+  UPDATE (settings_id, version, activated_at); `register_settings_receipts` SELECT, INSERT, UPDATE
+  (reported_at); `pos_payment_methods` SELECT, UPDATE (enabled, fiscal_policy);
+  `pos_sales_setting_changes` SELECT, INSERT. `assertMenuSyncPrivileges({ registerSettings })`
+  сверяет ровно этот набор.
+- Runtime сервера точки: SELECT на `register_settings_active` и `register_settings_snapshots`
+  (`infra/windows/register-settings-grants.mjs`, применяет `edge-runtime-grants.mjs`, когда 031
+  есть в журнале миграций). Без права или таблиц runtime работает как до 031: `register_settings`
+  = `null`, встроенные причины.
+
+API кассы (`packages/local-orders`):
+
+- `GET pos/config` - последний ключ `register_settings` (`PosRegisterSettingsSchema`: названия
+  всех восьми способов, порядок, активные причины, активные типы внесений) или `null`, пока версии
+  нет.
+- Отмена и возврат: `reason_code` должен быть активной причиной применённой версии (без версии -
+  шесть встроенных). Иначе 409 `REASON_UNKNOWN` «Эта причина больше не действует - выберите
+  другую».
+- `POST cash-shifts/{id}/movements` принимает необязательный `type_code`: активный тип того же
+  направления, иначе 409 `CASH_TYPE_UNKNOWN`. В ответе у такого движения `type_code` и
+  `type_name`. Без `type_code` всё как раньше.
+
+Касса (`apps/pos`, журнал `apps/pos-desktop/journal.mjs`):
+
+- Плитки оплаты: порядок и названия из версии (заглавными, как сейчас), «Смешанная» стоит после
+  последнего способа, который она смешивает. Названия также в смешанной оплате, на экране
+  «Оплачено» и в карточке заказа.
+- Отмена и возврат: список причин из версии; в истории возвратов - название причины (скрытая
+  или старая причина показывается встроенным названием или кодом). Ответ `REASON_UNKNOWN`
+  закрывает команду и перечитывает `pos/config`.
+- Внесение/изъятие: кнопки - активные типы этого направления и поле «Комментарий
+  (необязательно)»; без типов этого направления - прежние кнопки (Размен, Пополнение, Инкассация,
+  Выдача размена) без `type_code`. Ответ `CASH_TYPE_UNKNOWN` закрывает команду и перечитывает
+  `pos/config`. В журнале смены типовое движение показывается названием типа.
+- Неисправный `register_settings` касса считает отсутствующим (работает как сейчас) и не
+  отказывается от конфигурации.
+- Печатные чеки и пречеки пока используют встроенные названия способов оплаты.
+
+Как проверить на точке (после установки 031 и прав):
+
+1. `SELECT name FROM edge_schema_migrations ORDER BY name DESC LIMIT 1` (или журнал установщика)
+   показывает 031; `pickchick_menu_sync` проходит `assertMenuSyncPrivileges` с
+   `registerSettings: true`.
+2. До первой публикации: `GET pos/config` заканчивается `"register_settings":null`, касса
+   выглядит как раньше; в журнале воркера `register_settings_sync ... unavailable` (флаг
+   выключен).
+3. После публикации из бэк-офиса: строка в `register_settings_receipts` (`applied`,
+   `reported_at` заполнен), `register_settings_active.version` = N, в
+   `pos_sales_setting_changes` по строке на каждый изменённый способ с причиной «Бэк-офис:
+   справочники кассы vN», `pos_payment_methods` совпадает с версией. В облаке - «применено».
+4. На кассе: плитки в порядке и с названиями из бэк-офиса; в отмене - причины версии; внесение с
+   типом - строка `local_cash_movements` с `type_code`; отмена со своей причиной -
+   `pos_refunds.reason_code` с её кодом.
+5. Скрыть причину в бэк-офисе, опубликовать: касса, открытая на старом списке, получает «Эта
+   причина больше не действует» и показывает новый список.
+
+Касса: изменения в `apps/pos` и `apps/pos-desktop/journal.mjs` требуют новой сборки POS (поднять
+версию POS desktop при выпуске; в этой ветке версия не менялась). Старая сборка кассы с
+`register_settings` работает (лишний ключ не мешает), но показывает встроенные названия и
+причины; если в версии скрыта встроенная причина, старая касса получит `REASON_UNKNOWN`
+(неизвестный ей код ошибки, общий текст отказа). Поэтому новую сборку кассы ставить до первой
+публикации версии со скрытыми причинами.
+
+Windows (в этой ветке):
+
+- резервная копия знает схему 031: строка 031 в `native-edge-backup-ledger.json`, `schema031` в
+  `edge-backup-lib.mjs` и `backup-native-service.mjs`; закрепления заново сцеплены в
+  `install-edge-backup.ps1` и операторах `update-runtime-*.ps1` (как при 028-030);
+- `cashier-report-function-grants.mjs` принимает проверенный 031 (только триггерные функции, план
+  как у 028);
+- чистая установка точки (`point-server-install-db.mjs`, `install-point-server.ps1`) ставит схему
+  031 с правами воркера и runtime на справочники;
+- `register-settings-grants.mjs` входит в пакет runtime и закреплён в
+  `update-runtime-stage2-1024.ps1` рядом с `menu-sync-worker-grants.mjs`.
+
+Не сделано (отдельный шаг выпуска на действующую точку): охраняемый шаг `upgrade-db` 030 -> 031
+(миграция по точным байтам, `registerSettingsWorkerGrants` для существующей роли
+`pickchick_menu_sync`, право чтения runtime) и оператор `update-runtime-head-031.ps1`.
+`update-runtime-head-030.ps1` эту сборку не поставит (ждёт ровно схему 030).
 
 ## Порядок выпуска
 

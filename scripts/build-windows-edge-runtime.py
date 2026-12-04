@@ -100,6 +100,9 @@ ADMIN_FILES = (
     # ADR-0020 (cash desk pairing by a back-office code): the guarded edge 029 -> 030 step; it reads
     # the reviewed ledger next to it and imports nothing but Node built-ins and pg.
     'infra/windows/pos-pairing-upgrade-db.mjs',
+    # Register settings (edge 031, owner 04.12.2026): the worker and runtime grant sets, imported by
+    # menu-sync-worker-grants.mjs and edge-runtime-grants.mjs; Node built-ins only.
+    'infra/windows/register-settings-grants.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.

@@ -1403,15 +1403,17 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
           assert.equal((await tool(posPairingMigration, { mode: 'inspect' })).applied, false);
           assert.equal((await tool(posPairingMigration, { mode: 'apply' })).applied, true);
 
-          // The ledger is the reviewed 001-030 of the repository, byte for byte.
+          // The ledger is the reviewed 001-030 of the repository, byte for byte. The reviewed
+          // 031 (register settings) has no guarded step yet: the chain ends at 030.
           const pinned = JSON.parse(
             await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
           );
           assert.deepEqual(
             await ledger(pool),
-            pinned.map(({ version, checksum }) => ({ version, checksum })),
+            pinned.slice(0, 30).map(({ version, checksum }) => ({ version, checksum })),
           );
-          assert.equal(pinned.length, 30);
+          assert.equal(pinned.length, 31);
+          assert.equal(pinned[30].version, '031_edge_register_settings.sql');
 
           // Every tool still verifies after the whole chain; the operator's grants survived it.
           assert.equal((await tool(posSalesMigration, { mode: 'inspect', ...pos })).applied, true);
