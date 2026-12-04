@@ -19,9 +19,57 @@ import {
 } from './fixtures/backoffice-bo-ui-golden.mjs';
 
 const golden = async () => JSON.parse(await readFile(GOLDEN_FILE, 'utf8'));
-async function sameAsGolden(c) {
+/**
+ * «Скидки на кассе» (docs/operations/backoffice-pos-discounts.md) adds keys to three views the
+ * bo-ui build already had, whatever the flags: ops sales (coverage.discounts is true with cloud 094,
+ * and the discounts section), ops pos-day (discount_minor of the totals, channels and lines, the
+ * discounts of a check) and ops discounts (register_fields, and receipt_name and min_order_minor of
+ * a discount). Each addition is checked here with its value on this seed (no discounts sold, none
+ * of the 094 fields set) and taken out; everything else must stay the bo-ui bytes.
+ */
+function withoutPosDiscounts(outputs, cloud094) {
+  for (const set of Object.values(outputs)) {
+    const sales = set['ops sales']?.ok;
+    if (sales) {
+      assert.equal(sales.coverage.discounts, cloud094);
+      sales.coverage.discounts = false;
+      assert.deepEqual(sales.discounts, []);
+      delete sales.discounts;
+    }
+    const day = set['ops pos-day']?.ok;
+    if (day) {
+      for (const part of [day.totals, ...day.channels]) {
+        assert.equal(part.discount_minor, '0');
+        delete part.discount_minor;
+      }
+      for (const sale of day.sales) {
+        assert.deepEqual(sale.discounts, []);
+        delete sale.discounts;
+        for (const line of sale.lines) {
+          assert.equal(line.discount_minor, '0');
+          delete line.discount_minor;
+        }
+      }
+    }
+    const discounts = set['ops discounts']?.ok;
+    if (discounts) {
+      assert.equal(discounts.register_fields, cloud094);
+      delete discounts.register_fields;
+      for (const discount of discounts.discounts) {
+        assert.equal(discount.receipt_name, null);
+        assert.equal(discount.min_order_minor, null);
+        delete discount.receipt_name;
+        delete discount.min_order_minor;
+      }
+    }
+  }
+  return outputs;
+}
+const outputs = async (c, options, cloud094 = true) =>
+  withoutPosDiscounts(await goldenOutputs(lane, c, options), cloud094);
+async function sameAsGolden(c, cloud094 = true) {
   const expected = await golden();
-  const ours = await goldenOutputs(lane, c, lane.backofficeP2Options({}));
+  const ours = await outputs(c, lane.backofficeP2Options({}), cloud094);
   for (const set of Object.keys(expected))
     for (const name of Object.keys(expected[set]))
       assert.deepStrictEqual(ours[set]?.[name], expected[set][name], `${set}: ${name}`);
@@ -33,18 +81,17 @@ async function sameAsGolden(c) {
 }
 
 test('every second-wave flag off on the full schema (076): the outputs of the bo-ui build aff89ce6', () =>
-  withSyncDatabases(sameAsGolden));
+  withSyncDatabases((c) => sameAsGolden(c)));
 
 test('every second-wave flag off on the bo-ui schema (075): the same outputs', () =>
   migrationsUpTo(BO_UI_LAST_MIGRATION, (directory) =>
-    withSyncDatabases(sameAsGolden, { cloudMigrationDirectory: directory }),
+    withSyncDatabases((c) => sameAsGolden(c, false), { cloudMigrationDirectory: directory }),
   ));
 
 test('the comparison can fail: the stock reports flag changes exactly the reads and the movement', () =>
   withSyncDatabases(async (c) => {
     const expected = await golden();
-    const ours = await goldenOutputs(
-      lane,
+    const ours = await outputs(
       c,
       lane.backofficeP2Options({ backofficeStockReportsEnabled: true }),
     );
@@ -83,8 +130,7 @@ test('the comparison can fail: the stock reports flag changes exactly the reads 
 test('the comparison can fail: the staff assignment flag changes exactly the reads and its views', () =>
   withSyncDatabases(async (c) => {
     const expected = await golden();
-    const ours = await goldenOutputs(
-      lane,
+    const ours = await outputs(
       c,
       lane.backofficeP2Options({ backofficeStaffAssignmentEnabled: true }),
     );

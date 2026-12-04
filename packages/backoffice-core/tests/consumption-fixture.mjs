@@ -281,9 +281,11 @@ const POS_TERMINAL = randomUUID();
 export async function posSale(
   c,
   release,
-  { at, lines, number = 1, voided = null, channel = 'hall', revenue = 'revenue' },
+  { at, lines, number = 1, voided = null, channel = 'hall', revenue = 'revenue', discount = null },
 ) {
   const id = randomUUID();
+  // «Скидки на кассе» (cloud 094): `discount` = {line, amount_minor, name} takes that much off one
+  // line; the sale and its cloud_pos_sale_discounts row are written in one transaction.
   const quoteLines = lines.map(([p, quantity, modifiers = []]) => ({
     product_id: localCatalogId(c.branch, 'product', p),
     variant_id: localCatalogId(c.branch, 'base-preview', p),
@@ -304,34 +306,55 @@ export async function posSale(
         }
       : {}),
   }));
-  const total = String(100000 * lines.reduce((n, [, q]) => n + q, 0));
-  await c.cloud.pool.query(
-    `INSERT INTO cloud_pos_sales(order_id,branch_id,device_id,shift_id,terminal_id,cashier_staff_id,
+  const subtotal = String(100000 * lines.reduce((n, [, q]) => n + q, 0));
+  const off = discount ? discount.amount_minor : '0';
+  if (discount) quoteLines[discount.line].discount_minor = off;
+  const total = String(BigInt(subtotal) - BigInt(off));
+  const db = await c.cloud.pool.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query(
+      `INSERT INTO cloud_pos_sales(order_id,branch_id,device_id,shift_id,terminal_id,cashier_staff_id,
       display_number,sold_at,business_date,sales_channel,service_mode,revenue_kind,
       subtotal_minor,discount_minor,total_minor,release_id,menu_version,lines,state,voided_at,last_sequence,
       external_order_ref)
      VALUES($1,$2,$3,$4,$5,$6,$7::int,$8,($8::timestamptz AT TIME ZONE 'Asia/Almaty')::date,$14,$15,$16,
-      $9,0,$9,$10,1,$11,$12,$13,$7::bigint,$17)`,
-    [
-      id,
-      c.branch,
-      c.device,
-      randomUUID(),
-      POS_TERMINAL,
-      randomUUID(),
-      number,
-      at,
-      total,
-      release,
-      JSON.stringify(quoteLines),
-      voided ? 'voided' : 'paid',
-      voided,
-      channel,
-      channel === 'hall' ? 'dine_in' : 'takeaway',
-      revenue,
-      channel === 'hall' ? null : `SYN-${number}`,
-    ],
-  );
+      $18,$19,$9,$10,1,$11,$12,$13,$7::bigint,$17)`,
+      [
+        id,
+        c.branch,
+        c.device,
+        randomUUID(),
+        POS_TERMINAL,
+        randomUUID(),
+        number,
+        at,
+        total,
+        release,
+        JSON.stringify(quoteLines),
+        voided ? 'voided' : 'paid',
+        voided,
+        channel,
+        channel === 'hall' ? 'dine_in' : 'takeaway',
+        revenue,
+        channel === 'hall' ? null : `SYN-${number}`,
+        subtotal,
+        off,
+      ],
+    );
+    if (discount)
+      await db.query(
+        `INSERT INTO cloud_pos_sale_discounts(sale_id,branch_id,position,discount_id,revision,name,
+        receipt_name,kind,amount_minor) VALUES($1,$2,1,$3,1,$4,NULL,'amount',$5)`,
+        [id, c.branch, discount.id ?? randomUUID(), discount.name ?? 'Синтетическая скидка', off],
+      );
+    await db.query('COMMIT');
+  } catch (e) {
+    await db.query('ROLLBACK');
+    throw e;
+  } finally {
+    db.release();
+  }
   return id;
 }
 /** The kitchen state of a POS order (cloud018 projection; triggers off on one owner connection). */

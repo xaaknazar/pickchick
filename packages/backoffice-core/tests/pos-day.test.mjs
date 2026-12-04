@@ -179,6 +179,7 @@ test('one day: shifts by opening day, sums by method equal tenders, refunds and 
       refunds_minor: '750000',
       revenue_minor: '850000',
       average_check_minor: '200000',
+      discount_minor: '0',
       no_revenue: {
         checks: 2,
         total_minor: '150000',
@@ -360,6 +361,7 @@ test('one day: shifts by opening day, sums by method equal tenders, refunds and 
         quantity: 1,
         unit_price_minor: '250000',
         total_minor: '250000',
+        discount_minor: '0',
         modifiers: [{ group: 'Соус', name: 'Сырный', quantity: 1, price_minor: '0' }],
       },
     ]);

@@ -129,7 +129,9 @@ test('sale invariants of contracts 2.2 and section 00 reject each broken rule', 
     ['sale_marketing', (p) => (p.reason = null), 'revenue_kind'],
     ['sale_marketing', (p) => (p.revenue_kind = 'revenue'), 'revenue_kind'],
     ['sale_cash_with_change', (p, e) => (e.branch_id = p.order_id), 'quote'],
-    ['sale_cash_with_change', (p) => (p.quote.total_minor = '350001'), 'quote'],
+    // A quote whose own total is wrong fails QuoteSchema itself (subtotal - discount = total,
+    // «Скидки на кассе»); the sale total must still equal the quote total.
+    ['sale_cash_with_change', (p) => (p.total_minor = '350001'), 'quote'],
     ['sale_cash_with_change', (p) => (p.quote.lines[0].quantity = 2), 'quote'],
   ];
   for (const [name, change, expected] of cases) {

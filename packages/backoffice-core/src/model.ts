@@ -111,6 +111,11 @@ export const BackofficeErrorReasonSchema = z.enum([
   'REGISTER_SETTINGS_INVALID',
   'REGISTER_REASON_BUILTIN_MISSING',
   'REGISTER_NO_ACTIVE_REASON',
+  // «Скидки на кассе» (cloud 094, owner 04.12.2026): more live discounts at the cash desk than a
+  // register settings version holds (50), and a discount change while the API role may read the
+  // published register settings but not publish a new version (grants `on`, not `write`).
+  'REGISTER_DISCOUNTS_LIMIT',
+  'REGISTER_SETTINGS_READ_ONLY',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {

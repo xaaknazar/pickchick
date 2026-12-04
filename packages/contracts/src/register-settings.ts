@@ -108,7 +108,7 @@ export const RegisterSettingsSchema = z
   );
 
 /**
- * Schema 2 (cloud 093 / edge 032, «Скидки на кассе»): schema 1 plus the live discounts of the
+ * Schema 2 (cloud 094 / edge 032, «Скидки на кассе»): schema 1 plus the live discounts of the
  * branch. The cloud sends it only to an edge whose pull lists 2 in `accepts`; an edge without
  * `accepts` (031) gets the same version as schema 1 (discounts left out, its own checksum).
  */

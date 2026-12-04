@@ -3,7 +3,7 @@ import { SalesChannelSchema } from './cutover-enums.js';
 
 /**
  * «Скидки на кассе» (stage 4 «Касса и зал», owner 04.12.2026, decision «Оба по очереди»):
- * discounts made in the back office (bo_discounts, cloud 075 + 093) reach the cashier edge inside
+ * discounts made in the back office (bo_discounts, cloud 075 + 094) reach the cashier edge inside
  * the register settings delivery (schema_version 2, edge 032) and the cashier applies them to an
  * order. Replicates the discounts the point uses in iiko today (live read 04.12): manual percent
  * on the whole order or on chosen dishes, a fixed amount, an amount the cashier types (FreedomSR),

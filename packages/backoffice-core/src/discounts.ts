@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import type { DatabaseClient } from '@pickchick/database';
+import {
+  POS_DISCOUNTS_PER_VERSION,
+  RegisterDiscountSchema,
+  type RegisterDiscount,
+} from '@pickchick/contracts';
 import { BackofficeError, parse } from './model.js';
 import { readable, type BackofficeOptions } from './stops.js';
 import { P1_FEATURE_RELATIONS, p1RelationsReady } from './p1-flags.js';
@@ -23,8 +28,10 @@ import { P1_FEATURE_RELATIONS, p1RelationsReady } from './p1-flags.js';
  *   bo_discount_revisions by the cloud075 owner trigger.
  *
  * Rules (the cashier picks a discount by name, P1):
- * - percent in basis points 100..10000 (1 % to 100 %) or a fixed amount in whole tiyn up to
- *   1 000 000 ₸; never both;
+ * - percent in basis points 100..10000 (1 % to 100 %), a fixed amount in whole tenge (a multiple
+ *   of 100 tiyn) up to 1 000 000 ₸, or «Сумму вводит кассир» (open_amount, cloud 094: neither);
+ * - «Название в чеке» (receipt_name, 1-40 characters, null = the name) and «Минимальная сумма
+ *   заказа» (min_order_minor, whole tenge, null = any), cloud 094;
  * - scope: catalog categories and products (both empty = the whole menu) of the head catalog, and
  *   at least one channel of DISCOUNT_CHANNELS;
  * - schedule: an optional period [start_at, end_at), at least one ISO weekday (1 = Monday) and up
@@ -33,6 +40,12 @@ import { P1_FEATURE_RELATIONS, p1RelationsReady } from './p1-flags.js';
  * - two live (not archived) discounts of a branch never share a name, whatever the case;
  * - an edit that changes anything returns the discount to draft: a live discount is never changed
  *   silently, the manager switches it on again; an archived discount is final.
+ *
+ * «Скидки на кассе» (cloud 094, docs/operations/backoffice-pos-discounts.md): the active discounts
+ * reach the cashier edge inside the register settings versions (register-settings.ts, schema 2).
+ * registerDiscounts builds that snapshot; a command that changes the set of active discounts
+ * publishes a new version in its own transaction (index.ts, publishRegisterSettingsDiscounts). The
+ * editor needs cloud 094 (discountsAvailable).
  */
 
 type Db = Pick<DatabaseClient, 'query'>;
@@ -51,7 +64,10 @@ export const DISCOUNT_CHANNELS = [
   'kiosk',
 ] as const;
 export type DiscountChannel = (typeof DISCOUNT_CHANNELS)[number];
-export const DISCOUNT_KINDS = ['percent', 'amount'] as const;
+export const DISCOUNT_KINDS = ['percent', 'amount', 'open_amount'] as const;
+export type DiscountKind = (typeof DISCOUNT_KINDS)[number];
+/** The channels of the cash desk: only these reach the edge (RegisterDiscountSchema.channels). */
+export const DISCOUNT_POS_CHANNELS = ['hall', 'yandex_eda', 'glovo'] as const;
 export const DISCOUNT_STATES = ['draft', 'active', 'archived'] as const;
 export type DiscountState = (typeof DISCOUNT_STATES)[number];
 /** 1 % to 100 % in basis points (10000 = 100 %). */
@@ -60,6 +76,7 @@ export const DISCOUNT_PERCENT_MAX_BP = 10000;
 /** A fixed amount is at most 1 000 000 ₸ (a typing slip, not a discount, beyond that). */
 export const DISCOUNT_AMOUNT_MAX_MINOR = 100000000n;
 export const DISCOUNT_NAME_MAX = 80;
+export const DISCOUNT_RECEIPT_NAME_MAX = 40;
 export const DISCOUNT_HOUR_WINDOWS = 4;
 /** GET .../ops/discounts lists at most this many discounts (live ones first). */
 export const DISCOUNT_LIST_LIMIT = 200;
@@ -74,13 +91,20 @@ const clockEnd = z.string().regex(/^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/)
 const instant = z.iso
   .datetime()
   .refine((v) => Number.isFinite(Date.parse(v)) && v >= '2020-01-01' && v < '2100-01-01');
-const name = z
+const printable = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    // eslint-disable-next-line no-control-regex
+    .refine((v) => !/[\u0000-\u001f\u007f]/.test(v));
+const name = printable(DISCOUNT_NAME_MAX);
+/** Whole tenge in tiyn (a multiple of 100), at most DISCOUNT_AMOUNT_MAX_MINOR. */
+const tenge = z
   .string()
-  .trim()
-  .min(1)
-  .max(DISCOUNT_NAME_MAX)
-  // eslint-disable-next-line no-control-regex
-  .refine((v) => !/[\u0000-\u001f\u007f]/.test(v));
+  .regex(/^[1-9][0-9]{0,14}00$/)
+  .refine((v) => /^[0-9]+$/.test(v) && BigInt(v) <= DISCOUNT_AMOUNT_MAX_MINOR);
 
 /** What a discount applies to. Both lists empty = the whole menu. */
 export const DiscountScopeSchema = z.strictObject({
@@ -132,6 +156,10 @@ export const DiscountPayloadSchema = z
       .regex(/^[1-9][0-9]{0,14}$/)
       .nullable()
       .default(null),
+    /** «Название в чеке» (cloud 094); null = the name. */
+    receipt_name: printable(DISCOUNT_RECEIPT_NAME_MAX).nullable().default(null),
+    /** «Минимальная сумма заказа» (cloud 094): whole tenge; null = any order. */
+    min_order_minor: tenge.nullable().default(null),
     scope: DiscountScopeSchema,
     schedule: DiscountScheduleSchema,
     requires_manager_pin: z.boolean().default(true),
@@ -140,17 +168,18 @@ export const DiscountPayloadSchema = z
   .superRefine((v, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
     if (
-      v.kind === 'percent'
-        ? v.percent_bp === null || v.value_minor !== null
-        : v.value_minor === null || v.percent_bp !== null
+      (v.kind === 'percent') !== (v.percent_bp !== null) ||
+      (v.kind === 'amount') !== (v.value_minor !== null)
     )
-      issue('A discount is a percent or an amount');
+      issue('A discount is a percent, an amount or an amount the cashier types');
     if (
       typeof v.value_minor === 'string' &&
       /^[0-9]+$/.test(v.value_minor) &&
       BigInt(v.value_minor) > DISCOUNT_AMOUNT_MAX_MINOR
     )
       issue('The amount is too large');
+    if (typeof v.value_minor === 'string' && !v.value_minor.endsWith('00'))
+      issue('The amount is whole tenge');
   });
 export type DiscountPayload = z.infer<typeof DiscountPayloadSchema>;
 /** Create (expected_revision 0, a new id from the cabinet) or edit a discount. */
@@ -177,6 +206,8 @@ export function normalizeDiscount(p: DiscountPayload): DiscountPayload {
     kind: p.kind,
     percent_bp: p.percent_bp,
     value_minor: p.value_minor,
+    receipt_name: p.receipt_name,
+    min_order_minor: p.min_order_minor,
     scope: {
       categories: [...p.scope.categories].sort(),
       products: [...p.scope.products].sort(),
@@ -206,9 +237,18 @@ export function discountPeriod(
   return 'running';
 }
 
+/** cloud 094 is installed: bo_discounts has its columns (receipt_name, min_order_minor). */
+export async function discounts094(db: Db): Promise<boolean> {
+  const r = await db.query<{ ok: boolean }>(
+    `SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('bo_discounts')
+       AND attname='min_order_minor' AND NOT attisdropped) ok`,
+  );
+  return r.rows[0]?.ok === true;
+}
 /**
- * The discount editor can run for the current database role: the flag and SELECT, INSERT,
- * UPDATE on bo_discounts with SELECT on bo_discount_revisions (P1 grants helper).
+ * The discount editor can run for the current database role: the flag, SELECT, INSERT, UPDATE on
+ * bo_discounts with SELECT on bo_discount_revisions (P1 grants helper). Without cloud 094 it keeps
+ * the 075 fields only (open_amount, receipt_name, min_order_minor are refused NOT_READY).
  */
 export async function discountsAvailable(db: Db, options: BackofficeOptions) {
   return (
@@ -278,9 +318,11 @@ const EMPTY_SCHEDULE: DiscountSchedule = { start_at: null, end_at: null, weekday
 type Row = {
   id: string;
   name: string;
-  kind: 'percent' | 'amount';
+  kind: DiscountKind;
   value_minor: string | null;
   percent_bp: number | null;
+  receipt_name: string | null;
+  min_order_minor: string | null;
   scope: unknown;
   schedule: unknown;
   requires_manager_pin: boolean;
@@ -292,7 +334,9 @@ type Row = {
   updated_by_name: string | null;
   updated_at: Date;
 };
-const COLUMNS = `d.id,d.name,d.kind,d.value_minor::text value_minor,d.percent_bp,d.scope,d.schedule,
+/** The row columns; before cloud 094 the 094 fields read as NULL (the 075 meaning). */
+const columns = (v094: boolean) => `d.id,d.name,d.kind,d.value_minor::text value_minor,d.percent_bp,
+  ${v094 ? 'd.receipt_name,d.min_order_minor::text min_order_minor' : 'NULL::text receipt_name,NULL::text min_order_minor'},d.scope,d.schedule,
   d.requires_manager_pin,d.combinable,d.state,d.revision,c.name created_by_name,d.created_at,
   u.name updated_by_name,d.updated_at
   FROM bo_discounts d LEFT JOIN catalog_managers c ON c.id=d.created_by
@@ -308,6 +352,8 @@ export function discountView(row: Row) {
     kind: row.kind,
     percent_bp: row.percent_bp,
     value_minor: row.value_minor,
+    receipt_name: row.receipt_name,
+    min_order_minor: row.min_order_minor,
     scope: scope.success ? scope.data : EMPTY_SCOPE,
     schedule: schedule.success ? schedule.data : EMPTY_SCHEDULE,
     requires_manager_pin: row.requires_manager_pin,
@@ -321,10 +367,10 @@ export function discountView(row: Row) {
   };
 }
 export type DiscountView = ReturnType<typeof discountView>;
-async function discountRow(db: Db, branch: string, id: string, lock = false) {
+async function discountRow(db: Db, branch: string, id: string, v094: boolean, lock = false) {
   return (
     await db.query<Row>(
-      `SELECT ${COLUMNS} WHERE d.branch_id=$1 AND d.id=$2${lock ? ' FOR UPDATE OF d' : ''}`,
+      `SELECT ${columns(v094)} WHERE d.branch_id=$1 AND d.id=$2${lock ? ' FOR UPDATE OF d' : ''}`,
       [branch, id],
     )
   ).rows[0];
@@ -336,6 +382,8 @@ function payloadOf(row: Row): unknown {
     kind: row.kind,
     percent_bp: row.percent_bp,
     value_minor: row.value_minor,
+    receipt_name: row.receipt_name,
+    min_order_minor: row.min_order_minor,
     scope: row.scope,
     schedule: row.schedule,
     requires_manager_pin: row.requires_manager_pin,
@@ -386,12 +434,18 @@ export async function discountCommand(
   c: DiscountCommandInput,
   now: Date,
 ): Promise<{ result: DiscountView; before: DiscountView | null }> {
-  const old = await discountRow(db, branch, c.id, true);
+  const v094 = await discounts094(db);
+  const old = await discountRow(db, branch, c.id, v094, true);
   const before = old ? discountView(old) : null;
   if (c.type === 'discount_save') {
     if ((old?.revision ?? 0) !== c.expected_revision) throw new BackofficeError('CONFLICT');
     if (old?.state === 'archived') throw new BackofficeError('CONFLICT', 'DISCOUNT_ARCHIVED');
     const p = normalizeDiscount(c.payload);
+    if (
+      !v094 &&
+      (p.kind === 'open_amount' || p.receipt_name !== null || p.min_order_minor !== null)
+    )
+      throw new BackofficeError('NOT_READY');
     if (old && canonical(payloadOf(old)) === canonical(p)) return { result: before!, before };
     await assertCatalogItems(db, branch, p.scope);
     await assertNameFree(db, branch, p.name, c.id);
@@ -405,12 +459,14 @@ export async function discountCommand(
       p.requires_manager_pin,
       p.combinable,
       actor,
+      ...(v094 ? [p.receipt_name, p.min_order_minor] : []),
     ];
     if (!old)
       await db.query(
         `INSERT INTO bo_discounts(id,branch_id,name,kind,value_minor,percent_bp,scope,schedule,
-           requires_manager_pin,combinable,state,revision,created_by,updated_by)
-         VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,'draft',1,$11,$11)`,
+           requires_manager_pin,combinable,state,revision,created_by,updated_by
+           ${v094 ? ',receipt_name,min_order_minor' : ''})
+         VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,'draft',1,$11,$11${v094 ? ',$12,$13' : ''})`,
         [c.id, branch, ...values],
       );
     else
@@ -418,6 +474,7 @@ export async function discountCommand(
         `UPDATE bo_discounts SET name=$3,kind=$4,value_minor=$5,percent_bp=$6,scope=$7::jsonb,
            schedule=$8::jsonb,requires_manager_pin=$9,combinable=$10,state='draft',
            revision=revision+1,updated_by=$11,updated_at=clock_timestamp()
+           ${v094 ? ',receipt_name=$12,min_order_minor=$13' : ''}
          WHERE branch_id=$1 AND id=$2`,
         [branch, c.id, ...values],
       );
@@ -439,7 +496,7 @@ export async function discountCommand(
       [branch, c.id, c.state, actor],
     );
   }
-  return { result: discountView((await discountRow(db, branch, c.id))!), before };
+  return { result: discountView((await discountRow(db, branch, c.id, v094))!), before };
 }
 
 /** One stored revision (cloud075 bo_discount_revisions snapshot) in the words of the view. */
@@ -450,13 +507,18 @@ function revisionView(row: {
   changed_at: Date;
 }) {
   const s = row.snapshot;
-  const value = s['value_minor'];
+  const money = (v: unknown) => (v === null || v === undefined ? null : String(v));
   return {
     revision: row.revision,
     name: typeof s['name'] === 'string' ? s['name'] : '',
-    kind: s['kind'] === 'amount' ? ('amount' as const) : ('percent' as const),
+    kind: (DISCOUNT_KINDS as readonly unknown[]).includes(s['kind'])
+      ? (s['kind'] as DiscountKind)
+      : ('percent' as const),
     percent_bp: typeof s['percent_bp'] === 'number' ? s['percent_bp'] : null,
-    value_minor: value === null || value === undefined ? null : String(value),
+    value_minor: money(s['value_minor']),
+    // Snapshots made before cloud 094 have neither key.
+    receipt_name: typeof s['receipt_name'] === 'string' ? s['receipt_name'] : null,
+    min_order_minor: money(s['min_order_minor']),
     scope: DiscountScopeSchema.safeParse(s['scope']).data ?? EMPTY_SCOPE,
     schedule: DiscountScheduleSchema.safeParse(s['schedule']).data ?? EMPTY_SCHEDULE,
     requires_manager_pin: s['requires_manager_pin'] === true,
@@ -479,9 +541,10 @@ function revisionView(row: {
 export async function readDiscounts(db: Db, branch: string, input: unknown, now: Date) {
   const q = parse(DiscountsQuery, input);
   const catalog = await discountCatalog(db, branch);
+  const v094 = await discounts094(db);
   const rows = (
     await db.query<Row>(
-      `SELECT ${COLUMNS} WHERE d.branch_id=$1
+      `SELECT ${columns(v094)} WHERE d.branch_id=$1
        ORDER BY CASE d.state WHEN 'active' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,lower(d.name),d.id
        LIMIT ${DISCOUNT_LIST_LIMIT + 1}`,
       [branch],
@@ -499,7 +562,7 @@ export async function readDiscounts(db: Db, branch: string, input: unknown, now:
   let history: ReturnType<typeof revisionView>[] | undefined;
   let historyTruncated = false;
   if (q.id) {
-    if (!(await discountRow(db, branch, q.id))) throw new BackofficeError('NOT_FOUND');
+    if (!(await discountRow(db, branch, q.id, v094))) throw new BackofficeError('NOT_FOUND');
     const revisions = (
       await db.query<{
         revision: number;
@@ -524,6 +587,8 @@ export async function readDiscounts(db: Db, branch: string, input: unknown, now:
     as_of: now.toISOString(),
     applied_at_pos: false as const,
     published_to_edge: false as const,
+    // cloud 094: open_amount, receipt_name and min_order_minor can be saved.
+    register_fields: v094,
     channels: [...DISCOUNT_CHANNELS],
     catalog,
     discounts,
@@ -531,4 +596,77 @@ export async function readDiscounts(db: Db, branch: string, input: unknown, now:
     limits: { discounts: DISCOUNT_LIST_LIMIT, history: DISCOUNT_HISTORY_LIMIT },
     ...(q.id ? { id: q.id, history, history_truncated: historyTruncated } : {}),
   };
+}
+
+// ------------------------------------------------------------------ cash desk (094) ----
+
+/**
+ * One stored discount as the cashier edge receives it in a register settings version (schema 2,
+ * RegisterDiscountSchema), or null when it does not go to the cash desk: no channel of the cash
+ * desk (hall, Яндекс Еда, Glovo), or a stored row that no longer passes the contract (an amount in
+ * tiyn saved before cloud 094). `revision` is the revision of the bo_discounts row.
+ */
+export function registerDiscountOf(row: {
+  id: string;
+  revision: number;
+  name: string;
+  receipt_name: string | null;
+  kind: string;
+  percent_bp: number | null;
+  value_minor: string | null;
+  min_order_minor: string | null;
+  scope: unknown;
+  schedule: unknown;
+  requires_manager_pin: boolean;
+  combinable: boolean;
+}): RegisterDiscount | null {
+  const scope = DiscountScopeSchema.safeParse(row.scope);
+  const schedule = DiscountScheduleSchema.safeParse(row.schedule);
+  if (!scope.success || !schedule.success) return null;
+  const channels = DISCOUNT_POS_CHANNELS.filter((c) => scope.data.channels.includes(c));
+  if (!channels.length) return null;
+  const iso = (v: string | null) => (v === null ? null : new Date(v).toISOString());
+  const parsed = RegisterDiscountSchema.safeParse({
+    id: row.id,
+    revision: row.revision,
+    name: row.name,
+    receipt_name: row.receipt_name,
+    kind: row.kind,
+    percent_bp: row.percent_bp,
+    value_minor: row.value_minor,
+    min_order_minor: row.min_order_minor,
+    scope: {
+      categories: [...scope.data.categories].sort(),
+      products: [...scope.data.products].sort(),
+    },
+    channels,
+    schedule: {
+      start_at: iso(schedule.data.start_at),
+      end_at: iso(schedule.data.end_at),
+      weekdays: [...schedule.data.weekdays].sort((a, b) => a - b),
+      hours: [...schedule.data.hours]
+        .sort((a, b) => a.from.localeCompare(b.from))
+        .map((h) => ({ from: h.from, to: h.to })),
+    },
+    requires_manager_pin: row.requires_manager_pin,
+    combinable: row.combinable,
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The active discounts of the branch for a register settings version (by name, then id), in the
+ * caller's transaction. Throws CONFLICT/REGISTER_DISCOUNTS_LIMIT above POS_DISCOUNTS_PER_VERSION.
+ */
+export async function registerDiscounts(db: Db, branch: string): Promise<RegisterDiscount[]> {
+  const rows = (
+    await db.query<Row>(
+      `SELECT ${columns(true)} WHERE d.branch_id=$1 AND d.state='active' ORDER BY lower(d.name),d.id`,
+      [branch],
+    )
+  ).rows;
+  const out = rows.map(registerDiscountOf).filter((d): d is RegisterDiscount => d !== null);
+  if (out.length > POS_DISCOUNTS_PER_VERSION)
+    throw new BackofficeError('CONFLICT', 'REGISTER_DISCOUNTS_LIMIT');
+  return out;
 }

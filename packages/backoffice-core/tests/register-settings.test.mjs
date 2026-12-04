@@ -289,6 +289,9 @@ test('справочники кассы: read, publish, no-op, refusals, pull, r
         recorded_at: null,
         applied_version: null,
       },
+      schema_version: null,
+      discounts: [],
+      applied: null,
       delivery_enabled: true,
       can_edit: true,
     });

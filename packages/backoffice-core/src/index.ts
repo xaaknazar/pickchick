@@ -57,6 +57,7 @@ import {
   RegisterSettingsRequest,
   isRegisterSettingsQuery,
   publishRegisterSettings,
+  publishRegisterSettingsDiscounts,
   readRegisterSettings,
   registerSettingsReady,
   registerSettingsWritable,
@@ -1554,7 +1555,11 @@ export class Backoffice {
           // rights; the right register.settings (the manager). The same set is a no-op.
           if (!(await registerSettingsReady(db)) || !(await registerSettingsWritable(db)))
             throw new ErrorCode('NOT_READY');
-          const done = await publishRegisterSettings(db, branch, actor.id, c);
+          // «Скидки на кассе» (cloud 094): the active discounts go into the version while the
+          // discount editor is available.
+          const done = await publishRegisterSettings(db, branch, actor.id, c, {
+            discounts: await discountsAvailable(db, this.options),
+          });
           result = done.result;
           before = done.before;
           entity = done.entity;
@@ -1573,10 +1578,20 @@ export class Backoffice {
           before = done.before;
           entity = done.entity;
         } else if (c.type === 'discount_save' || c.type === 'discount_state') {
-          // Discount editor (discounts.ts): the flag and the cloud075 rights; never published.
+          // Discount editor (discounts.ts): the flag, the cloud075 rights and cloud 094. «Скидки на
+          // кассе»: a command that changes the active discounts (switched on, off, archived, or an
+          // active discount edited back to draft) publishes a new register settings version in
+          // this transaction when the branch has one (register-settings.ts); the answer then
+          // carries it as `register_settings`.
           if (!(await discountsAvailable(db, this.options))) throw new ErrorCode('NOT_READY');
           const done = await discountCommand(db, branch, actor.id, c, new Date());
-          result = done.result;
+          const changed =
+            done.result.revision !== done.before?.revision &&
+            (done.before?.state === 'active' || done.result.state === 'active');
+          const published = changed
+            ? await publishRegisterSettingsDiscounts(db, branch, actor.id)
+            : null;
+          result = published ? { ...done.result, register_settings: published } : done.result;
           before = done.before;
           entity = c.id;
         } else if (c.type === 'save') {

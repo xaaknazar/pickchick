@@ -26,7 +26,13 @@ import { parse, periodWindow } from './model.js';
  * - Staff meals and marketing are «Без выручки»: never in revenue, channels or average check;
  *   they have their own block and their own payment methods.
  * - Every one of the eight cashier payment methods is its own row; the cloud channels are paid
- *   online (`online`). Discounts are a P1 mechanism: discount_minor is reported and is 0 today.
+ *   online (`online`). `sales_minor` is what the guest paid (after discounts).
+ * - «Скидки на кассе» (cloud 094): discount_minor of a channel and of the totals is the sum of the
+ *   discounts of its revenue sales (voided ones included, like sales_minor). `discounts` lists them
+ *   by name (cloud_pos_sale_discounts): checks = sales of the period with that discount not voided
+ *   before the period ended, voided_checks, amount_minor = the sum over every revenue sale of the
+ *   period (so the list adds up to totals.discount_minor). coverage.discounts says whether the
+ *   discounts of the sales are readable (cloud 094 and its grants); without it the list is empty.
  * Money is whole tiyn in strings; arithmetic is BigInt.
  */
 
@@ -216,6 +222,9 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
   let shiftsTruncated = false;
   let topItems: Record<string, unknown>[] = [];
   let posReceivedAt: string | null = null;
+  let discountsReadable = false;
+  let discounts: { name: string; checks: number; voided_checks: number; amount_minor: string }[] =
+    [];
 
   if (pos) {
     const revenueSales = `FROM cloud_pos_sales s
@@ -426,6 +435,30 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
        GROUP BY 1,2 ORDER BY sum((l->>'total_minor')::bigint) DESC,2,1 LIMIT ${SALES_REPORT_LIMITS.top_items}`,
       asOfEnd,
     );
+    discountsReadable =
+      (
+        await rows<{ ok: boolean }>(
+          `SELECT to_regclass('cloud_pos_sale_discounts') IS NOT NULL
+          AND has_table_privilege(current_user,to_regclass('cloud_pos_sale_discounts'),'SELECT') AS ok`,
+          [],
+        )
+      )[0]?.ok === true;
+    if (discountsReadable)
+      discounts = (
+        await rows<{ name: string; checks: number; voided: number; amount: string }>(
+          `SELECT d.name,count(*) FILTER(WHERE ${paidAtEnd})::int AS checks,
+            count(*) FILTER(WHERE ${voidedAtEnd})::int AS voided,sum(d.amount_minor)::text AS amount
+           FROM cloud_pos_sale_discounts d JOIN cloud_pos_sales s ON s.order_id=d.sale_id AND s.branch_id=d.branch_id
+           WHERE s.branch_id=$1 AND s.business_date BETWEEN $2::date AND $3::date AND s.revenue_kind='revenue'
+           GROUP BY d.name ORDER BY sum(d.amount_minor) DESC,d.name`,
+          asOfEnd,
+        )
+      ).map((r) => ({
+        name: r.name,
+        checks: r.checks,
+        voided_checks: r.voided,
+        amount_minor: r.amount,
+      }));
     const received = (
       await rows<{ at: Date | null }>(
         `SELECT greatest((SELECT max(received_at) FROM cloud_pos_sales WHERE branch_id=$1),
@@ -589,7 +622,7 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
     period_start: start.toISOString(),
     period_end: end.toISOString(),
     as_of: now.toISOString(),
-    coverage: { pos, cloud: true, pos_received_at: posReceivedAt, discounts: false },
+    coverage: { pos, cloud: true, pos_received_at: posReceivedAt, discounts: discountsReadable },
     totals: {
       checks,
       voided_checks: channels.reduce((a, c) => a + c.voided_checks, 0),
@@ -635,6 +668,7 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
     refunds: refunds.slice(0, SALES_REPORT_LIMITS.refunds),
     shifts,
     top_items: topItems,
+    discounts,
     truncated: {
       refunds: refunds.length > SALES_REPORT_LIMITS.refunds,
       no_revenue: noRevenue.truncated,

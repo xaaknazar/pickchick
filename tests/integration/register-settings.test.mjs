@@ -182,11 +182,22 @@ test('register settings: cabinet read and publish, edge pull and receipt over HT
         assert.equal(invalid.status, 400);
         await invalid.body?.cancel();
 
+        // «Скидки на кассе» (cloud 094): an edge 032 (`accepts` [1, 2]) gets schema 2 with the
+        // discounts (none here) and its checksum; an edge 031 (no `accepts`) the schema 1 form.
+        const v2 = await post('pull', { active: null, accepts: [1, 2] });
+        assert.equal(v2.status, 200);
+        const current = (await v2.json()).delivery;
+        assert.equal(current.settings.schema_version, 2);
+        assert.deepEqual(current.settings.discounts, []);
+        assert.equal(current.checksum, hashJson(current.settings));
         const pulled = await post('pull', { active: null });
         assert.equal(pulled.status, 200);
         const { delivery } = await pulled.json();
         assert.equal(delivery.settings.version, 1);
+        assert.equal(delivery.settings.schema_version, 1);
+        assert.equal('discounts' in delivery.settings, false);
         assert.equal(delivery.checksum, hashJson(delivery.settings));
+        assert.notEqual(delivery.checksum, current.checksum);
         const receipt = {
           settings_id: delivery.settings.settings_id,
           branch_id: c.branch,

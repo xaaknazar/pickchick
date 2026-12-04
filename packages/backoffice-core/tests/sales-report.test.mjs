@@ -159,7 +159,9 @@ test('one day: channels, all eight methods, voids, refunds with approver, no rev
     assert.equal(r.period_end, '2026-11-19T19:00:00.000Z');
     assert.equal(r.coverage.pos, true);
     assert.equal(r.coverage.cloud, true);
-    assert.equal(r.coverage.discounts, false);
+    // «Скидки на кассе» (cloud 094): the discounts of the sales are readable; none were given.
+    assert.equal(r.coverage.discounts, true);
+    assert.deepEqual(r.discounts, []);
     assert.ok(r.coverage.pos_received_at);
     assert.deepEqual(
       r.channels.map((v) => [

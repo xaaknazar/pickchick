@@ -18,8 +18,10 @@ import {
   discountPeriod,
   normalizeDiscount,
   permissionsOf,
+  registerDiscountOf,
   unknownItems,
 } from '../dist/index.js';
+import { RegisterDiscountSchema } from '@pickchick/contracts';
 
 /**
  * Discount rules of lane bo-ui step 7 (discounts.ts; design-bo-ui.md 5.8), without a database:
@@ -56,16 +58,16 @@ const schedule = (extra) => ({
   ...extra,
 });
 
-test('payload: a percent 1-100 % or an amount in tiyn, never both, a name of 1-80 characters', () => {
+test('payload: a percent 1-100 %, an amount in whole tenge or the cashier types it, a name of 1-80 characters', () => {
   assert.equal(ok(percent()), true);
   assert.equal(ok(amount()), true);
   // 1 % and 100 %; a percent with two decimals (12,5 % = 1250 bp).
   for (const bp of [100, 1250, 10000]) assert.equal(ok(percent({ percent_bp: bp })), true, bp);
   for (const bp of [0, 1, 99, 10001, 12.5, '1000', null])
     assert.equal(ok(percent({ percent_bp: bp })), false, String(bp));
-  // Whole tiyn up to 1 000 000 ₸.
-  for (const v of ['1', '100', '100000000']) assert.equal(ok(amount(v)), true, v);
-  for (const v of ['0', '-100', '1.5', '100000001', '0100', 100, null, ''])
+  // Whole tenge (cloud 094: a multiple of 100 tiyn) up to 1 000 000 ₸.
+  for (const v of ['100', '50000', '100000000']) assert.equal(ok(amount(v)), true, v);
+  for (const v of ['0', '1', '150', '-100', '1.5', '100000100', '0100', 100, null, ''])
     assert.equal(ok(amount(v)), false, String(v));
   // Exactly one of the two values.
   assert.equal(ok(percent({ value_minor: '100' })), false);
@@ -80,6 +82,80 @@ test('payload: a percent 1-100 % or an amount in tiyn, never both, a name of 1-8
   for (const key of ['id', 'state', 'revision', 'discount_minor', 'branch_id'])
     assert.equal(ok({ ...percent(), [key]: 'x' }), false, key);
   assert.equal(ok({ ...percent(), kind: 'fixed' }), false);
+});
+
+test('payload 094: open amount, the name on the receipt and the minimum order', () => {
+  const open = (extra = {}) =>
+    percent({ name: 'FreedomSR', kind: 'open_amount', percent_bp: null, ...extra });
+  assert.equal(ok(open()), true);
+  assert.equal(ok(open({ percent_bp: 1000 })), false);
+  assert.equal(ok(open({ value_minor: '10000' })), false);
+  const parsed = DiscountPayloadSchema.parse(percent());
+  assert.equal(parsed.receipt_name, null);
+  assert.equal(parsed.min_order_minor, null);
+  assert.equal(
+    DiscountPayloadSchema.parse(percent({ receipt_name: ' Скидка ' })).receipt_name,
+    'Скидка',
+  );
+  assert.equal(ok(percent({ receipt_name: 'а'.repeat(40) })), true);
+  for (const name of ['', ' ', 'а'.repeat(41), 'a\nb', 7])
+    assert.equal(ok(percent({ receipt_name: name })), false, JSON.stringify(name));
+  for (const v of ['100', '500000']) assert.equal(ok(percent({ min_order_minor: v })), true, v);
+  for (const v of ['0', '150', '1', 500000, ''])
+    assert.equal(ok(percent({ min_order_minor: v })), false, String(v));
+  const normal = normalizeDiscount(
+    DiscountPayloadSchema.parse(open({ receipt_name: 'Скидка', min_order_minor: '200000' })),
+  );
+  assert.deepEqual(
+    [normal.kind, normal.receipt_name, normal.min_order_minor],
+    ['open_amount', 'Скидка', '200000'],
+  );
+  for (const reason of ['REGISTER_DISCOUNTS_LIMIT', 'REGISTER_SETTINGS_READ_ONLY'])
+    assert.equal(BackofficeErrorReasonSchema.safeParse(reason).success, true, reason);
+});
+
+test('cash desk form of a discount: channels of the cash desk, revision of the row', () => {
+  const row = (extra = {}) => ({
+    id: randomUUID(),
+    revision: 3,
+    name: 'Синтетическая скидка',
+    receipt_name: null,
+    kind: 'percent',
+    percent_bp: 1000,
+    value_minor: null,
+    min_order_minor: null,
+    scope: { categories: ['b', 'a'], products: [], channels: ['kiosk', 'glovo', 'hall'] },
+    schedule: {
+      start_at: '2026-11-30T19:00:00Z',
+      end_at: null,
+      weekdays: [3, 1],
+      hours: [{ from: '12:00', to: '15:00' }],
+    },
+    requires_manager_pin: true,
+    combinable: false,
+    ...extra,
+  });
+  const d = registerDiscountOf(row());
+  assert.equal(RegisterDiscountSchema.safeParse(d).success, true);
+  assert.deepEqual(d.channels, ['hall', 'glovo']);
+  assert.deepEqual(d.scope, { categories: ['a', 'b'], products: [] });
+  assert.equal(d.revision, 3);
+  assert.equal(d.schedule.start_at, '2026-11-30T19:00:00.000Z');
+  assert.deepEqual(d.schedule.weekdays, [1, 3]);
+  // Only app and kiosk: not at the cash desk. An amount in tiyn of before 094: left out.
+  assert.equal(
+    registerDiscountOf(row({ scope: { categories: [], products: [], channels: ['mobile'] } })),
+    null,
+  );
+  assert.equal(
+    registerDiscountOf(row({ kind: 'amount', percent_bp: null, value_minor: '150' })),
+    null,
+  );
+  assert.equal(
+    registerDiscountOf(row({ kind: 'open_amount', percent_bp: null, min_order_minor: '100000' }))
+      .min_order_minor,
+    '100000',
+  );
 });
 
 test('payload: the manager PIN is required and discounts do not stack unless said so', () => {
