@@ -5,8 +5,10 @@
 
 Writes into <dir>, next to the desktop updates on the update server:
   point-runtime-<sha7>.zip   the runtime package of this commit (build-windows-edge-runtime.py), copied;
-  point-scripts-<sha7>.zip   every top-level *.ps1 and *.mjs of infra/windows, deterministic
-                             (sorted names, fixed time and mode), so the same commit gives the same bytes;
+  point-scripts-<sha7>.zip   every top-level *.ps1 and *.mjs of infra/windows plus the pinned backup
+                             ledger native-edge-backup-ledger.json (install-edge-backup.ps1 and the
+                             runtime operators read it next to themselves), deterministic (sorted
+                             names, fixed time and mode), so the same commit gives the same bytes;
   point-kit.json             format pickchick-point-kit-v1: both files by name, SHA-256 and size.
 Node, PostgreSQL and WinSW are not in the kit: the register downloads them from their publishers
 and checks the SHA-256 pinned in install-point-server.ps1.
@@ -23,6 +25,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WINDOWS = os.path.join(ROOT, 'infra', 'windows')
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)
+# Data files the operators load from their own folder (pinned by SHA-256 inside them).
+DATA_FILES = ('native-edge-backup-ledger.json',)
 
 
 def sha256(path):
@@ -37,7 +41,8 @@ def script_names(directory=WINDOWS):
     return sorted(
         name
         for name in os.listdir(directory)
-        if name.endswith(('.ps1', '.mjs')) and os.path.isfile(os.path.join(directory, name))
+        if (name.endswith(('.ps1', '.mjs')) or name in DATA_FILES)
+        and os.path.isfile(os.path.join(directory, name))
     )
 
 
