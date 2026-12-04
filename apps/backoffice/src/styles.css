@@ -2595,6 +2595,198 @@ textarea {
     display: block;
   }
 }
+/* «Кассовые смены» of «Касса» (stage 4, owner 04.12.2026, as iiko «Активные смены»). */
+.cash-shifts,
+.cs-card-facts {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.cash-shifts > *,
+.cs-card > * {
+  min-width: 0;
+}
+.cs-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(140px, 180px)) minmax(150px, 240px) auto auto;
+  align-items: end;
+  gap: 12px;
+}
+.cs-controls input[type='date'],
+.cs-controls select {
+  min-height: 44px;
+  width: 100%;
+}
+.cs-controls .check {
+  min-height: 44px;
+  align-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cs-controls > .button {
+  justify-self: start;
+}
+.cs-desk {
+  display: grid;
+  gap: 10px;
+}
+.cs-desk h3 {
+  margin: 0;
+  font-size: 16px;
+}
+/* Tables scroll inside their own box: the page never scrolls sideways. */
+.cs-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.cs-table-wrap table {
+  min-width: 720px;
+}
+.cs-card-table table {
+  min-width: 420px;
+}
+.cs-table td,
+.cs-table th {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  overflow-wrap: normal;
+}
+.cs-card-table .op-table th,
+.cs-card-table .op-table td {
+  padding: 10px 8px;
+}
+.cs-accept .op-form-error {
+  margin: 0;
+  color: var(--red);
+  font-weight: 600;
+}
+.cs-row {
+  cursor: pointer;
+}
+.cs-row:hover td {
+  background: var(--soft, rgba(127, 127, 127, 0.08));
+}
+.cs-open {
+  font-weight: 600;
+}
+.cs-status small,
+.cs-issue {
+  display: block;
+  margin-top: 4px;
+  color: var(--red);
+  font-size: 12px;
+}
+.cs-desk-totals {
+  margin: 0;
+  font-weight: 600;
+}
+/* The shift card is a side panel on the right, full screen on a phone. */
+.op-dialog.cs-card {
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  border-radius: 0;
+  border-width: 0 0 0 1px;
+  padding: 0 24px 24px;
+  box-sizing: border-box;
+}
+.op-dialog.cs-card > .panel-head {
+  top: 0;
+}
+.op-dialog.cs-card > .panel-head h2 {
+  margin: 0 0 4px;
+}
+.cs-card-facts {
+  gap: 2px;
+}
+.cs-card-facts p {
+  margin: 0;
+}
+.cs-card h3 {
+  margin: 20px 0 8px;
+  font-size: 16px;
+}
+.cs-card h4 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+}
+.cs-lines {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.cs-lines th {
+  width: 60%;
+  background: transparent;
+}
+.cs-lines td {
+  width: auto;
+  min-width: 0;
+}
+.cs-lines td.cs-line-text {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cs-lines th,
+.cs-lines td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.cs-lines td {
+  text-align: right;
+  padding-left: 12px;
+}
+.cs-line-strong th,
+.cs-line-strong td {
+  font-weight: 700;
+}
+.cs-attention {
+  color: var(--red);
+  font-weight: 600;
+}
+.cs-accept {
+  display: grid;
+  gap: 10px;
+}
+.cs-accept textarea {
+  width: 100%;
+  min-height: 88px;
+  box-sizing: border-box;
+}
+.cs-accept .field {
+  display: grid;
+  gap: 6px;
+}
+.cs-accept > .button.primary {
+  justify-self: start;
+  min-height: 44px;
+}
+@media (max-width: 650px) {
+  .cs-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cs-controls > label:nth-child(3),
+  .cs-controls .check {
+    grid-column: 1 / -1;
+  }
+  .op-dialog.cs-card {
+    width: 100vw;
+    padding: 0 16px 16px;
+    border-width: 0;
+  }
+}
 /* Cutover Аг4: «Внешнее меню» (aggregator prices) in «Меню и цены». */
 .catalog-tabs {
   padding: 0;

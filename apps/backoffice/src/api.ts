@@ -227,6 +227,25 @@ export function allowedPath(path: string): boolean {
       (terminal === null || new RegExp(`^${UUID}$`).test(terminal))
     );
   }
+  // «Кассовые смены» (stage 4, cloud 095): a window of Almaty days, optionally one cash desk and
+  // only the accepted shifts.
+  if (new RegExp(`^operations/branches/${UUID}/ops/cash-shifts$`).test(pathname)) {
+    const q = new URLSearchParams(search ?? '');
+    const terminal = q.get('terminal_id');
+    const accepted = q.get('accepted');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].every((k) => ['from', 'to', 'terminal_id', 'accepted'].includes(k)) &&
+      q.getAll('from').length === 1 &&
+      q.getAll('to').length === 1 &&
+      q.getAll('terminal_id').length <= 1 &&
+      q.getAll('accepted').length <= 1 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') ?? '') &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') ?? '') &&
+      (terminal === null || new RegExp(`^${UUID}$`).test(terminal)) &&
+      (accepted === null || accepted === 'only')
+    );
+  }
   // Lane bo-ui (audit F10): the order registry of a date window on the server.
   if (new RegExp(`^operations/branches/${UUID}/ops/orders$`).test(pathname))
     return (search?.length ?? 0) <= 300 && ordersQuery(new URLSearchParams(search ?? ''));
