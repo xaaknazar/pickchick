@@ -239,3 +239,47 @@ export function monthWindow(month: string) {
     end: `${month.slice(0, 7)}-${String(last).padStart(2, '0')}`,
   };
 }
+
+export type AssignmentPrintSheet = {
+  title: string;
+  meta: string[];
+  headers: string[];
+  rows: string[][];
+  free: string[];
+  earlier: string[];
+  signatures: string[];
+};
+const intervalLabel = (a: Assignment) => {
+  const who = a.employee_name ?? 'Сотрудник';
+  const extra = a.override_reason ? ` - не по должности: ${a.override_reason}` : '';
+  return `${who} (${intervalText(a)})${extra}`;
+};
+/** A4 print sheet for «Расстановка» (workforce.css @media print, .sp-print-root). */
+export function assignmentPrintModel(day: AssignmentDay): AssignmentPrintSheet {
+  const meta = [
+    `День смены: ${dmy(day.date)}${day.date === day.today ? ' (сегодня)' : ''}. Время с 00:00 до 05:59 - ночь после этого дня.`,
+  ];
+  if (day.manager_shift)
+    meta.push(`Смена менеджера открыта, день смены: ${dmy(day.manager_shift.business_date)}.`);
+  meta.push(
+    `Сотрудников в смене: ${day.employees.length}, интервалов за день: ${day.counts.intervals}, сейчас на станциях: ${day.counts.open}.`,
+  );
+  const rows = stationGrid(day).map((row) => [
+    row.station.label + (row.station.active ? '' : ' (выключена)'),
+    row.current.length ? row.current.map(intervalLabel).join('; ') : '-',
+    row.past.length ? row.past.map(intervalLabel).join('; ') : '-',
+  ]);
+  const earlier = day.earlier_open.map((a) => {
+    const who = a.employee_name ?? 'Сотрудник';
+    return `${who} - ${a.station_label}, день ${dmy(a.business_date)}, ${intervalText(a)}`;
+  });
+  return {
+    title: `Расстановка на ${dmy(day.date)}`,
+    meta,
+    headers: ['Станция', 'Сейчас на станции', 'Были за день'],
+    rows,
+    free: unassigned(day).map((e) => e.name),
+    earlier,
+    signatures: ['Начальник смены: ____________________   Подпись: __________'],
+  };
+}

@@ -6,6 +6,7 @@
  */
 import { emptyProduct, type CatalogPayload, type Product } from './domain.js';
 import type { ItemMenu } from './nomenclature-model.js';
+import { csvTenge, csvTextCell } from './sales-report-model.js';
 
 type Data = Record<string, unknown>;
 const isObject = (v: unknown): v is Data =>
@@ -286,3 +287,66 @@ export const draftLinkCommand = (key: string, item: string, revision: number) =>
   item_id: item,
   expected_draft_revision: revision,
 });
+
+export const MENU_KIND_LABELS: Readonly<Record<MenuDishRow['kind'], string>> = Object.freeze({
+  product: 'Товар',
+  combo: 'Комбо',
+  set: 'Сет',
+  option: 'Опция',
+});
+/** Status label for one channel cell in «Меню и блюда» CSV export. */
+export function cellStatusText(c: MenuCell): string {
+  if (!c.sold && !c.link) return 'не продаётся';
+  if (c.link) {
+    if (c.link.source === 'import') return 'проверить (импорт)';
+    if (c.link.price_same === false) return 'цены расходятся';
+    return 'привязано';
+  }
+  return c.suggestion ? 'есть предложение' : 'не привязано';
+}
+/** CSV rows for «Меню и блюда» (Excel Russian locale via salesCsvText, formula-safe). */
+export function menuDishesCsv(v: MenuDishes, rows: readonly MenuDishRow[] = v.rows): string[][] {
+  const version = v.catalog ? `Версия ${v.catalog.version}` : 'Не опубликовано';
+  const head = [
+    'Позиция меню',
+    'Вид',
+    'Товар',
+    'Группа',
+    'В меню',
+    ...MENU_CHANNELS.flatMap((c) => {
+      const ch = CHANNEL_SHORT[c];
+      return [
+        `${ch}: статус`,
+        `${ch}: цена в меню, ₸`,
+        `${ch}: блюдо iiko`,
+        `${ch}: цена в iiko, ₸`,
+      ];
+    }),
+  ];
+  const body = rows.map((r) => [
+    csvTextCell(r.name_ru),
+    MENU_KIND_LABELS[r.kind],
+    r.kind === 'option' ? csvTextCell(r.product_name_ru) : '',
+    csvTextCell(r.group_name_ru ?? ''),
+    r.listed ? 'Да' : 'Скрыта',
+    ...MENU_CHANNELS.flatMap((c) => {
+      const cell = r.cells[c];
+      const menuPrice = cell.menu_price_minor === null ? '' : csvTenge(cell.menu_price_minor);
+      const dish = cell.link
+        ? csvTextCell(dishLabel(cell.link))
+        : cell.suggestion
+          ? csvTextCell('Предложено: ' + dishLabel(cell.suggestion))
+          : '';
+      const iikoPrice =
+        cell.link && cell.link.price_minor !== null ? csvTenge(cell.link.price_minor) : '';
+      return [cellStatusText(cell), menuPrice, dish, iikoPrice];
+    }),
+  ]);
+  return [
+    ['Меню и блюда PickChick', version],
+    ['Позиций в выгрузке', String(rows.length)],
+    [],
+    head,
+    ...body,
+  ];
+}
