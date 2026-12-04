@@ -180,6 +180,24 @@ export class Resources implements OnApplicationShutdown {
               );
               if (!rights.rows[0]?.ok) throw new Error('Station plan grants unavailable');
             }
+            // «Справочники кассы» delivery (cloud092): its schema and write grants when enabled.
+            const registerSettings =
+              process.env['BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED'] ?? 'false';
+            if (!['true', 'false'].includes(registerSettings))
+              throw new Error('Invalid register settings delivery flag');
+            if (registerSettings === 'true') {
+              const ledger = await this.pool.query(
+                "SELECT 1 FROM schema_migrations WHERE scope='cloud' AND version='092_cloud_backoffice_register_settings.sql'",
+              );
+              if (ledger.rowCount !== 1) throw new Error('Register settings schema unavailable');
+              const rights = await this.pool.query(
+                `SELECT bool_and(has_table_privilege(current_user,t,'SELECT,INSERT')) AND
+                  has_column_privilege(current_user,'bo_register_settings_deliveries','deliveries','UPDATE') AND
+                  has_column_privilege(current_user,'bo_register_settings_edge_state','active_version','UPDATE') ok
+                  FROM unnest(ARRAY['bo_register_settings','bo_register_settings_deliveries','bo_register_settings_receipts','bo_register_settings_edge_state']) t`,
+              );
+              if (!rights.rows[0]?.ok) throw new Error('Register settings grants unavailable');
+            }
           }
           if (this.config.testOrderFlowEnabled) {
             for (const migration of [

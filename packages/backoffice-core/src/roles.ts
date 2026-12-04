@@ -114,6 +114,12 @@ export const BACKOFFICE_P1_PERMISSIONS = [
    */
   'store_docs.write',
   'store_docs.write_past',
+  /**
+   * «Справочники кассы» (register-settings.ts, cloud 092, owner 04.12.2026): publish a version of
+   * the payment types, removal reasons and cash types of the cashier, while the API role may write
+   * the 092 relations. The manager only (the iiko settings of the department).
+   */
+  'register.settings',
 ] as const;
 export type BackofficeP1Permission = (typeof BACKOFFICE_P1_PERMISSIONS)[number];
 /**

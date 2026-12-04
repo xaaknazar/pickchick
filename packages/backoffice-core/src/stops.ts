@@ -55,6 +55,13 @@ export interface BackofficeOptions {
    */
   stationPlanDeliveryEnabled?: boolean;
   /**
+   * BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED («Справочники кассы», cloud 092): the edge
+   * pull/receipt routes of the register settings answer (register-settings.ts). Default off; the
+   * cabinet may publish versions without it (they wait as «published»). Needs the grants `write`
+   * of register-settings-owner.mjs.
+   */
+  registerSettingsDeliveryEnabled?: boolean;
+  /**
    * BACKOFFICE_ROLES_ENABLED (cutover CC-5): shift manager and accountant designations of
    * cloud074 apply (roles.ts). Default off: manager/analyst exactly as before.
    */
@@ -115,6 +122,7 @@ export function backofficeOptions(
     manualRefundsEnabled: flag(env, 'BACKOFFICE_MANUAL_REFUNDS_ENABLED'),
     tipTopPayRefundsEnabled: flag(env, 'BACKOFFICE_TIPTOPPAY_REFUNDS_ENABLED'),
     stationPlanDeliveryEnabled: flag(env, 'BACKOFFICE_STATION_PLAN_DELIVERY_ENABLED'),
+    registerSettingsDeliveryEnabled: flag(env, 'BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED'),
     rolesEnabled: flag(env, 'BACKOFFICE_ROLES_ENABLED'),
     stockV2Enabled: flag(env, 'BACKOFFICE_STOCK_V2_ENABLED'),
     salesReportEnabled: flag(env, 'BACKOFFICE_SALES_REPORT_ENABLED'),

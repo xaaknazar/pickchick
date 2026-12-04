@@ -239,7 +239,8 @@ root в консоли хостинга.
 - Запись установки `C:\ProgramData\PickChick\EdgeTools\point-install-<sha7>\completed.json`
   (`schema`, `sourceCommit`, исходные XML служб `original-<i>.xml`) вместо цепочки записей ступеней.
   Правило для следующих инструментов обновления (031 и дальше): предшественником принимается либо
-  `runtime-head-0xx-<sha7>`, либо `point-install-<sha7>` той же версии схемы.
+  `runtime-head-0xx-<sha7>`, либо `point-install-<sha7>` той же версии схемы. Первый такой инструмент -
+  `update-runtime-head-031.ps1` (шаг 030 -> 031, [backoffice-register-settings.md](backoffice-register-settings.md)).
 
 ## Проверка
 

@@ -12,3 +12,4 @@ export * from './media.js';
 export * from './restore-fence.js';
 export * from './station-plan.js';
 export * from './channel-prices.js';
+export * from './register-settings.js';

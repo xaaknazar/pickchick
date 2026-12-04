@@ -99,7 +99,8 @@ test('P1 schemas: storno and quick waste are strict, the shared Command never ta
 test('P1 permission: storno by the manager and the accountant, listed only when asked for', () => {
   // Step 5 adds the menu link and automatic consumption permissions after the storno, step 6
   // the manager shift and the staff positions, step 7 the discount editor; the calculator
-  // (28.11) the stock records and the nomenclature editing (02.12) its three iiko rights.
+  // (28.11) the stock records and the nomenclature editing (02.12) its three iiko rights; the
+  // register settings (04.12) theirs.
   assert.deepEqual(
     [...BACKOFFICE_P1_PERMISSIONS],
     [
@@ -118,6 +119,7 @@ test('P1 permission: storno by the manager and the accountant, listed only when 
       'charts.write_past',
       'store_docs.write',
       'store_docs.write_past',
+      'register.settings',
     ],
   );
   assert.equal(BACKOFFICE_PERMISSIONS.includes('stock.reverse'), false);

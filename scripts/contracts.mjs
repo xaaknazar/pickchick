@@ -61,6 +61,10 @@ import {
   StationPlanPullResponseSchema,
   StationPlanReceiptSchema,
   StationPlanReceiptResultSchema,
+  RegisterSettingsPullRequestSchema,
+  RegisterSettingsPullResponseSchema,
+  RegisterSettingsReceiptSchema,
+  RegisterSettingsReceiptResultSchema,
   jsonSchema,
 } from '@pickchick/contracts';
 import {
@@ -1535,6 +1539,52 @@ for (const [path, operationId, input, result, description] of [
         400: response('Error', 'Invalid request'),
         401: response('Error', 'Invalid, expired or revoked device'),
         404: response('Error', 'Disabled, or plan outside the device branch'),
+        409: response('Error', 'Version, checksum or verdict conflict'),
+        413: response('Error', 'Request body exceeds HTTP limit'),
+        500: response('Error', 'Internal error'),
+      },
+    },
+  };
+
+// «Справочники кассы» for the cashier edge (cloud 092, docs/operations/backoffice-register-settings.md).
+Object.assign(openapi.components.schemas, {
+  RegisterSettingsPullRequest: jsonSchema(RegisterSettingsPullRequestSchema),
+  RegisterSettingsPullResponse: jsonSchema(RegisterSettingsPullResponseSchema),
+  RegisterSettingsReceipt: jsonSchema(RegisterSettingsReceiptSchema),
+  RegisterSettingsReceiptResult: jsonSchema(RegisterSettingsReceiptResultSchema),
+});
+for (const [path, operationId, input, result, description] of [
+  [
+    'pull',
+    'pullRegisterSettings',
+    'RegisterSettingsPullRequest',
+    'RegisterSettingsPullResponse',
+    'Records the register settings version the authenticated edge serves, then returns the newest version of its branch unless the edge already answered for it (null otherwise). Repeated delivery is expected.',
+  ],
+  [
+    'receipt',
+    'recordRegisterSettingsReceipt',
+    'RegisterSettingsReceipt',
+    'RegisterSettingsReceiptResult',
+    'Edge verdict after its durable local commit: applied, or rejected with a reason while the previous version stays active. Version and checksum must match; an identical repeat returns the same answer, a different verdict for the same version conflicts.',
+  ],
+])
+  openapi.paths['/internal/v1/edge/register-settings/' + path] = {
+    post: {
+      operationId,
+      description:
+        description +
+        ' Disabled by default (BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED), private transport only; not routed by the public gateway.',
+      security: [{ deviceBearer: [], deviceId: [] }],
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/' + input } } },
+      },
+      responses: {
+        200: response(result),
+        400: response('Error', 'Invalid request'),
+        401: response('Error', 'Invalid, expired or revoked device'),
+        404: response('Error', 'Disabled, or version outside the device branch'),
         409: response('Error', 'Version, checksum or verdict conflict'),
         413: response('Error', 'Request body exceeds HTTP limit'),
         500: response('Error', 'Internal error'),
