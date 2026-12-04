@@ -31,7 +31,10 @@ export class OrderError extends Error {
       // ADR-0017 (Kaspi Smart POS adapter); all are 409.
       | 'TERMINAL_NOT_LINKED'
       | 'TERMINAL_BUSY'
-      | 'TERMINAL_ATTEMPT_INVALID',
+      | 'TERMINAL_ATTEMPT_INVALID'
+      // Register settings (edge schema031); both are 409.
+      | 'REASON_UNKNOWN'
+      | 'CASH_TYPE_UNKNOWN',
   ) {
     super(code);
   }
@@ -66,4 +69,6 @@ export const orderErrorStatus = {
   TERMINAL_NOT_LINKED: 409,
   TERMINAL_BUSY: 409,
   TERMINAL_ATTEMPT_INVALID: 409,
+  REASON_UNKNOWN: 409,
+  CASH_TYPE_UNKNOWN: 409,
 } as const;

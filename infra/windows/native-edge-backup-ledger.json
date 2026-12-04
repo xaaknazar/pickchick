@@ -148,5 +148,10 @@
     "version": "030_edge_pos_pairing.sql",
     "checksum": "fa68919a50255dfa5aa449401925c1715b4a05c0c85ab5ed35a4bf7c7708e344",
     "scope": "edge"
+  },
+  {
+    "version": "031_edge_register_settings.sql",
+    "checksum": "966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6",
+    "scope": "edge"
   }
 ]

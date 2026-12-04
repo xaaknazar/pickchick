@@ -7,6 +7,7 @@ import {
   failureCode,
   menuSyncMode,
   menuSyncRetryDelay,
+  registerSettingsSyncMode,
   runMenuSyncLoop,
   stationPlanSyncMode,
   validateWorkerConfig,
@@ -342,6 +343,84 @@ test('once mode runs one station plan step and reports its failure in the exit c
   assert.deepEqual(ok.logs.at(-1), { event: 'station_plan_sync', mode: 'report', state: 'idle' });
   const failed = stationHarness([{ state: 'idle' }], [new Error('Sync HTTP 503')]);
   assert.deepEqual(await runMenuSyncLoop({ ...failed.options, mode: 'apply', once: true }), {
+    exitCode: 1,
+  });
+});
+
+test('register settings mode defaults to auto and accepts only auto, off or apply', () => {
+  assert.equal(registerSettingsSyncMode({}), 'auto');
+  for (const mode of ['auto', 'off', 'apply'])
+    assert.equal(registerSettingsSyncMode({ EDGE_REGISTER_SETTINGS_SYNC_MODE: mode }), mode);
+  for (const mode of ['', 'report', 'true', 'APPLY'])
+    assert.throws(() => registerSettingsSyncMode({ EDGE_REGISTER_SETTINGS_SYNC_MODE: mode }));
+});
+
+test('register settings run after station plans on their own schedule; failures never slow the menu', async () => {
+  const token = 'e'.repeat(64);
+  // grants_missing is checked again a minute later (31 menu polls of 2 s).
+  const h = stationHarness(
+    Array.from({ length: 40 }, () => ({ state: 'idle' })),
+    [],
+  );
+  const results = [
+    { state: 'grants_missing' },
+    { state: 'applied', version: 3 },
+    new Error(`Sync HTTP 500 Bearer ${token}`),
+  ];
+  const settingsCalls = [];
+  h.options.registerSettings = {
+    mode: 'auto',
+    sync: async (options) => {
+      settingsCalls.push(options);
+      const next = results.shift() ?? { state: 'idle' };
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  };
+  await runMenuSyncLoop({ ...h.options, mode: 'apply' });
+  assert.ok(
+    h.waits.every((ms) => ms === 2000),
+    'the menu keeps its idle cadence',
+  );
+  assert.ok(settingsCalls.length >= 3);
+  assert.deepEqual(
+    h.logs.filter((entry) => entry.event.startsWith('register_settings')).slice(0, 3),
+    [
+      { event: 'register_settings_sync', mode: 'apply', state: 'grants_missing' },
+      { event: 'register_settings_sync', mode: 'apply', state: 'applied', version: 3 },
+      { event: 'register_settings_sync_failed', code: 'UNEXPECTED', failures: 1 },
+    ],
+  );
+  assert.ok(!JSON.stringify(h.logs).includes(token));
+  assert.equal(h.logs.filter((entry) => entry.event === 'menu_sync_failed').length, 0);
+});
+
+test('register settings need menu sync on; off never calls them', async () => {
+  const h = stationHarness([], [], 'off');
+  h.options.registerSettings = {
+    mode: 'apply',
+    sync: () => assert.fail('register settings must not run'),
+  };
+  await runMenuSyncLoop({ ...h.options, mode: 'off', once: true });
+  assert.deepEqual(h.logs, [
+    { event: 'menu_sync_disabled', mode: 'off' },
+    { event: 'register_settings_sync_disabled', reason: 'MENU_SYNC_OFF' },
+  ]);
+  const off = stationHarness([{ state: 'idle' }, { state: 'idle' }], [], 'off');
+  off.options.registerSettings = {
+    mode: 'off',
+    sync: () => assert.fail('register settings must not run'),
+  };
+  await runMenuSyncLoop({ ...off.options, mode: 'apply' });
+  assert.deepEqual(off.waits, [2000, 2000]);
+  const once = stationHarness([{ state: 'idle' }], [], 'off');
+  once.options.registerSettings = {
+    mode: 'apply',
+    sync: async () => {
+      throw new Error('Sync HTTP 503');
+    },
+  };
+  assert.deepEqual(await runMenuSyncLoop({ ...once.options, mode: 'apply', once: true }), {
     exitCode: 1,
   });
 });

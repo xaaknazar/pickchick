@@ -32,6 +32,7 @@ import { fulfillmentWorkerGrants } from '../../infra/windows/fulfillment-worker-
 import {
   KASPI_SCHEMA_ROW,
   POS_PAIRING_SCHEMA_ROW,
+  REGISTER_SETTINGS_SCHEMA_ROW,
   REPORT_FUNCTIONS,
   SALES_FUNCTIONS,
   WORKER_FUNCTIONS,
@@ -198,11 +199,11 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
     // native-foundation-db.mjs: ALTER DEFAULT PRIVILEGES FOR ROLE pickchick_edge_owner REVOKE
     // EXECUTE ON FUNCTIONS FROM PUBLIC before the migrations; the same end state here.
     await pool.query(`REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ${schema} FROM PUBLIC`);
-    // 028 on the cutover branch; 029 and 030 once the reviewed Kaspi and pairing migrations are
-    // in this repository.
+    // 028 on the cutover branch; 029, 030 and 031 once the reviewed Kaspi, pairing and register
+    // settings migrations are in this repository.
     const migrated = (await pool.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0]
       .n;
-    assert.ok([28, 29, 30].includes(migrated), String(migrated));
+    assert.ok([28, 29, 30, 31].includes(migrated), String(migrated));
     const desk = await unpaidDesk(ctx);
     const runtime = await loginRole(ctx, (role) =>
       applyEdgeRuntimeGrants(pool, role, { schema, fulfillment: true }),
@@ -326,7 +327,7 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
             mode: 'apply',
             pinned: pinned.map((m, i) => (i === 4 ? { ...m, checksum: '0'.repeat(64) } : m)),
           },
-          { message: 'Reviewed schema016 to schema030 required' },
+          { message: 'Reviewed schema016 to schema031 required' },
         ],
         [
           { mode: 'apply', runtimeRole: 'rfg_absent_runtime' },
@@ -357,7 +358,9 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       };
       const kaspi = ledgerRow(KASPI_SCHEMA_ROW);
       const pairing = ledgerRow(POS_PAIRING_SCHEMA_ROW);
+      const settings = ledgerRow(REGISTER_SETTINGS_SCHEMA_ROW);
       const pinned029 = (checksum) => [...pinned.slice(0, 28), { ...KASPI_SCHEMA_ROW, checksum }];
+      await settings(null);
       await pairing(null);
       await kaspi(KASPI_SCHEMA_ROW.checksum);
       const at029 = { ...inspected, schema: 'schema029' };
@@ -370,7 +373,7 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       ])
         await assert.rejects(
           tool(options),
-          { message: 'Reviewed schema016 to schema030 required' },
+          { message: 'Reviewed schema016 to schema031 required' },
           JSON.stringify(options).slice(0, 40),
         );
       // 3c. A 030 ledger (cash desk pairing by code, ADR-0020) likewise: only the reviewed 030 row
@@ -391,17 +394,35 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       ])
         await assert.rejects(
           tool(options),
-          { message: 'Reviewed schema016 to schema030 required' },
+          { message: 'Reviewed schema016 to schema031 required' },
           JSON.stringify(options).slice(0, 40),
         );
       // A 030 without the reviewed 029 before it is refused as well.
       await pairing(POS_PAIRING_SCHEMA_ROW.checksum);
       await kaspi(null);
       await assert.rejects(tool({ mode: 'inspect' }), {
-        message: 'Reviewed schema016 to schema030 required',
+        message: 'Reviewed schema016 to schema031 required',
       });
+      // 3d. A 031 ledger (register settings): only the reviewed 031 row of the tool after the
+      // reviewed 030; the plan stays 028's.
+      await kaspi(KASPI_SCHEMA_ROW.checksum);
+      await pairing(POS_PAIRING_SCHEMA_ROW.checksum);
+      await settings(REGISTER_SETTINGS_SCHEMA_ROW.checksum);
+      assert.deepEqual(await tool({ mode: 'inspect' }), { ...inspected, schema: 'schema031' });
+      await settings('e'.repeat(64));
+      await assert.rejects(tool({ mode: 'apply' }), {
+        message: 'Reviewed schema016 to schema031 required',
+      });
+      // A 031 right after 029 (the pairing 030 skipped) is refused as well.
+      await settings(REGISTER_SETTINGS_SCHEMA_ROW.checksum);
+      await pairing(null);
+      await assert.rejects(tool({ mode: 'inspect' }), {
+        message: 'Reviewed schema016 to schema031 required',
+      });
+      await settings(null);
       await kaspi(migrated >= 29 ? KASPI_SCHEMA_ROW.checksum : null);
-      await pairing(migrated === 30 ? POS_PAIRING_SCHEMA_ROW.checksum : null);
+      await pairing(migrated >= 30 ? POS_PAIRING_SCHEMA_ROW.checksum : null);
+      await settings(migrated === 31 ? REGISTER_SETTINGS_SCHEMA_ROW.checksum : null);
       assert.deepEqual(await rights(ctx, [runtime.role, worker.role]), original);
 
       // 4. apply: exactly the planned EXECUTE entries, no table, column or schema right.
