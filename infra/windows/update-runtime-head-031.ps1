@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 #Requires -RunAsAdministrator
-<# Switch the native runtimes from the installed schema030 runtime (operator head-030) to the
+<# Switch the native runtimes from the installed schema030 runtime (operator head-030, or a clean
+point install at schema030 by install-point-server.ps1 and install-point-services.ps1) to the
 reviewed runtime with the register settings ("Spravochniki kassy", owner 04.12.2026;
 docs/operations/backoffice-register-settings.md), after the database already holds exactly
 schema031. Default is inspection. No SQL is executed: migration 031, the register settings rights
@@ -91,6 +92,22 @@ function Assert-HeadPredecessor($Completed,[string]$Predecessor) {
  # Operator head-030 writes this record only after runtime, schema and backup checks passed and
  # the candidate started.
  if($null -eq $Completed -or $Completed.sourceCommit -cne $Predecessor -or $Completed.predecessorCommit -cnotmatch '^[a-f0-9]{40}$' -or $Completed.schema -ne 30 -or $Completed.databasePreserved -isnot [bool] -or $Completed.databasePreserved -ne $true -or $Completed.environmentChanged -isnot [bool] -or $Completed.environmentChanged -ne $false){throw 'Completed schema030 runtime of the exact predecessor required.'}
+}
+function Assert-PointInstallPredecessor($Completed,$Services,[string]$Predecessor) {
+ # A clean point install (docs/operations/point-server-install.md, Layout) leaves one record
+ # instead of the ladder chain: completed.json of the core phase (sourceCommit = the installed
+ # runtime, schema) and services.json of the services phase. Its runtime has no predecessor of
+ # its own, so no predecessorCommit, databasePreserved or environmentChanged is asked for.
+ if($null -eq $Completed -or $Completed.sourceCommit -cne $Predecessor -or $Completed.schema -isnot [int] -or $Completed.schema -ne 30){throw 'Completed schema030 point install of the exact predecessor required.'}
+ if($null -eq $Services -or $Services.sourceCommit -cne $Predecessor -or $Services.phase -cne 'services'){throw 'Completed services phase of the point install required.'}
+ foreach($name in @('PickChickDeviceAccessWorker','PickChickMenuSyncWorker','PickChickFulfillmentWorker','PickChickPosSync')){if(@($Services.services) -cnotcontains $name){throw 'Completed services phase of the point install required.'}}
+}
+function Get-PointInstallBinding([string]$Current,$Original,[string]$Name,[string]$PredecessorApp,[string]$NewApp) {
+ # The point install binds every service directly to its own runtime. Where its record keeps the
+ # XML it wrote (original-<i>.xml), the installed XML must still be exactly that text; every
+ # binding must be the predecessor runtime under LocalService with only the path rebound.
+ if($null -ne $Original -and $Current -cne [string]$Original){throw 'Installed XML differs from the point install record.'}
+ return New-RuntimeBinding $Current (Get-TextSha256 $Current) $Name $PredecessorApp $NewApp
 }
 function Assert-HeadRegisterSettingsMode([string]$EnvText,[string]$XmlText,$MachineValue) {
  # The operator never edits the environment. The menu-sync worker reads
@@ -207,27 +224,35 @@ $script:node=Join-Path $program 'Edge\edge-0186902\node\node.exe'
 $script:toolsRoot=Join-Path $data 'EdgeTools\edge-0186902';$script:ownerEnv=Join-Path $toolsRoot 'private\edge-owner.env'
 if($PredecessorCommit -ceq $SourceCommit){throw 'Exact distinct reviewed predecessor required.'}
 $script:oldEdge=Join-Path $program ('Edge\edge-'+$PredecessorCommit.Substring(0,7)+'\app')
-# The predecessor state: the completed run of operator head-030 for the predecessor commit.
-$steps=@(@('runtime-head-030-')|ForEach-Object {Join-Path $data ('EdgeTools\'+$_+$PredecessorCommit.Substring(0,7))}|Where-Object {Test-Path -LiteralPath $_})
+# The predecessor state of the predecessor commit: the completed run of operator head-030 or the
+# clean point install of that runtime (point-server-install.md, Layout). Exactly one of them.
+$steps=@(@('runtime-head-030-','point-install-')|ForEach-Object {Join-Path $data ('EdgeTools\'+$_+$PredecessorCommit.Substring(0,7))}|Where-Object {Test-Path -LiteralPath $_})
 if($steps.Count -ne 1){throw 'Exactly one completed schema030 runtime state of the predecessor required.'}
-$step030=$steps[0]
+$step030=$steps[0];$pointInstall=(Split-Path $step030 -Leaf) -ceq ('point-install-'+$PredecessorCommit.Substring(0,7))
 $newRoot=Join-Path $program ('Edge\edge-'+$SourceCommit.Substring(0,7));$script:newApp=Join-Path $newRoot 'app'
 $stateRoot=Join-Path $data ('EdgeTools\runtime-head-031-'+$SourceCommit.Substring(0,7))
 if((Test-Path $newRoot) -or (Test-Path $stateRoot)){throw 'Existing attempt retained; inspect outcome, no replay.'}
 Assert-ProtectedDirectory $step030
 foreach($p in @($CiProof,$script:ownerEnv)){Assert-UpdateAcl $p}
-# No interrupted predecessor is accepted here: head-030 writes completed.json after its checks.
+# No interrupted predecessor is accepted here: head-030 and the point install write completed.json
+# after their checks.
 $completedPath=Join-Path $step030 'completed.json'
 if(-not(Test-Path -LiteralPath $completedPath)){throw 'Completed schema030 runtime of the exact predecessor required.'}
 Assert-UpdateAcl $completedPath;$previous=Get-Content $completedPath -Raw|ConvertFrom-Json
-Assert-HeadPredecessor $previous $PredecessorCommit
-$originalApp=Join-Path $program ('Edge\edge-'+$previous.predecessorCommit.Substring(0,7)+'\app')
+if($pointInstall){
+ $servicesPath=Join-Path $step030 'services.json';if(-not(Test-Path -LiteralPath $servicesPath)){throw 'Completed services phase of the point install required.'}
+ Assert-UpdateAcl $servicesPath;Assert-PointInstallPredecessor $previous (Get-Content $servicesPath -Raw|ConvertFrom-Json) $PredecessorCommit
+ # The point install has no KitchenLink of the ladder; one that exists is a writer like there.
+ if(-not(Get-Service 'PickChickKitchenLink' -ErrorAction SilentlyContinue)){$script:writers=@($script:writers|Where-Object {$_ -cne 'PickChickKitchenLink'});$script:startOrder=@($script:startOrder|Where-Object {$_ -cne 'PickChickKitchenLink'})}
+}
+else{Assert-HeadPredecessor $previous $PredecessorCommit;$originalApp=Join-Path $program ('Edge\edge-'+$previous.predecessorCommit.Substring(0,7)+'\app')}
 $ci=Get-Content $CiProof -Raw|ConvertFrom-Json;Assert-UnifiedCi $ci $SourceCommit
 $foundation=Get-Content (Join-Path $toolsRoot 'private\foundation-state.json') -Raw|ConvertFrom-Json
 if(!$foundation.complete -or $foundation.branchId -cne $BranchId.ToString() -or $foundation.computerName -ine $env:COMPUTERNAME){throw 'Foreign foundation.'}
 Assert-HeadWritersStopped
 # Same five services and order as operator head-030, which saved the original-<i>.xml of every
-# one of them (bound to its own predecessor runtime) before it bound the schema030 runtime.
+# one of them (bound to its own predecessor runtime) before it bound the schema030 runtime; the
+# point install keeps original-0.xml (Edge) and binds all five to its runtime directly.
 $specs=@(
  @('PickChickEdge','Edge\edge-0186902\PickChickEdge.xml'),
  @('PickChickFulfillmentWorker','FulfillmentWorker\PickChickFulfillmentWorker.xml'),
@@ -239,7 +264,9 @@ $script:bindingCount=$specs.Count
 $bindings=@();$script:preserved=@{};$script:neighbors=@{}
 for($i=0;$i -lt $specs.Count;$i++){$spec=$specs[$i];$path=Join-Path $program $spec[1];Assert-UpdateAcl $path 'ReadAndExecute'
  $text=[IO.File]::ReadAllText($path)
- $original=Join-Path $step030 ('original-'+$i+'.xml');Assert-UpdateAcl $original;$next=Get-HeadBinding $text ([IO.File]::ReadAllText($original)) $spec[0] $script:oldEdge $script:newApp $originalApp
+ $original=Join-Path $step030 ('original-'+$i+'.xml')
+ if($pointInstall){$saved=$null;if($i -eq 0 -or (Test-Path -LiteralPath $original)){Assert-UpdateAcl $original;$saved=[IO.File]::ReadAllText($original)};$next=Get-PointInstallBinding $text $saved $spec[0] $script:oldEdge $script:newApp}
+ else{Assert-UpdateAcl $original;$next=Get-HeadBinding $text ([IO.File]::ReadAllText($original)) $spec[0] $script:oldEdge $script:newApp $originalApp}
  $bindings+=,@($path,$text,$next)
  $s=Get-CimInstance Win32_Service -Filter "Name='$($spec[0])'";if($s.State -cne 'Stopped' -or $s.StartName -ine 'NT AUTHORITY\LocalService' -or $s.PathName.Trim('"') -cne [IO.Path]::ChangeExtension($path,'.exe')){throw 'Service binding changed.'}
  $envFiles=@()
@@ -281,8 +308,8 @@ try{
  Invoke-HeadRuntimeSwitch $bindings $ledger
  Wait-UnifiedReady $script:newApp;Start-Sleep -Seconds 10
  foreach($spec in $specs){$s=Get-CimInstance Win32_Service -Filter "Name='$($spec[0])'";$children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($s.ProcessId)"|Where-Object {$_.Name -ieq 'node.exe' -and $_.CommandLine.Contains($script:newApp)});if($s.State -cne 'Running' -or $children.Count -ne 1){throw 'Candidate service process verification failed.'}}
- if((Get-Service 'PickChickKitchenLink').Status -ne 'Running'){throw 'KitchenLink did not resume.'}
+ if($script:startOrder -ccontains 'PickChickKitchenLink' -and (Get-Service 'PickChickKitchenLink').Status -ne 'Running'){throw 'KitchenLink did not resume.'}
  Assert-RuntimePreserved;Assert-RuntimeLedger (Read-RuntimeLedger).ledger $ledger
- Write-UpdateText (Join-Path $stateRoot 'completed.json') (@{sourceCommit=$SourceCommit;predecessorCommit=$PredecessorCommit;schema=31;completedAt=[DateTime]::UtcNow.ToString('o');environmentChanged=$false;databasePreserved=$true}|ConvertTo-Json)
+ Write-UpdateText (Join-Path $stateRoot 'completed.json') (@{sourceCommit=$SourceCommit;predecessorCommit=$PredecessorCommit;schema=31;completedAt=[DateTime]::UtcNow.ToString('o');environmentChanged=$false;databasePreserved=$true;predecessorKind=$(if($pointInstall){'point-install'}else{'runtime-head-030'})}|ConvertTo-Json)
  Write-Output 'READY: schema031 and the native runtimes on the register settings runtime verified; credentials, terminal links, LAN gateway, optional flags and register settings sync mode unchanged.'
 }finally{$zip.Dispose();$archive.Dispose();if($lease){$lease.Dispose()}}

@@ -41,6 +41,35 @@ Rejects {Get-HeadBinding $after030 $original 'Example' 'C:\edge-030\app' 'C:\edg
 $already=New-RuntimeBinding $after030 (Get-TextSha256 $after030) 'Example' 'C:\edge-030\app' 'C:\edge-new\app'
 Rejects {Get-HeadBinding $already $original 'Example' 'C:\edge-030\app' 'C:\edge-new\app' 'C:\edge-029\app'} 'Already switched binding is not switched again'
 Rejects {Get-HeadBinding $after030 ($original.Replace('LocalService','System')) 'Example' 'C:\edge-030\app' 'C:\edge-new\app' 'C:\edge-029\app'} 'Original under another account refused'
+# Clean point install as predecessor: every service bound to its own runtime, Edge XML kept.
+$point=Xml 'C:\edge-030\app'
+$pointNext=[xml](Get-PointInstallBinding $point $point 'Example' 'C:\edge-030\app' 'C:\edge-new\app')
+Check ($pointNext.service.workingdirectory -ceq 'C:\edge-new\app') 'Point install binding rebound'
+Check ($pointNext.service.arguments -ceq '--env-file="C:\private\worker.env" "C:\edge-new\app\worker.mjs" "C:\private\identity.json"') 'Point install config and identity exact'
+$workerNext=[xml](Get-PointInstallBinding $point $null 'Example' 'C:\edge-030\app' 'C:\edge-new\app')
+Check ($workerNext.service.workingdirectory -ceq 'C:\edge-new\app') 'Worker without a saved XML rebound by its identity checks'
+Rejects {Get-PointInstallBinding ($point.Replace('worker.env','other.env')) $point 'Example' 'C:\edge-030\app' 'C:\edge-new\app'} 'Edge XML changed after the point install refused'
+Rejects {Get-PointInstallBinding $point $point 'Example' 'C:\edge-other\app' 'C:\edge-new\app'} 'Point install of another runtime refused'
+Rejects {Get-PointInstallBinding $point $point 'Other' 'C:\edge-030\app' 'C:\edge-new\app'} 'Wrong service refused on a point install'
+$system=$point.Replace('LocalService','System')
+Rejects {Get-PointInstallBinding $system $null 'Example' 'C:\edge-030\app' 'C:\edge-new\app'} 'Point install service under another account refused'
+$switched=Xml 'C:\edge-new\app'
+Rejects {Get-PointInstallBinding $switched $null 'Example' 'C:\edge-030\app' 'C:\edge-new\app'} 'Already switched point install binding refused'
+$core=[pscustomobject]@{sourceCommit=('a'*40);schema=30;completedAt='2026-12-04T00:00:00Z'}
+$phase=[pscustomobject]@{sourceCommit=('a'*40);phase='services';services=@('PickChickFulfillmentTunnel','PickChickSyncTunnel','PickChickDeviceAccessWorker','PickChickMenuSyncWorker','PickChickFulfillmentWorker','PickChickPosSync')}
+Assert-PointInstallPredecessor $core $phase ('a'*40);Check $true 'Point install record of schema030 accepted without ladder fields'
+$fromJson='{"sourceCommit":"'+('a'*40)+'","schema":30,"completedAt":"2026-12-04T00:00:00Z","phase":"core","runtimeSha256":"'+('b'*64)+'","systemIdentifier":"7400000000000000001"}'|ConvertFrom-Json
+Assert-PointInstallPredecessor $fromJson $phase ('a'*40);Check $true 'The core record as install-point-server.ps1 writes it accepted'
+Rejects {Assert-PointInstallPredecessor $core $phase ('b'*40)} 'Point install of another commit refused'
+Rejects {Assert-PointInstallPredecessor $null $phase ('a'*40)} 'Missing point install record refused'
+Rejects {Assert-PointInstallPredecessor $core $null ('a'*40)} 'Point install without its services phase refused'
+$core.schema=31;Rejects {Assert-PointInstallPredecessor $core $phase ('a'*40)} 'A schema031 point install is not a predecessor';$core.schema=29
+Rejects {Assert-PointInstallPredecessor $core $phase ('a'*40)} 'A schema029 point install refused';$core.schema='30'
+Rejects {Assert-PointInstallPredecessor $core $phase ('a'*40)} 'Schema as text is not proof';$core.schema=30
+$phase.sourceCommit=('b'*40);Rejects {Assert-PointInstallPredecessor $core $phase ('a'*40)} 'Services phase of another commit refused';$phase.sourceCommit=('a'*40)
+$phase.phase='core';Rejects {Assert-PointInstallPredecessor $core $phase ('a'*40)} 'A second core record is not the services phase';$phase.phase='services'
+$phase.services=@('PickChickFulfillmentTunnel','PickChickSyncTunnel','PickChickMenuSyncWorker','PickChickFulfillmentWorker','PickChickPosSync')
+Rejects {Assert-PointInstallPredecessor $core $phase ('a'*40)} 'Services phase without the device access worker refused'
 # Register settings sync mode of the menu-sync worker: absent or auto only, never edited.
 $envText="EDGE_MENU_SYNC_MODE=apply`nEDGE_STATION_PLAN_SYNC_MODE=apply`n"
 $xmlText=Xml 'C:\edge-030\app'
@@ -190,7 +219,12 @@ class RegisterSettingsHeadRuntime031Guards(base.RuntimeGuardTests):
         text = base.SOURCE.read_text(encoding='utf-8')
         self.assertNotIn('Invoke-RuntimeSchema', text)
         self.assertNotIn('upgrade-db.mjs ', text)
-        self.assertIn("@('runtime-head-030-')", text)
+        # Predecessor: head-030 or the clean point install of the same commit, exactly one of them.
+        self.assertIn("@('runtime-head-030-','point-install-')", text)
+        self.assertIn("if($steps.Count -ne 1){throw 'Exactly one completed schema030 runtime state of the predecessor required.'}", text)
+        self.assertIn("if($pointInstall){$saved=$null;if($i -eq 0 -or (Test-Path -LiteralPath $original))", text)
+        self.assertIn("Assert-PointInstallPredecessor $previous (Get-Content $servicesPath -Raw|ConvertFrom-Json) $PredecessorCommit", text)
+        self.assertIn("else{Assert-HeadPredecessor $previous $PredecessorCommit;", text)
         self.assertIn("'EdgeTools\\runtime-head-031-'", text)
         self.assertIn("if($names.Count -ne 31){throw 'Exact schema031 required.'}", text)
         self.assertIn("if($i -lt 30 -and (!$installed", text)
@@ -239,6 +273,29 @@ class RegisterSettingsHeadRuntime031Guards(base.RuntimeGuardTests):
             self.assertIn("$expected[%d].version -cne '%s'" % (row, migration), text)
             self.assertIn("$expected[%d].checksum -cne '%s'" % (row, digest), text)
             self.assertEqual((ledger[row]['version'], ledger[row]['checksum']), (migration, digest))
+
+    def test_point_install_layout_matches_the_installers(self):
+        # The record and service files the clean point install writes, read where it writes them.
+        server = (ROOT / 'infra/windows/install-point-server.ps1').read_text(encoding='utf-8')
+        services = (ROOT / 'infra/windows/install-point-services.ps1').read_text(encoding='utf-8')
+        layout = (ROOT / 'infra/windows/point-services.mjs').read_text(encoding='utf-8')
+        text = base.SOURCE.read_text(encoding='utf-8')
+        self.assertIn("$recordRoot = Join-Path $toolsParent ('point-install-' + $short)", server)
+        self.assertIn("Write-PrivateText (Join-Path $recordRoot 'original-0.xml') $xml", server)
+        self.assertIn("sourceCommit = $SourceCommit; schema = $HeadSchema; completedAt", server)
+        self.assertIn("$FoundationRelease = 'edge-0186902'", server)
+        self.assertIn("$recordRoot = Join-Path $data ('EdgeTools\\point-install-' + $short)", services)
+        self.assertIn("$servicesRecord = Join-Path $recordRoot 'services.json'", services)
+        self.assertIn("sourceCommit = $SourceCommit; phase = 'services'", services)
+        self.assertIn("services = @($written.start_order)", services)
+        for folder, service in (('FulfillmentWorker', 'PickChickFulfillmentWorker'),
+                                ('MenuSyncWorker', 'PickChickMenuSyncWorker'),
+                                ('DeviceAccess', 'PickChickDeviceAccessWorker'),
+                                ('PosSync', 'PickChickPosSync')):
+            self.assertIn(" @('%s','%s\\%s.xml')" % (service, folder, service), text)
+            self.assertIn("'%s'" % service, layout)
+            self.assertIn("win32.join(PROGRAM, '%s')" % folder, layout)
+        self.assertIn(" @('PickChickEdge','Edge\\edge-0186902\\PickChickEdge.xml')", text)
 
     def test_service_lists_match_the_operator(self):
         self.assertEqual(len(LISTS), 2)

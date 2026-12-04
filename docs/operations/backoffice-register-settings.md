@@ -286,7 +286,11 @@ Windows (в этой ветке):
 Пароли, identity и токены в чат не попадают; файлы окружения не открывать и не печатать.
 
 Предусловие: рантайм схемы 030, поставленный `update-runtime-head-030.ps1` (каталог
-`EdgeTools\runtime-head-030-<7 знаков>` с `completed.json`), служба `PickChickMenuSyncWorker` с
+`EdgeTools\runtime-head-030-<7 знаков>` с `completed.json`) или чистой установкой точки на схеме
+030 (`install-point-server.ps1` и `install-point-services.ps1`: каталог
+`EdgeTools\point-install-<7 знаков>` с `completed.json` (`schema` 30), `services.json` и
+`original-0.xml`; [point-server-install.md](point-server-install.md), «Раскладка»). Для коммита
+`-PredecessorCommit` должна быть ровно одна из этих записей. Служба `PickChickMenuSyncWorker` с
 ролью `pickchick_menu_sync` и планами станций (024). В файле окружения воркера меню
 `EDGE_REGISTER_SETTINGS_SYNC_MODE` нет (значит `auto`) или ровно `EDGE_REGISTER_SETTINGS_SYNC_MODE=auto`;
 ни оператор, ни инструмент окружение не меняют. Облако: 092 и права уже стоят, флаг доставки
@@ -338,11 +342,12 @@ Windows (в этой ветке):
 
    Он проверяет: архив (ровно 31 миграция подряд, 001-030 по байтам равны установленным, журнал
    равен первым 31 строкам закреплённого `native-edge-backup-ledger.json`: 030 - `fa68919a…`,
-   031 - `966e7fb5…`), CI точного коммита, `completed.json` предшественника схемы 030, базу ровно
+   031 - `966e7fb5…`), CI точного коммита, запись предшественника схемы 030 (`head-030` или чистая установка), базу ровно
    001-031, кластер и точку, XML пяти служб (каждый - ровно результат `head-030` из его
-   `original-<i>.xml`), `EDGE_REGISTER_SETTINGS_SYNC_MODE` воркера меню (нет или `auto` в его
+   `original-<i>.xml`; после чистой установки - привязка к её рантайму, XML службы Edge равен её
+   `original-0.xml`), `EDGE_REGISTER_SETTINGS_SYNC_MODE` воркера меню (нет или `auto` в его
    файле окружения, нет в XML службы и в окружении машины), остановленные службы, свежую копию
-   `schema031`, закрепления помощников. Сам запускает `PickChickEdge`, `PickChickKitchenLink`,
+   `schema031`, закрепления помощников. Сам запускает `PickChickEdge`, `PickChickKitchenLink` (если служба есть; чистая установка её не ставит),
    три воркера и последним `PickChickPosSync`; состояние - `EdgeTools\runtime-head-031-<7 знаков>`.
 
 6. Запустить `PickChickKitchenLAN` и `PickChickSyncTunnel`, включить задачу копий.

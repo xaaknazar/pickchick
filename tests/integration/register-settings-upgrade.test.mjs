@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createPool } from '@pickchick/database';
+import { loadConfig } from '@pickchick/platform';
 import { registerSettingsReadiness } from '@pickchick/menu-sync';
 import {
   REGISTER_SETTINGS_MIGRATION,
@@ -20,6 +21,11 @@ import {
   assertMenuSyncPrivileges,
   menuSyncWorkerGrants,
 } from '../../infra/windows/menu-sync-worker-grants.mjs';
+import {
+  SERVICE_ROLES,
+  privilegeCatalog,
+  serviceGrantSql,
+} from '../../infra/windows/point-server-install-db.mjs';
 import { withSyncDatabases } from '../helpers/sync.mjs';
 
 const source = fileURLToPath(new URL('../../db/edge/migrations/', import.meta.url));
@@ -230,6 +236,115 @@ test('operator upgrade 030 -> 031: inspect changes nothing, apply adds 031 with 
       { edgeMigrationDirectory: dir },
     );
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// The test monoblock of 04.12.2026 was installed clean at schema030 (install-point-server.ps1 with
+// point-server-install-db.mjs before 031): the installer's roles and grants, not the ladder's. The
+// step must accept that database, and afterwards it must be indistinguishable from a clean 031
+// install. The installer's role names are fixed, so they are created here for the test and
+// dropped again; PostgreSQL 16 here, the installer itself (PostgreSQL 18) in point-server-install.
+test('clean point install at 030 (installer roles and grants): inspect, apply, then equal to a clean 031 install', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pickchick-point-030-'));
+  const roles = ['pickchick_edge_runtime', ...Object.values(SERVICE_ROLES)];
+  let created = false;
+  try {
+    const dir = join(root, 'migrations');
+    await mkdir(dir);
+    for (const name of (await readdir(source)).filter((n) => n.endsWith('.sql') && n < '031'))
+      await copyFile(join(source, name), join(dir, name));
+    const install = async (ctx, head) => {
+      const { pool, schema } = ctx.edge;
+      // The installer's grants as the object owner: runtime first, then the service logins.
+      await applyEdgeRuntimeGrants(pool, 'pickchick_edge_runtime', {
+        schema,
+        fulfillment: true,
+        cloudLink: true,
+      });
+      await pool.query(serviceGrantSql(schema, { head }));
+    };
+    const relationRows = async (client, schema) =>
+      (await privilegeCatalog(client, schema)).filter((row) =>
+        /^(relation|column|function)\|/.test(row),
+      );
+    let applied030;
+    await withSyncDatabases(
+      async (ctx) => {
+        const { admin } = ctx.edge;
+        const present = (
+          await admin.query('SELECT rolname FROM pg_roles WHERE rolname=ANY($1)', [roles])
+        ).rows;
+        assert.deepEqual(present, [], 'installer role names are free in the test cluster');
+        created = true;
+        for (const role of roles)
+          await admin.query(
+            `CREATE ROLE "${role}" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${randomBytes(24).toString('hex')}'`,
+          );
+        await install(ctx, 30);
+        const client = await ctx.edge.pool.connect();
+        try {
+          const options = {
+            appRoot,
+            branchId: ctx.branch,
+            schema: ctx.edge.schema,
+            databaseDefaultsRevoked: false,
+          };
+          // The CLI defaults: pickchick_menu_sync and pickchick_edge_runtime.
+          const inspected = await registerSettingsMigration(client, {
+            ...options,
+            mode: 'inspect',
+          });
+          assert.deepEqual(
+            [inspected.migrations, inspected.applied, inspected.alreadyInstalled],
+            [30, false, false],
+          );
+          assert.equal(inspected.workerRole, 'pickchick_menu_sync');
+          assert.equal(inspected.runtimeRole, 'pickchick_edge_runtime');
+          const applied = await registerSettingsMigration(client, { ...options, mode: 'apply' });
+          assert.deepEqual([applied.migrations, applied.applied], [31, true]);
+          assert.equal(
+            (await registerSettingsMigration(client, { ...options, mode: 'inspect' }))
+              .alreadyInstalled,
+            true,
+          );
+          applied030 = await relationRows(client, ctx.edge.schema);
+        } finally {
+          client.release();
+        }
+      },
+      { edgeMigrationDirectory: dir },
+    );
+    await withSyncDatabases(async (ctx) => {
+      await install(ctx, 31);
+      const client = await ctx.edge.pool.connect();
+      try {
+        // A clean 031 install is already what the step leaves: a verified no-op.
+        const fresh = await registerSettingsMigration(client, {
+          mode: 'inspect',
+          appRoot,
+          branchId: ctx.branch,
+          schema: ctx.edge.schema,
+          databaseDefaultsRevoked: false,
+        });
+        assert.equal(fresh.alreadyInstalled, true);
+        assert.deepEqual(await relationRows(client, ctx.edge.schema), applied030);
+      } finally {
+        client.release();
+      }
+    });
+  } finally {
+    if (created) {
+      const cleanup = createPool(loadConfig('edge').databaseUrl, 1);
+      try {
+        for (const role of roles) {
+          await cleanup.query(`DROP OWNED BY "${role}"`);
+          await cleanup.query(`DROP ROLE "${role}"`);
+        }
+      } finally {
+        await cleanup.end();
+      }
+    }
     await rm(root, { recursive: true, force: true });
   }
 });

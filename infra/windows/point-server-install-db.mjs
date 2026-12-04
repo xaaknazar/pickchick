@@ -37,6 +37,15 @@ export const SERVICE_ROLES = Object.freeze({
 });
 export const BACKUP_ROLE = 'pickchick_edge_backup';
 export const HEAD_MIGRATIONS = 31;
+/**
+ * Schemas an installation may be built at: head, and 030 as the installer before 031 left it (the
+ * test monoblock of 04.12.2026); the guarded 030 -> 031 step is proven against that one.
+ */
+export const INSTALL_HEADS = Object.freeze([30, HEAD_MIGRATIONS]);
+const installHead = (head) => {
+  if (!INSTALL_HEADS.includes(head)) throw new Error('Unsupported installation schema');
+  return head;
+};
 const FOUNDATION_ROLES = ['pickchick_bootstrap', 'pickchick_edge_owner', 'pickchick_edge_runtime'];
 const hex64 = /^[a-f0-9]{64}$/;
 
@@ -55,11 +64,12 @@ export function validateServicePasswords(value) {
 /** Composed SQL for the service logins at head (grant functions of the ladder tools). */
 export function serviceGrantSql(
   schema = 'public',
-  { workerRoles = [SERVICE_ROLES.fulfillment] } = {},
+  { workerRoles = [SERVICE_ROLES.fulfillment], head = HEAD_MIGRATIONS } = {},
 ) {
+  installHead(head);
   const connect = (role) => `GRANT CONNECT ON DATABASE pickchick_edge TO "${role}";`;
   const execute = ({ role, fn }) => `GRANT EXECUTE ON FUNCTION "${schema}".${fn} TO "${role}";`;
-  const plan = functionGrantPlan(HEAD_MIGRATIONS, { workerRoles });
+  const plan = functionGrantPlan(head, { workerRoles });
   return [
     // FulfillmentWorker: transport with remote stops (019) and restore fence (023), KDS read (027),
     // the cashier order report helper (cashier-report-function-grants.mjs).
@@ -83,7 +93,7 @@ export function serviceGrantSql(
     connect(SERVICE_ROLES.menuSync),
     menuSyncWorkerGrants(SERVICE_ROLES.menuSync, schema, {
       stationPlans: true,
-      registerSettings: true,
+      registerSettings: head >= 31,
     }),
   ].join('\n');
 }
@@ -165,8 +175,17 @@ async function createServiceRole(admin, role, password) {
  */
 export async function installPointDatabase(
   Client,
-  { credentials, servicePasswords, pgData, migrationsDir, port = 55433, schema = 'public' },
+  {
+    credentials,
+    servicePasswords,
+    pgData,
+    migrationsDir,
+    port = 55433,
+    schema = 'public',
+    head = HEAD_MIGRATIONS,
+  },
 ) {
+  installHead(head);
   validateCredentials(credentials, credentials?.branchId);
   validateServicePasswords(servicePasswords);
   const base = {
@@ -206,7 +225,7 @@ export async function installPointDatabase(
       )
     ).rows;
     if (
-      ledger.length !== HEAD_MIGRATIONS ||
+      ledger.length !== head ||
       ledger.some((r, i) => !r.version.startsWith(String(i + 1).padStart(3, '0') + '_'))
     )
       throw new Error('Edge migration ledger differs from head');
@@ -234,7 +253,7 @@ export async function installPointDatabase(
     // Grants are issued as the object owner, exactly as the ladder tools run them.
     await owner.query('SET ROLE pickchick_edge_owner');
     await owner.query('BEGIN');
-    await owner.query(serviceGrantSql(schema));
+    await owner.query(serviceGrantSql(schema, { head }));
     await owner.query('COMMIT');
     await owner.query('RESET ROLE');
     await ensureBackupRole(owner, { password: servicePasswords[BACKUP_ROLE] });
@@ -248,7 +267,7 @@ export async function installPointDatabase(
   return {
     installed: true,
     systemIdentifier: foundation.systemIdentifier,
-    migrations: HEAD_MIGRATIONS,
+    migrations: head,
     applied: Array.isArray(applied) ? applied.length : applied,
   };
 }
