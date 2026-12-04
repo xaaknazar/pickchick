@@ -200,6 +200,9 @@ const CUTOVER_EDGE = {
     '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6',
   // POS discounts («Скидки на кассе», owner 04.12.2026): settings schema 2, applied only after 031.
   '032_edge_pos_discounts.sql': '5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830',
+  // «Итоговое изъятие» at cash shift close (backoffice-cash-shifts.md step 3), only after 032.
+  '033_edge_cash_shift_final_withdrawal.sql':
+    '23ba0b51980ba9fbada91b2e9cf33c225ae0f322cfc32525c35f98946c7a005c',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {

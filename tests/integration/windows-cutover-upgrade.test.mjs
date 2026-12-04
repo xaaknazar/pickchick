@@ -50,6 +50,7 @@ import { kaspiPosMigration } from '../../infra/windows/kaspi-pos-upgrade-db.mjs'
 import { posPairingMigration } from '../../infra/windows/pos-pairing-upgrade-db.mjs';
 import { registerSettingsMigration } from '../../infra/windows/register-settings-upgrade-db.mjs';
 import { posDiscountsMigration } from '../../infra/windows/pos-discounts-upgrade-db.mjs';
+import { cashShiftWithdrawalMigration } from '../../infra/windows/cash-shift-withdrawal-upgrade-db.mjs';
 import { menuSyncWorkerGrants } from '../../infra/windows/menu-sync-worker-grants.mjs';
 import {
   KDS_TABLES,
@@ -1462,7 +1463,32 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             tool(registerSettingsMigration, { mode: 'inspect', ...settings }),
             /Expected unchanged schema030 and only reviewed migration031/,
           );
-          // The ledger is the reviewed 001-032 of the repository, byte for byte.
+          // «Итоговое изъятие» (backoffice-cash-shifts.md step 3): the guarded 033 accepts what
+          // the 032 tool left and adds only the runtime's UPDATE on the new column.
+          const withdrawal = {
+            runtimeRole: runtime.role,
+            workerRole: menuSync.role,
+            databaseDefaultsRevoked: false,
+          };
+          assert.equal(
+            (await tool(cashShiftWithdrawalMigration, { mode: 'inspect', ...withdrawal })).applied,
+            false,
+          );
+          assert.equal(
+            (await tool(cashShiftWithdrawalMigration, { mode: 'apply', ...withdrawal })).applied,
+            true,
+          );
+          assert.equal(
+            (await tool(cashShiftWithdrawalMigration, { mode: 'inspect', ...withdrawal }))
+              .alreadyInstalled,
+            true,
+          );
+          // The 032 tool belongs to schema032 and is not run on 033.
+          await assert.rejects(
+            tool(posDiscountsMigration, { mode: 'inspect', ...discounts }),
+            /Expected unchanged schema031 and only reviewed migration032/,
+          );
+          // The ledger is the reviewed 001-033 of the repository, byte for byte.
           const pinned = JSON.parse(
             await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
           );
@@ -1470,9 +1496,10 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             await ledger(pool),
             pinned.map(({ version, checksum }) => ({ version, checksum })),
           );
-          assert.equal(pinned.length, 32);
+          assert.equal(pinned.length, 33);
           assert.equal(pinned[30].version, '031_edge_register_settings.sql');
           assert.equal(pinned[31].version, '032_edge_pos_discounts.sql');
+          assert.equal(pinned[32].version, '033_edge_cash_shift_final_withdrawal.sql');
           // 031 deliberately lets the menu-sync worker reach two 026 relations (payment methods
           // and their audit), so the historical 026 tool, which admits only the runtime and the POS
           // sync worker there, now refuses: it belongs to schema026 and is not run on 031.

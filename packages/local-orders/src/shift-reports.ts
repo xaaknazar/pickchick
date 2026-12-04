@@ -47,7 +47,8 @@ export async function pendingShiftReceipts(
  * (`refunds_minor`), all eight methods in contract order; per channel: the shift's sales, voided
  * ones included (their void is a refund of the shift that made it); receipts of the shift's sales
  * and refunds by state. expected = opening + in - out + cash_sales - cash_refunds;
- * terminal_discrepancy = terminal_reported - (kaspi_terminal sales - refunds).
+ * terminal_discrepancy = terminal_reported - (kaspi_terminal sales - refunds). A closed shift with
+ * a final withdrawal (schema033) adds final_withdrawal_minor and closing_balance_minor last.
  */
 export async function buildShiftReport(
   client: DatabaseClient,
@@ -59,8 +60,9 @@ export async function buildShiftReport(
   const shift = (
     await client.query(
       `SELECT id,terminal_id,state,opened_at,closed_at,opening_cash_minor::text AS opening_cash_minor,
-       counted_cash_minor::text AS counted_cash_minor,discrepancy_minor::text AS discrepancy_minor
-       FROM local_cash_shifts WHERE id=$1 AND branch_id=$2`,
+       counted_cash_minor::text AS counted_cash_minor,discrepancy_minor::text AS discrepancy_minor,
+       to_jsonb(s)->>'final_withdrawal_minor' AS final_withdrawal_minor
+       FROM local_cash_shifts s WHERE id=$1 AND branch_id=$2`,
       [shiftId, branchId],
     )
   ).rows[0];
@@ -169,6 +171,16 @@ export async function buildShiftReport(
     },
     orders,
     report_at: time.toISOString(),
+    // Schema033 «Итоговое изъятие» (read through to_jsonb, so also before 033): only a closed
+    // shift with a withdrawal has the two keys; every other report is exactly as before.
+    ...(shift.final_withdrawal_minor === null || shift.counted_cash_minor === null
+      ? {}
+      : {
+          final_withdrawal_minor: shift.final_withdrawal_minor,
+          closing_balance_minor: (
+            BigInt(shift.counted_cash_minor) - BigInt(shift.final_withdrawal_minor)
+          ).toString(),
+        }),
   });
 }
 

@@ -110,6 +110,12 @@ ADMIN_FILES = (
     # (update-runtime-head-032.ps1 follows); it reads the reviewed ledger next to it and imports
     # menu-sync-worker-grants.mjs only.
     'infra/windows/pos-discounts-upgrade-db.mjs',
+    # «Итоговое изъятие» (edge 033, owner 04.12.2026): the runtime grant of the new column
+    # (imported by edge-runtime-grants.mjs and the upgrade step; no imports) and the guarded edge
+    # 032 -> 033 step for a running point (update-runtime-head-033.ps1 follows); the step reads the
+    # reviewed ledger next to it and imports menu-sync-worker-grants.mjs and the grant module.
+    'infra/windows/cash-shift-withdrawal-grants.mjs',
+    'infra/windows/cash-shift-withdrawal-upgrade-db.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.

@@ -698,6 +698,13 @@ export const PosQuoteRequestSchema = CartSchema.extend({
 export const PosCashShiftCloseSchema = CashShiftCloseSchema.extend({
   terminal_reported_minor: MoneyMinorSchema.optional(),
   approval: PosApprovalProofSchema.optional(),
+  /**
+   * «Итоговое изъятие» (edge schema033, sales shift only): the cash the cashier takes out at
+   * closing, 0..counted_cash_minor (any tiyn amount). What stays is the closing balance, which
+   * the next shift of this desk is offered as its opening cash. Absent: the close is exactly as
+   * before (nothing stored, the Z report unchanged).
+   */
+  final_withdrawal_minor: MoneyMinorSchema.optional(),
 });
 /** GET pos/config: what the POS may offer now. */
 export const PosConfigSchema = z.strictObject({
@@ -726,6 +733,13 @@ export const PosConfigSchema = z.strictObject({
    * as null and keeps its built-in names, reasons and free-text cash movements.
    */
   register_settings: PosRegisterSettingsSchema.nullable(),
+  /**
+   * «Итоговое изъятие» (edge schema033): present only when this edge stores a final withdrawal
+   * at closing, so the POS asks for one only then. The cash left in this desk's drawer by its last
+   * closed shift (its closing balance, else its counted cash), the opening cash the POS offers;
+   * null before the first closed shift. The last key: an edge without 033 answers as before.
+   */
+  last_closing_balance_minor: MoneyMinorSchema.nullable().optional(),
 });
 export type PosConfig = z.infer<typeof PosConfigSchema>;
 /** 201 of POST pos/sales and 200 of POST pos/sales/{orderId}/void. */

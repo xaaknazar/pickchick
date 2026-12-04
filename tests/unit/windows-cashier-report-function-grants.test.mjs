@@ -14,6 +14,7 @@ import {
   POS_PAIRING_SCHEMA_ROW,
   REGISTER_SETTINGS_SCHEMA_ROW,
   POS_DISCOUNTS_SCHEMA_ROW,
+  CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -29,8 +30,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 33, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema032 required/);
+  for (const length of [15, 34, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema033 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -58,6 +59,11 @@ test('functionGrantPlan: report helpers from schema016, sales helpers from schem
   // The reviewed POS discounts 032 only widens a CHECK: the 028 plan again.
   assert.deepEqual(
     functionGrantPlan(32, { workerRoles: [...WORKER_ROLES] }),
+    functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
+  );
+  // The reviewed cash shift withdrawal 033 adds a column and a CHECK only: the 028 plan again.
+  assert.deepEqual(
+    functionGrantPlan(33, { workerRoles: [...WORKER_ROLES] }),
     functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
   );
   assert.deepEqual(WORKER_FUNCTIONS, ['append_cashier_order_report(uuid)']);
@@ -313,4 +319,29 @@ test('the tool grants or revokes EXECUTE on functions only and never prints driv
         return true;
       },
     );
+});
+
+test('033 is accepted only as the reviewed cash shift withdrawal file: one column and one CHECK, no function, no grant', async () => {
+  assert.deepEqual(Object.keys(CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(
+    CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.version,
+    '033_edge_cash_shift_final_withdrawal.sql',
+  );
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('033_')),
+    [CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.version],
+  );
+  const text = await migration(CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.version);
+  assert.equal(
+    createHash('sha256').update(text).digest('hex'),
+    CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.checksum,
+  );
+  const { version, checksum, scope } = ledger[PINNED_MIN + 4];
+  assert.deepEqual({ scope, version, checksum }, CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW);
+  assert.doesNotMatch(text, /FUNCTION|TRIGGER|SECURITY DEFINER|GRANT |REVOKE /);
+  const tables = [...text.matchAll(/ALTER TABLE (\w+)/g)].map(([, t]) => t);
+  assert.deepEqual(tables, ['local_cash_shifts', 'local_cash_shifts']);
 });

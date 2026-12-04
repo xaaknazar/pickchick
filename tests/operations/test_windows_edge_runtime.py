@@ -144,7 +144,10 @@ class WindowsEdgePackageTests(unittest.TestCase):
                  'infra/windows/register-settings-grants.mjs',
                  'infra/windows/menu-sync-worker-grants.mjs',
                  # POS discounts: edge 032 upgrade of a running point.
-                 'infra/windows/pos-discounts-upgrade-db.mjs']
+                 'infra/windows/pos-discounts-upgrade-db.mjs',
+                 # Final withdrawal at cash shift close: edge 033 upgrade and its one grant.
+                 'infra/windows/cash-shift-withdrawal-upgrade-db.mjs',
+                 'infra/windows/cash-shift-withdrawal-grants.mjs']
         # Workspace packages of the runtime closure: the build roots and their dependencies.
         workspace = {}
         for manifest in [*repo.glob('packages/*/package.json'), *repo.glob('services/*/package.json')]:
@@ -197,7 +200,7 @@ class WindowsEdgePackageTests(unittest.TestCase):
         tools = {name: (repo / 'infra/windows' / name).read_text()
                  for name in ('pos-sales-upgrade-db.mjs', 'kds-upgrade-db.mjs', 'kaspi-pos-upgrade-db.mjs',
                               'pos-pairing-upgrade-db.mjs', 'register-settings-upgrade-db.mjs',
-                              'pos-discounts-upgrade-db.mjs')}
+                              'pos-discounts-upgrade-db.mjs', 'cash-shift-withdrawal-upgrade-db.mjs')}
         for tool, constant, migration in (
                 ('pos-sales-upgrade-db.mjs', 'POS_SALES_SHA256', '026_edge_pos_sales.sql'),
                 ('kds-upgrade-db.mjs', 'KDS_SHA256', '027_edge_kds_foundation.sql'),
@@ -210,7 +213,11 @@ class WindowsEdgePackageTests(unittest.TestCase):
                  '031_edge_register_settings.sql'),
                 ('pos-discounts-upgrade-db.mjs', 'REGISTER_SETTINGS_SHA256',
                  '031_edge_register_settings.sql'),
-                ('pos-discounts-upgrade-db.mjs', 'POS_DISCOUNTS_SHA256', '032_edge_pos_discounts.sql')):
+                ('pos-discounts-upgrade-db.mjs', 'POS_DISCOUNTS_SHA256', '032_edge_pos_discounts.sql'),
+                ('cash-shift-withdrawal-upgrade-db.mjs', 'POS_DISCOUNTS_SHA256',
+                 '032_edge_pos_discounts.sql'),
+                ('cash-shift-withdrawal-upgrade-db.mjs', 'CASH_SHIFT_WITHDRAWAL_SHA256',
+                 '033_edge_cash_shift_final_withdrawal.sql')):
             found = re.search(r'export const ' + constant + r" =\s*'([a-f0-9]{64})'", tools[tool])
             self.assertIsNotNone(found, constant)
             self.assertEqual(pinned[migration], found.group(1), migration)

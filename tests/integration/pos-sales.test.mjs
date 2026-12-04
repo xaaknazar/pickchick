@@ -1570,6 +1570,8 @@ test('GET pos/config: 404 on an edge without schema026; fetch record per desk', 
           kaspi_terminal_link: false,
           // Schema031: no register settings version applied yet.
           register_settings: null,
+          // Schema033: no closed shift on this desk yet, nothing to pre-fill.
+          last_closing_balance_minor: null,
         },
       );
       const fetch = async () =>

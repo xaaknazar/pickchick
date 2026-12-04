@@ -35,6 +35,7 @@ import { assertSyncRelationRights } from '../../infra/windows/native-pos-sync-db
 import { assertBackupPrivileges } from '../../infra/windows/edge-backup-setup.mjs';
 import { registerSettingsMigration } from '../../infra/windows/register-settings-upgrade-db.mjs';
 import { posDiscountsMigration } from '../../infra/windows/pos-discounts-upgrade-db.mjs';
+import { cashShiftWithdrawalMigration } from '../../infra/windows/cash-shift-withdrawal-upgrade-db.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const execute = promisify(execFile);
@@ -134,7 +135,7 @@ test(
         migrationsDir: join(repo, 'db/edge/migrations'),
       });
       assert.equal(result.installed, true);
-      assert.equal(result.migrations, 32);
+      assert.equal(result.migrations, 33);
       assert.match(result.systemIdentifier, /^\d{10,20}$/);
       assert.ok(!JSON.stringify(result).includes(credentials.passwords.pickchick_edge_owner));
 
@@ -285,9 +286,10 @@ test(
 // Install 030 the same way, then the guarded 030 -> 031 step with the CLI defaults (menu-sync and
 // runtime roles, PUBLIC database defaults revoked): inspect changes nothing, apply leaves the
 // relation, column and function privileges of a clean 031 install. Then the same for a clean 031
-// install and the guarded 031 -> 032 step (POS discounts). Opt-in like the test above.
+// install and the guarded 031 -> 032 step (POS discounts), and for a clean 032 install and the
+// guarded 032 -> 033 step (final withdrawal). Opt-in like the test above.
 test(
-  'clean point install at 030 (031), then the guarded 030 -> 031 (031 -> 032) step: equal to a clean 031 (032) install',
+  'clean point install at 030 (031, 032), then the guarded 030 -> 031 (031 -> 032, 032 -> 033) step: equal to a clean 031 (032, 033) install',
   { skip: !process.env.PICKCHICK_TEST_PG_BIN, timeout: 300_000 },
   async () => {
     const { Client } = createRequire(join(repo, 'packages/database/package.json'))('pg');
@@ -370,12 +372,15 @@ test(
     };
     const work = await mkdtemp(join(tmpdir(), 'pickchick-point-030-migrations-'));
     const work031 = await mkdtemp(join(tmpdir(), 'pickchick-point-031-migrations-'));
+    const work032 = await mkdtemp(join(tmpdir(), 'pickchick-point-032-migrations-'));
     try {
       const all = join(repo, 'db/edge/migrations');
       for (const name of (await readdir(all)).filter((n) => n.endsWith('.sql') && n < '031'))
         await copyFile(join(all, name), join(work, name));
       for (const name of (await readdir(all)).filter((n) => n.endsWith('.sql') && n < '032'))
         await copyFile(join(all, name), join(work031, name));
+      for (const name of (await readdir(all)).filter((n) => n.endsWith('.sql') && n < '033'))
+        await copyFile(join(all, name), join(work032, name));
       const step = (owner, branchId, mode) =>
         registerSettingsMigration(owner, { mode, appRoot: repo, branchId });
       const upgraded = await cluster(30, work, async (owner, branchId) => {
@@ -411,14 +416,36 @@ test(
         assert.equal((await step032(owner, branchId, 'inspect')).alreadyInstalled, true);
         return relationRows(await privilegeCatalog(owner));
       });
-      const fresh032 = await cluster(32, all, async (owner, branchId) => {
+      const fresh032 = await cluster(32, work032, async (owner, branchId) => {
         assert.equal((await step032(owner, branchId, 'inspect')).alreadyInstalled, true);
         return relationRows(await privilegeCatalog(owner));
       });
       assert.deepEqual(upgraded032, fresh032);
+      // Final withdrawal: a clean 032 install, the guarded 032 -> 033 step, a clean 033 install.
+      // The step adds exactly the runtime's UPDATE on the new column.
+      const step033 = (owner, branchId, mode) =>
+        cashShiftWithdrawalMigration(owner, { mode, appRoot: repo, branchId });
+      const upgraded033 = await cluster(32, work032, async (owner, branchId) => {
+        const before = await privilegeCatalog(owner);
+        const inspected = await step033(owner, branchId, 'inspect');
+        assert.deepEqual(
+          [inspected.migrations, inspected.applied, inspected.alreadyInstalled],
+          [32, false, false],
+        );
+        assert.deepEqual(await privilegeCatalog(owner), before);
+        assert.equal((await step033(owner, branchId, 'apply')).applied, true);
+        assert.equal((await step033(owner, branchId, 'inspect')).alreadyInstalled, true);
+        return relationRows(await privilegeCatalog(owner));
+      });
+      const fresh033 = await cluster(33, all, async (owner, branchId) => {
+        assert.equal((await step033(owner, branchId, 'inspect')).alreadyInstalled, true);
+        return relationRows(await privilegeCatalog(owner));
+      });
+      assert.deepEqual(upgraded033, fresh033);
     } finally {
       await rm(work, { recursive: true, force: true });
       await rm(work031, { recursive: true, force: true });
+      await rm(work032, { recursive: true, force: true });
     }
   },
 );

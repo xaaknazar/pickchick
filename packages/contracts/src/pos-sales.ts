@@ -375,6 +375,15 @@ export const PosShiftReportSchema = z.strictObject({
   fiscal: z.strictObject({ pending: count, recorded: count, not_required: count }),
   orders: z.strictObject({ count, voided_count: count }),
   report_at: datetime,
+  /**
+   * «Итоговое изъятие» (edge schema033, docs/operations/backoffice-cash-shifts.md step 3): the
+   * cash taken out of the drawer at closing (0..counted) and what stays in it for the next shift
+   * of this desk (closing_balance = counted - final_withdrawal). Both keys come together and only
+   * for a closed shift whose cashier gave a withdrawal; a report without them is byte for byte the
+   * report before 033. The last keys, so every earlier byte stays as before.
+   */
+  final_withdrawal_minor: money.optional(),
+  closing_balance_minor: money.optional(),
 });
 
 /** Error codes of the POS sale routes (UI texts are the client lane's; contracts 5.1, 00). */

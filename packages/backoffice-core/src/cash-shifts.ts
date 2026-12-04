@@ -28,8 +28,9 @@ import { cashierReportsReadable, posDayReadable, posStaffNames, posTerminals } f
  * (NO_REVENUE_METHODS). cash_minor is the cash method, cashless_minor every other revenue method.
  * A closed shift is read from its Z (the methods as the cashier closed them); an open one from the
  * cloud 073 projections of its sales and refunds so far (zero without them). The card is the Z:
- * «Наличные в кассе» and the methods and channels; final_withdrawal_minor is null and the closing
- * balance is the counted cash until the cash desk sends its final withdrawal (step 3 of the doc).
+ * «Наличные в кассе» and the methods and channels; final_withdrawal_minor and the closing balance
+ * come from a Z that carries them (edge 033, step 3 of the doc); without them the withdrawal is
+ * null and the closing balance is the counted cash.
  *
  * Without cloud 095 or SELECT on it the list answers coverage.acceptances=false and no shift is
  * accepted; without INSERT (grants `write`) accept_available is false and the command NOT_READY.
@@ -272,7 +273,7 @@ export type CashShiftCard = {
   cash_out_minor: string;
   expected_cash_minor: string;
   counted_cash_minor: string | null;
-  final_withdrawal_minor: null;
+  final_withdrawal_minor: string | null;
   closing_balance_minor: string | null;
   methods: CashShiftMethodRow[];
   channels: { sales_channel: string; total_minor: string; count: number }[];
@@ -321,6 +322,7 @@ export type CashShiftsView = {
 function cardOf(report: Row): CashShiftCard {
   const methods = zMethods(report);
   const counted = text(report['counted_cash_minor']);
+  const withdrawal = text(report['final_withdrawal_minor']);
   const channels = Array.isArray(report['channels']) ? (report['channels'] as Row[]) : [];
   return {
     opening_cash_minor: String(report['opening_cash_minor'] ?? '0'),
@@ -330,9 +332,10 @@ function cardOf(report: Row): CashShiftCard {
     cash_out_minor: String(report['cash_out_minor'] ?? '0'),
     expected_cash_minor: String(report['expected_cash_minor'] ?? '0'),
     counted_cash_minor: counted,
-    // Step 3 of the doc: the cash desk does not send its final withdrawal yet.
-    final_withdrawal_minor: null,
-    closing_balance_minor: counted,
+    // Step 3 of the doc (edge 033): the Z of a point that took a final withdrawal carries it and
+    // the closing balance (the wire model checked both); any other Z: null and the counted cash.
+    final_withdrawal_minor: withdrawal,
+    closing_balance_minor: withdrawal === null ? counted : text(report['closing_balance_minor']),
     methods: SALES_REPORT_METHODS.map((method) => {
       const v = methods.get(method);
       return {

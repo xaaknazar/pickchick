@@ -647,10 +647,12 @@ test('without a version: register_settings null, the six built-in reasons only, 
     });
     const config = await readPosConfig(pool, c.branch, staffAuth(cashier));
     assert.equal(config.register_settings, null);
-    assert.deepEqual(Object.keys(config).slice(-3), [
+    // Schema033 appends the desk's last closing balance after the register settings.
+    assert.deepEqual(Object.keys(config).slice(-4), [
       'desk_number',
       'kaspi_terminal_link',
       'register_settings',
+      'last_closing_balance_minor',
     ]);
     assert.deepEqual(PosConfigSchema.parse(config), config);
   }));
