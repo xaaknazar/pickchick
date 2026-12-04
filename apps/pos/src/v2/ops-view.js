@@ -23,12 +23,13 @@ import { saleErrorMessage } from '../api.js';
 import { kitchenLabel } from '../order-view.js';
 import { METHOD_NAMES } from './sale-view.js';
 
-const time = (value) =>
-  new Date(value).toLocaleTimeString('ru-RU', {
-    timeZone: 'Asia/Almaty',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+const TIME = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Asia/Almaty',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' });
+const time = (value) => TIME.format(new Date(value));
 const tiyn = (digits) => BigInt(digits || '0') * 100n;
 /** "+1 500 ₸", "-10 ₸", "0 ₸": a difference the cashier reads at a glance. */
 const signed = (value) => {
@@ -62,7 +63,7 @@ export const DAY_SUM_NOTE =
  * desk running since the day before showed that day (no orders, zeros everywhere).
  */
 export function ordersDay(offset = 0, now = new Date()) {
-  const day = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' });
+  const day = (d) => DAY.format(d);
   const d = new Date(day(now) + 'T12:00:00+05:00');
   d.setUTCDate(d.getUTCDate() + offset);
   return day(d);

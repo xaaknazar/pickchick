@@ -1,3 +1,4 @@
+const GROUPS = new Intl.NumberFormat('ru-RU');
 export class ReferenceView {
   state = {
     ready: false,
@@ -99,7 +100,7 @@ export class ReferenceView {
     ['0,3 л', 300],
     ['0,5 л', 500],
   ];
-  NUM = (n) => Math.round(n).toLocaleString('ru-RU').replace(/,/g, ' ');
+  NUM = (n) => GROUPS.format(Math.round(n)).replace(/,/g, ' ');
   MONEY = (n) => this.NUM(n) + ' ₸';
   all() {
     return this.COMBOS.concat(this.DUO, this.PARTY, this.DOPS);

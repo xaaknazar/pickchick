@@ -107,19 +107,20 @@ async function supportTap() {
   schedule();
 }
 const reference = new ReferenceView(() => schedule());
-const time = (value) =>
-  new Date(value ?? Date.now()).toLocaleTimeString('ru-RU', {
-    timeZone: 'Asia/Almaty',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-const date = (value) =>
-  new Date(value ?? Date.now()).toLocaleDateString('ru-RU', {
-    timeZone: 'Asia/Almaty',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
+// One formatter each: toLocale*String builds a new one on every call, many times per redraw.
+const TIME = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Asia/Almaty',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const DATE = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Asia/Almaty',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const time = (value) => TIME.format(new Date(value ?? Date.now()));
+const date = (value) => DATE.format(new Date(value ?? Date.now()));
 let lastRender = '',
   successTimer = null,
   wizardDrinks = {},
@@ -1509,7 +1510,7 @@ function dayOrders() {
   const s = reference.state,
     d = daysShown();
   return model.state.orders.filter((o) => {
-    const day = new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' });
+    const day = almatyToday(new Date(o.created_at));
     return (
       (s.dayFilter === 'all' || dayChannel(o).filter === s.dayFilter) &&
       day >= d.from &&

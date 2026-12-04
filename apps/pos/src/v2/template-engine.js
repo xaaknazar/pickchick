@@ -39,7 +39,14 @@ export class TemplateView {
       if (tag === 'sc-for') {
         const list = val(node.getAttribute('list') ?? '', scope);
         return Array.isArray(list)
-          ? list.flatMap((row) => children(node, { ...scope, [node.getAttribute('as')]: row }))
+          ? // The row scope inherits the values instead of copying them: a copy of every value
+            // per row made each redraw of the menu grid slow on the point monoblocks.
+            list.flatMap((row) =>
+              children(
+                node,
+                Object.assign(Object.create(scope), { [node.getAttribute('as')]: row }),
+              ),
+            )
           : [];
       }
       const attrs = {};
