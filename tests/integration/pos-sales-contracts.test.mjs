@@ -283,10 +283,14 @@ test('POS request schemas extend the old ones strictly and reject what contracts
     PosRefundRequestSchema.safeParse({ ...refund, tenders: [tender, tender] }).success,
     false,
   );
+  // Register settings (stage 4): any back-office slug passes the contract; the edge accepts only
+  // a code active in its applied version (built-ins without one).
   assert.equal(
     PosRefundRequestSchema.safeParse({ ...refund, reason_code: 'defect' }).success,
-    false,
+    true,
   );
+  for (const reason_code of ['Defect', 'd', '1defect', 'брак', 'a'.repeat(49)])
+    assert.equal(PosRefundRequestSchema.safeParse({ ...refund, reason_code }).success, false);
   for (const subject of [
     { order_id: id(), amount_minor: '0' },
     { quote_id: id(), amount_minor: '300000' },
@@ -359,6 +363,7 @@ test('responses: config, sale, result, receipts and ShiftReport', () => {
     server_time: time,
     desk_number: null,
     kaspi_terminal_link: false,
+    register_settings: null,
   };
   assert.equal(POS_APPROVAL_TTL_SECONDS, 120);
   assert.deepEqual(PosConfigSchema.parse(config), config);
@@ -370,10 +375,40 @@ test('responses: config, sale, result, receipts and ShiftReport', () => {
   for (const desk of [0, 100, 1.5, '2', undefined])
     assert.equal(PosConfigSchema.safeParse({ ...config, desk_number: desk }).success, false);
   // Schema029 Kaspi Smart POS (ADR-0017): a boolean, always present, after desk_number.
-  assert.deepEqual(Object.keys(PosConfigSchema.parse(config)).slice(-2), [
+  assert.deepEqual(Object.keys(PosConfigSchema.parse(config)).slice(-3), [
     'desk_number',
     'kaspi_terminal_link',
+    'register_settings',
   ]);
+  // Schema031 register settings: null or a PosRegisterSettings, always present, the last key.
+  const registerSettings = {
+    version: 3,
+    // Every method has a name (an exhaustive record); the order lists the visible ones.
+    payment_names: {
+      cash: 'Наличные',
+      kaspi_terminal: 'Kaspi QR',
+      kaspi_manual: 'Kaspi вручную',
+      aggregator_yandex_eda: 'Яндекс Еда',
+      aggregator_glovo: 'Glovo',
+      chocofood: 'ChocoFood',
+      staff_meal: 'Питание сотрудника',
+      marketing: 'Маркетинг',
+    },
+    payment_order: ['kaspi_terminal', 'cash'],
+    removal_reasons: [{ code: 'spilled', name: 'Пролили', writeoff: true }],
+    cash_types: [{ code: 'imprest', name: 'Подотчёт', direction: 'out' }],
+  };
+  assert.deepEqual(
+    PosConfigSchema.parse({ ...config, register_settings: registerSettings }).register_settings,
+    registerSettings,
+  );
+  for (const bad of [
+    undefined,
+    { ...registerSettings, version: 0 },
+    { ...registerSettings, cash_types: [{ code: 'x', name: 'X', direction: 'out' }] },
+    { ...registerSettings, removal_reasons: [{ code: 'spilled', name: 'Пролили' }] },
+  ])
+    assert.equal(PosConfigSchema.safeParse({ ...config, register_settings: bad }).success, false);
   for (const link of [null, 'true', undefined])
     assert.equal(
       PosConfigSchema.safeParse({ ...config, kaspi_terminal_link: link }).success,
@@ -488,7 +523,7 @@ test('payment method policy and Russian error texts follow contracts section 00'
   assert.equal(POS_PAYMENT_METHOD_POLICY.chocofood.confirmation, 'aggregator_attested');
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.chocofood.channels, ['hall']);
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_glovo.channels, ['glovo']);
-  assert.equal(PosErrorCodeSchema.options.length, 18);
+  assert.equal(PosErrorCodeSchema.options.length, 20);
   for (const code of PosErrorCodeSchema.options) {
     const text = posErrorTextRu(code);
     assert.match(text, /[А-Яа-яЁё]/);

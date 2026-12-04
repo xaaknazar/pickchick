@@ -710,11 +710,14 @@ test('GET pos/config: desk_number of the session terminal as the last key, every
             server_time: undefined,
             desk_number: undefined,
             kaspi_terminal_link: false,
+            // Schema031: no register settings applied on this edge.
+            register_settings: null,
           },
         );
         assert.equal(
           text,
-          legacy(body).slice(0, -1) + ',"desk_number":null,"kaspi_terminal_link":false}',
+          legacy(body).slice(0, -1) +
+            ',"desk_number":null,"kaspi_terminal_link":false,"register_settings":null}',
         );
       }
       await setDeskNumber(pool, ctx.branch, {
@@ -733,7 +736,8 @@ test('GET pos/config: desk_number of the session terminal as the last key, every
         assert.equal(body.desk_number, number);
         assert.equal(
           text,
-          legacy(body).slice(0, -1) + `,"desk_number":${number},"kaspi_terminal_link":false}`,
+          legacy(body).slice(0, -1) +
+            `,"desk_number":${number},"kaspi_terminal_link":false,"register_settings":null}`,
         );
         assert.deepEqual(
           { ...body, server_time: undefined, desk_number: undefined },
@@ -743,6 +747,8 @@ test('GET pos/config: desk_number of the session terminal as the last key, every
             server_time: undefined,
             desk_number: undefined,
             kaspi_terminal_link: false,
+            // Schema031: no register settings applied on this edge.
+            register_settings: null,
           },
         );
       }

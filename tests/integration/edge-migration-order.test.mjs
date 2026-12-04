@@ -195,6 +195,9 @@ const CUTOVER_EDGE = {
   '029_edge_kaspi_pos.sql': 'edf0f0cbce196dc6601c5bcb2d9457ac2d43e12a51916d52d5cd6824f5339784',
   // «Подключение кассы» (owner, 02.12.2026): registry mode 'pos', applied only after 029.
   '030_edge_pos_pairing.sql': 'fa68919a50255dfa5aa449401925c1715b4a05c0c85ab5ed35a4bf7c7708e344',
+  // Register settings («Справочники кассы», owner 04.12.2026), applied only after 030.
+  '031_edge_register_settings.sql':
+    '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {

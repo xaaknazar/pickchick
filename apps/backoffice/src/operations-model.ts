@@ -150,6 +150,9 @@ export function commandPermission(command: Data): string {
     case 'store_document_state':
     case 'store_sales_act_post':
       return 'store_docs.write';
+    // «Справочники кассы» (stage 4, 04.12.2026): the whole set as a new version for the cash desk.
+    case 'register_settings_publish':
+      return 'register.settings';
     case 'revoke_device':
       return 'devices.write';
     case 'cancel_order':
@@ -321,6 +324,8 @@ export const RIGHTS_TEXT: Record<string, string> = {
     'Складские документы ведут управляющий, начальник смены и бухгалтер-калькулятор.',
   'store_docs.write_past':
     'Документ с датой до сегодняшнего дня создаёт и меняет только управляющий.',
+  'register.settings':
+    'Справочники кассы меняет управляющий точки. Для вашей роли они только для просмотра.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the
@@ -705,6 +710,7 @@ export class OperationsModel {
       // «Номенклатура и техкарты» (01.12): 'nomenclature' (nomenclature-model.ts).
       // «Меню и блюда» (02.12): 'nomenclature' with menu=dishes (menu-dishes-model.ts).
       // «Склад» (03.12): 'nomenclature' with store=… (store-documents-model.ts).
+      // «Справочники кассы» (04.12): 'nomenclature' with register=settings.
       | 'nomenclature',
     query: Record<string, string> = {},
   ) {
