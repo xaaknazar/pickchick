@@ -149,7 +149,17 @@ export function reportLines(report) {
  * The typed ticket of an X or Z report (contracts section 5.8): main builds the paper from this
  * JSON only, the renderer never sends HTML. Amounts stay strings of tiyn.
  */
-export function reportTicket(report, terminalLabel, printedAt = new Date().toISOString()) {
+/**
+ * Ticket builders name payment methods with `nameOf`: the desk passes its register settings names
+ * (edge 031, paymentName), so the paper says what the screen says; default the built-in names.
+ */
+const builtInName = (code) => METHOD_NAMES[code];
+export function reportTicket(
+  report,
+  terminalLabel,
+  printedAt = new Date().toISOString(),
+  nameOf = builtInName,
+) {
   return {
     kind: report.kind === 'z' ? 'z_report' : 'x_report',
     title:
@@ -160,7 +170,7 @@ export function reportTicket(report, terminalLabel, printedAt = new Date().toISO
     totals: reportRows(report).map(([label, amount_minor]) => ({ label, amount_minor })),
     tenders: report.methods.map((m) => ({
       method: m.method,
-      label: METHOD_NAMES[m.method],
+      label: nameOf(m.method),
       sales_minor: m.sales_minor,
       refunds_minor: m.refunds_minor,
       count: m.count,
@@ -213,7 +223,13 @@ export function receiptOf(order, sale, actor) {
   };
 }
 /** The non-fiscal order ticket of a paid order (section 5.8): number, pickup, lines, payment. */
-export function orderTicket(order, sale, terminalLabel, printedAt = new Date().toISOString()) {
+export function orderTicket(
+  order,
+  sale,
+  terminalLabel,
+  printedAt = new Date().toISOString(),
+  nameOf = builtInName,
+) {
   return {
     kind: 'order',
     title: 'Чек заказа (не фискальный)',
@@ -230,7 +246,7 @@ export function orderTicket(order, sale, terminalLabel, printedAt = new Date().t
     totals: [{ label: 'Итого', amount_minor: sale.total_minor }],
     tenders: sale.tenders.map((t) => ({
       method: t.method,
-      label: METHOD_NAMES[t.method],
+      label: nameOf(t.method),
       amount_minor: t.amount_minor,
     })),
     ...(sale.change_minor && sale.change_minor !== '0' ? { change_minor: sale.change_minor } : {}),
@@ -239,7 +255,13 @@ export function orderTicket(order, sale, terminalLabel, printedAt = new Date().t
   };
 }
 /** The slip of one void or refund of a sale (section 5.8): what went back, by which payment. */
-export function refundTicket(sale, refund, terminalLabel, printedAt = new Date().toISOString()) {
+export function refundTicket(
+  sale,
+  refund,
+  terminalLabel,
+  printedAt = new Date().toISOString(),
+  nameOf = builtInName,
+) {
   const methodOf = (id) => sale.tenders.find((t) => t.tender_id === id)?.method;
   return {
     kind: 'refund',
@@ -253,7 +275,7 @@ export function refundTicket(sale, refund, terminalLabel, printedAt = new Date()
     ],
     tenders: refund.tenders.map((t) => ({
       method: methodOf(t.tender_id),
-      label: METHOD_NAMES[methodOf(t.tender_id)],
+      label: nameOf(methodOf(t.tender_id)),
       amount_minor: t.amount_minor,
     })),
     printed_at: printedAt,
@@ -393,6 +415,8 @@ export class OpsView {
   methodName(code) {
     return paymentName(this.model.state.posConfig, code);
   }
+  /** methodName for the ticket builders (printed tickets use the same names as the screen). */
+  nameOf = (code) => this.methodName(code);
   pickReason(code) {
     const card = this.state.card;
     // The reason name is the preset text; «Другое» (built-in other) asks the cashier to type.
@@ -604,7 +628,9 @@ export class OpsView {
         key: r.refund_id,
         text: `${r.kind === 'void' ? 'Отмена' : 'Возврат'} · ${time(r.created_at)} · ${reasonName(this.model.state.posConfig, r.reason_code)}`,
         sum: '-' + money(r.amount_minor),
-        print: g(() => this.print(refundTicket(sale, r, this.terminalLabel))),
+        print: g(() =>
+          this.print(refundTicket(sale, r, this.terminalLabel, undefined, this.nameOf)),
+        ),
       })),
       opsCardHasRefunds: sale.refunds.length > 0,
       opsCardReceipts: sale.fiscal.map((r) => ({
@@ -954,7 +980,7 @@ export class OpsView {
   async printOrder() {
     const { order, sale } = this.model.state;
     if (!order || !sale || order.order_id !== sale.order_id) return;
-    await this.print(orderTicket(order, sale, this.terminalLabel));
+    await this.print(orderTicket(order, sale, this.terminalLabel, undefined, this.nameOf));
   }
   /**
    * «Чек» of a paid order row (CR client-5): the order card with its Webkassa receipts, and
@@ -1003,7 +1029,9 @@ export class OpsView {
       opsReportLines: reportLines(report).map((text, i) => ({ key: String(i), text })),
       opsReportRevenue: money(reportRevenue(report)),
       opsReportZ: z,
-      opsReportPrint: g(() => this.print(reportTicket(report, this.terminalLabel))),
+      opsReportPrint: g(() =>
+        this.print(reportTicket(report, this.terminalLabel, undefined, this.nameOf)),
+      ),
       opsReportClose: g(() => {
         if (!z) {
           this.setState({ report: null });
