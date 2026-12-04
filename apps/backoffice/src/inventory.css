@@ -422,7 +422,42 @@
   margin-bottom: 12px;
 }
 .nomenclature .store-docs-filters {
-  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+/* The line over the tabs: main store, rules of writeoff, last automatic act (04.12.2026). */
+.store-docs-status {
+  margin: 0 0 -4px;
+}
+.sd-kind {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.nomenclature .sd-kind .op-badge {
+  margin-left: 0;
+}
+
+[data-testid='sd-rules'] .field {
+  margin: 0;
+  min-width: 220px;
+  max-width: 420px;
+}
+[data-testid='sd-rules'] select {
+  width: 100%;
+  min-width: 0;
+}
+.nomenclature .sd-kind .op-badge,
+.op-table td .sd-kind .op-badge {
+  min-width: 0;
+}
+.store-sales-group h3 {
+  margin: 8px 0 4px;
+  font-size: 15px;
+}
+.store-sales-group ul {
+  margin: 0;
+  padding-left: 20px;
 }
 .store-doc-head {
   display: flex;
@@ -461,6 +496,15 @@
 @media (max-width: 640px) {
   .nomenclature .store-docs-filters {
     grid-template-columns: 1fr;
+  }
+  [data-testid='sd-rules'] .field {
+    min-width: 0;
+    max-width: none;
+  }
+  /* The store under its label: the whole card width for «Основной склад (…)». */
+  .bo-cards[data-testid='sd-rules'] td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
   .store-doc-actions {
     justify-content: stretch;

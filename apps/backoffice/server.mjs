@@ -96,7 +96,9 @@ function storeQuery(q) {
   const only = (...allowed) => keys.every((k) => allowed.includes(k));
   if (!STORE_KEYS.every((k) => q.getAll(k).length <= 1)) return false;
   switch (q.get('store')) {
+    // «Склады списания» (04.12, place_rules): the cooking places and their stores, no other key.
     case 'stores':
+    case 'place_rules':
       return only('store');
     case 'balances':
       return (
