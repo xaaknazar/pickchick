@@ -14,8 +14,11 @@ import {
   approverLabel,
   csvTenge,
   money,
+  parseRegisterLabels,
   salesCsv,
   salesCsvText,
+  salesMethodLabel,
+  salesRefundReasonLabel,
   salesReport,
 } from '../../apps/backoffice/dist/sales-report-model.js';
 import {
@@ -293,4 +296,57 @@ test('CSV: every block, approvers, formula-safe free text, Excel quoting', () =>
     salesReport(report({ coverage: { pos: false, cloud: true, pos_received_at: null } }), branch),
   );
   assert.deepEqual(cloudOnly[1], ['Касса', 'данные не поступают']);
+});
+
+test('register_labels (cloud 092): custom payment and removal reason names in screen helpers and CSV', () => {
+  assert.deepEqual(parseRegisterLabels(undefined), { payment_types: {}, removal_reasons: {} });
+  assert.deepEqual(parseRegisterLabels(null), { payment_types: {}, removal_reasons: {} });
+  assert.throws(
+    () =>
+      salesReport(
+        report({ register_labels: { payment_types: { cash: 1 }, removal_reasons: {} } }),
+        branch,
+      ),
+    { message: 'INVALID_RESPONSE' },
+  );
+  const labels = {
+    payment_types: { kaspi_terminal: 'Kaspi QR/Карта', cash: '=SUM(1,2)' },
+    removal_reasons: { prolil_gost: 'Пролил гость' },
+  };
+  assert.equal(salesMethodLabel('kaspi_terminal', labels), 'Kaspi QR/Карта');
+  assert.equal(salesMethodLabel('online', labels), 'Онлайн - приложение и киоск');
+  assert.equal(salesRefundReasonLabel('prolil_gost', labels), 'Пролил гость');
+  assert.equal(salesRefundReasonLabel('quality', labels), 'Качество блюда');
+  const custom = salesReport(
+    report({
+      register_labels: labels,
+      refunds: [
+        {
+          source: 'pos',
+          refund_id: randomUUID(),
+          order_id: randomUUID(),
+          display_number: 4,
+          channel: 'hall_dine_in',
+          revenue_kind: 'revenue',
+          kind: 'refund',
+          amount_minor: '50000',
+          reason_code: 'prolil_gost',
+          reason: 'Кофе на подносе',
+          staff_id: randomUUID(),
+          approved_by_staff_id: 'abcdef01-0000-4000-8000-000000000002',
+          approved_by_actor_id: null,
+          approved_by_name: null,
+          created_at: '2026-11-19T08:00:00.000Z',
+          methods: [{ method: 'kaspi_terminal', amount_minor: '50000' }],
+        },
+      ],
+    }),
+    branch,
+  );
+  const rows = salesCsv(custom);
+  assert.ok(rows.some((row) => row[0] === 'Kaspi QR/Карта'));
+  assert.ok(rows.some((row) => row[0] === "'=SUM(1,2)"));
+  const ref = rows.find((row) => row[2] === '№4');
+  assert.equal(ref[5], 'Пролил гость');
+  assert.equal(ref[8], 'Kaspi QR/Карта 500,00');
 });

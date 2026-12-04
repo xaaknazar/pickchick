@@ -16,7 +16,12 @@ import {
   BackofficeError,
   BackofficeErrorReasonSchema,
   RegisterSettingsRequest,
+  appliedRegisterLabels,
+  mergeRegisterSettingsLabels,
+  posOrderCard,
   pullRegisterSettings,
+  readPosDay,
+  readSalesReport,
   recordRegisterSettingsReceipt,
   registerSettingsStarter,
   removalWritesOff,
@@ -688,4 +693,136 @@ test('акт удаления блюд: only reasons «со списанием»
       reason: 'INVALID_SETTINGS',
     });
     assert.equal(removal(await post()).action, 'unchanged');
+  }));
+
+test('mergeRegisterSettingsLabels: newest applied wins while earlier versions keep historical reasons', () => {
+  const merged = mergeRegisterSettingsLabels([
+    {
+      payment_types: [
+        { code: 'kaspi_terminal', name: 'Kaspi QR' },
+        { code: 'cash', name: ' Наличные ' },
+      ],
+      removal_reasons: [{ code: 'prolil_gost', name: 'Пролил гость' }],
+    },
+    {
+      payment_types: [{ code: 'kaspi_terminal', name: 'Kaspi Smart POS' }],
+      removal_reasons: [{ code: 'quality', name: 'Качество блюда (кухня)' }],
+    },
+  ]);
+  assert.deepEqual(merged, {
+    payment_types: { kaspi_terminal: 'Kaspi Smart POS', cash: 'Наличные' },
+    removal_reasons: { prolil_gost: 'Пролил гость', quality: 'Качество блюда (кухня)' },
+  });
+});
+
+test('sales-report, pos-day and posOrderCard expose applied register_labels and ignore unapplied/rejected versions', () =>
+  withSyncDatabases(async (c) => {
+    const { manager } = await people(c);
+    const { release } = await publishMenuFixture(c);
+    const bo = new Backoffice(c.cloud.pool, true, {
+      rolesEnabled: true,
+      calculatorEnabled: true,
+    });
+    const identity = await provisionDevice(c.cloud.pool, c.device);
+    const auth = { deviceId: identity.device_id, token: identity.token };
+    const d = '2026-11-20';
+    const orderId = await posSale(c, release, {
+      at: at(d, '12:00'),
+      number: 11,
+      lines: [['burger', 1]],
+      voided: at(d, '12:05'),
+    });
+    await voidRow(c, orderId, 'prolil_gost', at(d, '12:05'));
+    const now = new Date(`${d}T18:00:00+05:00`);
+
+    // Before any applied version: empty maps.
+    assert.deepEqual(await appliedRegisterLabels(c.cloud.pool, c.branch), {
+      payment_types: {},
+      removal_reasons: {},
+    });
+
+    // Version 1 published only (not yet applied on edge): still empty.
+    const v1 = clone(registerSettingsStarter());
+    v1.payment_types.find((p) => p.code === 'kaspi_terminal').name = 'Kaspi QR/Карта';
+    v1.payment_types.find((p) => p.code === 'kaspi_terminal').enabled = true;
+    v1.removal_reasons.push({
+      code: 'prolil_gost',
+      name: 'Пролил гость',
+      writeoff: true,
+      active: true,
+      sort: 100,
+    });
+    await bo.command(manager.token, c.branch, request(publish(v1)));
+    assert.deepEqual(await appliedRegisterLabels(c.cloud.pool, c.branch), {
+      payment_types: {},
+      removal_reasons: {},
+    });
+
+    // Edge applies v1: sales-report, pos-day and posOrderCard receive the custom names.
+    const d1 = (await pullRegisterSettings(c.cloud.pool, auth, { active: null })).delivery;
+    await recordRegisterSettingsReceipt(c.cloud.pool, auth, {
+      settings_id: d1.settings.settings_id,
+      branch_id: c.branch,
+      version: 1,
+      checksum: d1.checksum,
+      result: 'applied',
+    });
+    const sales = await readSalesReport(
+      c.cloud.pool,
+      c.branch,
+      { start_date: d, end_date: d },
+      now,
+    );
+    assert.equal(sales.register_labels.payment_types.kaspi_terminal, 'Kaspi QR/Карта');
+    assert.equal(sales.register_labels.removal_reasons.prolil_gost, 'Пролил гость');
+    assert.equal(sales.refunds[0].reason_code, 'prolil_gost');
+
+    const pos = await readPosDay(c.cloud.pool, c.branch, { date: d }, now);
+    assert.equal(pos.register_labels.payment_types.kaspi_terminal, 'Kaspi QR/Карта');
+    assert.equal(pos.register_labels.removal_reasons.prolil_gost, 'Пролил гость');
+
+    const card = await posOrderCard(c.cloud.pool, c.branch, orderId, false);
+    assert.equal(card.pos_register_labels.payment_types.kaspi_terminal, 'Kaspi QR/Карта');
+    assert.equal(card.pos_register_labels.removal_reasons.prolil_gost, 'Пролил гость');
+
+    // Version 2 rejected by edge: its renamed cash method must NOT appear.
+    const v2 = clone(v1);
+    v2.payment_types.find((p) => p.code === 'cash').name = 'Неприменённый нал';
+    await bo.command(manager.token, c.branch, request(publish(v2)));
+    const d2 = (
+      await pullRegisterSettings(c.cloud.pool, auth, {
+        active: { settings_id: d1.settings.settings_id, version: 1 },
+      })
+    ).delivery;
+    await recordRegisterSettingsReceipt(c.cloud.pool, auth, {
+      settings_id: d2.settings.settings_id,
+      branch_id: c.branch,
+      version: 2,
+      checksum: d2.checksum,
+      result: 'rejected',
+      reason: 'INVALID_SETTINGS',
+    });
+    const afterReject = await appliedRegisterLabels(c.cloud.pool, c.branch);
+    assert.equal(afterReject.payment_types.cash, 'Наличные');
+
+    // Version 3 applied: renames kaspi_terminal and hides prolil_gost; historical reason keeps its name.
+    const v3 = clone(v1);
+    v3.payment_types.find((p) => p.code === 'kaspi_terminal').name = 'Kaspi Smart POS';
+    v3.removal_reasons.find((r) => r.code === 'prolil_gost').active = false;
+    await bo.command(manager.token, c.branch, request(publish(v3)));
+    const d3 = (
+      await pullRegisterSettings(c.cloud.pool, auth, {
+        active: { settings_id: d1.settings.settings_id, version: 1 },
+      })
+    ).delivery;
+    await recordRegisterSettingsReceipt(c.cloud.pool, auth, {
+      settings_id: d3.settings.settings_id,
+      branch_id: c.branch,
+      version: 3,
+      checksum: d3.checksum,
+      result: 'applied',
+    });
+    const afterV3 = await appliedRegisterLabels(c.cloud.pool, c.branch);
+    assert.equal(afterV3.payment_types.kaspi_terminal, 'Kaspi Smart POS');
+    assert.equal(afterV3.removal_reasons.prolil_gost, 'Пролил гость');
   }));

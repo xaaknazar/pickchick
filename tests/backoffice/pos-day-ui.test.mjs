@@ -12,10 +12,13 @@ import {
   POS_DAY_RULES,
   SHIFT_STATE_LABELS,
   filterReceipts,
+  methodLabel,
   posDay,
   receiptName,
   receiptsCsv,
+  refundReasonLabel,
   staffLabel,
+  tendersText,
   terminalLabel,
   waitingText,
   webkassaCsv,
@@ -546,4 +549,53 @@ test('phone shift card (review BOUI-R6): one line per paid method, the discrepan
     'Kaspi терминал: разница - нет данных',
   );
   for (const t of [...short.lines.map(methodLineText), short.idle]) assert.doesNotMatch(t, /[—–]/);
+});
+
+test('register_labels (cloud 092): custom payment and removal reason names in pos-day helpers and CSV', () => {
+  assert.throws(
+    () => posDay(day({ register_labels: { payment_types: 'bad', removal_reasons: {} } }), branch),
+    { message: 'INVALID_RESPONSE' },
+  );
+  const labels = {
+    payment_types: { kaspi_terminal: 'Kaspi QR/Карта', cash: '=CMD()' },
+    removal_reasons: { prolil_gost: 'Пролил гость' },
+  };
+  assert.equal(methodLabel('kaspi_terminal', labels), 'Kaspi QR/Карта');
+  assert.equal(refundReasonLabel('prolil_gost', labels), 'Пролил гость');
+  assert.equal(
+    tendersText({ tenders: [{ method: 'kaspi_terminal', amount_minor: '150000' }] }, labels),
+    'Kaspi QR/Карта 1 500 ₸',
+  );
+  const short = methodLines(
+    [
+      { method: 'kaspi_terminal', count: 1, sales_minor: '150000', refunds_minor: '0' },
+      { method: 'marketing', count: 0, sales_minor: '0', refunds_minor: '0' },
+    ],
+    labels,
+  );
+  assert.deepEqual(short.lines.map(methodLineText), ['Kaspi QR/Карта: 1 оплата, 1 500 ₸']);
+  const d = posDay(
+    day({
+      register_labels: labels,
+      sales: [
+        sale(12, desk.one, {
+          tenders: [
+            {
+              tender_id: randomUUID(),
+              method: 'kaspi_terminal',
+              amount_minor: '250000',
+              confirmation: 'cashier_attested',
+              reference: null,
+            },
+          ],
+        }),
+      ],
+    }),
+    branch,
+  );
+  const z = zCsv(d);
+  assert.ok(z[3].includes("'=CMD(): продажи, ₸"));
+  assert.ok(z[3].includes('Kaspi QR/Карта: продажи, ₸'));
+  const receipts = receiptsCsv(d);
+  assert.equal(receipts[4][8], 'Kaspi QR/Карта 2500,00');
 });
