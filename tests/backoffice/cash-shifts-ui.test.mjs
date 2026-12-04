@@ -283,10 +283,11 @@ test('card: «Наличные в кассе» as in iiko, the final withdrawal 
   );
   const withdrawn = m.cashRows({
     ...s,
-    card: { ...s.card, final_withdrawal_minor: '-22477000', closing_balance_minor: '0' },
+    // The Z of edge 033 carries the amount taken as a positive sum, like «Всего изъято».
+    card: { ...s.card, final_withdrawal_minor: '22477000', closing_balance_minor: '0' },
   });
   assert.deepEqual(withdrawn.slice(-2), [
-    { key: 'final', label: 'Итоговое изъятие', value: '-224 770 ₸' },
+    { key: 'final', label: 'Итоговое изъятие', value: '224 770 ₸' },
     { key: 'closing', label: 'Остаток на конец дня', value: '0 ₸', strong: true },
   ]);
   assert.deepEqual(m.cashRows({ ...s, card: null }), []);

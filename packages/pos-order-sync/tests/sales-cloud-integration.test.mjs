@@ -536,6 +536,58 @@ test('a Z report lists every method its shift took or returned money with; the p
   });
 });
 
+test('a Z with the final withdrawal (edge 033) is stored as sent; an inconsistent one is refused; the Z without it stays accepted', async () => {
+  const withWithdrawal = (branch, withdrawal, closing) =>
+    CASH_TERMINAL_VECTORS.map((name) =>
+      vectorEvent(name, branch, (p) => {
+        if (name === 'shift_report_z')
+          Object.assign(p.report, {
+            final_withdrawal_minor: withdrawal,
+            closing_balance_minor: closing,
+          });
+      }),
+    );
+  await withReceiver(async (ctx) => {
+    const events = withWithdrawal(ctx.branch, '800050', '14950');
+    const z = events.at(-1).payload.report;
+    assert.equal(z.counted_cash_minor, '815000');
+    // The receipt carries the hash of exactly the bytes sent, the new keys included.
+    assert.deepEqual(await ctx.send(events), { receipts: receipts(events) });
+    const [row] = (await ctx.cloud.pool.query('SELECT report FROM cloud_pos_shift_reports')).rows;
+    assert.deepEqual(row.report, z);
+    assert.deepEqual(
+      [row.report.final_withdrawal_minor, row.report.closing_balance_minor],
+      ['800050', '14950'],
+    );
+  });
+  await withReceiver(async (ctx) => {
+    const events = withWithdrawal(ctx.branch, '800050', '15000');
+    assert.equal((await ctx.send(events.slice(0, -1))).rejected, undefined);
+    const rejections = [];
+    assert.deepEqual(
+      await receivePosSales(
+        ctx.cloud.pool,
+        authFor(ctx.identity),
+        { events: events.slice(-1) },
+        { onRejected: (rejection) => rejections.push(rejection) },
+      ),
+      { receipts: [], rejected: { event_id: events.at(-1).event_id, code: 'INVALID_EVENT' } },
+    );
+    assert.deepEqual(
+      rejections.map(({ kind, code, reason }) => [kind, code, reason]),
+      // The model check refuses it ('cash' in posSaleEventViolation, sales-model.test.mjs).
+      [['shift_report', 'INVALID_EVENT', 'model']],
+    );
+    assert.equal(await count(ctx.cloud.pool, 'cloud_pos_shift_reports'), 0);
+    // The same shift's Z without the withdrawal (a point before 033) is accepted as is.
+    const plain = vectorEvent('shift_report_z', ctx.branch);
+    assert.deepEqual(await ctx.send([plain]), { receipts: receipts([plain]) });
+    const [row] = (await ctx.cloud.pool.query('SELECT report FROM cloud_pos_shift_reports')).rows;
+    assert.deepEqual(row.report, plain.payload.report);
+    assert.equal('final_withdrawal_minor' in row.report, false);
+  });
+});
+
 test('overlapping deliveries of one batch (a request still running after its timeout, a second worker) store one copy; every answer acknowledges every event', async () => {
   await withReceiver(async (ctx) => {
     const events = stream(ctx.branch).slice(0, 10),

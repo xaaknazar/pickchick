@@ -501,6 +501,56 @@ test('list: desks as in iiko, numbers of the desk, revenue of the Z, the open sh
     }
   }));
 
+test('card: the final withdrawal and the closing balance come from a Z that carries them (edge 033)', () =>
+  withSyncDatabases(async (c) => {
+    const p = await people(c);
+    await seedDay(c);
+    const next = new Date(Date.parse(`${DAY}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const later = randomUUID();
+    // The next shift of desk one starts with the counted cash of shift «one» and ends with the
+    // cashier taking 800050 of the 815000 counted: 14950 stay in the drawer.
+    const z = await zReport(c, {
+      shift: later,
+      terminal: TERMINAL.one,
+      opened: at(next, '09:00:00'),
+      closed: at(next, '22:00:00'),
+      opening: '795000',
+      cash_sales: '20000',
+      cash_refunds: '0',
+      expected: '815000',
+      counted: '815000',
+      withdrawal: '800050',
+      methods: [M('cash', '20000', '0', 1)],
+    });
+    assert.deepEqual(Object.keys(z).slice(-3), [
+      'report_at',
+      'final_withdrawal_minor',
+      'closing_balance_minor',
+    ]);
+    const r = await on(c).ops(p.manager.token, c.branch, 'cash-shifts', { from: DAY, to: next });
+    const shifts = r.desks.find((d) => d.terminal_id === TERMINAL.one).shifts;
+    assert.deepEqual(
+      shifts.map((s) => s.shift_id),
+      [SHIFT.one, later],
+    );
+    const [plain, taken] = shifts;
+    assert.equal(taken.number, 3);
+    assert.deepEqual(
+      [
+        taken.card.opening_cash_minor,
+        taken.card.counted_cash_minor,
+        taken.card.final_withdrawal_minor,
+        taken.card.closing_balance_minor,
+      ],
+      ['795000', '815000', '800050', '14950'],
+    );
+    // A Z without the keys (every point before 033): no withdrawal, the counted cash stays.
+    assert.deepEqual(
+      [plain.card.final_withdrawal_minor, plain.card.closing_balance_minor],
+      [null, '795000'],
+    );
+  }));
+
 test('accept: happy path, idempotent, twice CONFLICT, comment required, roles, audit', () =>
   withSyncDatabases(async (c) => {
     const p = await people(c);
