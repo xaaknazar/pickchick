@@ -12,7 +12,9 @@ import {
   designateBackoffice,
   grantBackoffice,
   mulDivRound,
+  replayItemMovements,
   replayStock,
+  storeGoodsAverageCosts,
 } from '../dist/index.js';
 import { applyIikoExport, prepareIikoExport } from '../../../infra/staging/nomenclature-owner.mjs';
 import { applyStores, planStores } from '../../../infra/staging/store-documents-owner.mjs';
@@ -499,4 +501,272 @@ test('склад: documents, posting, rights, balances and costs on PostgreSQL',
       [c.branch, r1.id],
     );
     assert.equal(audit.rows[0].n, 2);
+  }));
+
+test('replayItemMovements & storeGoodsAverageCosts: opening, transfers, inventory, closing and fallback', () => {
+  const doc = (id, type, at, lines, extra = {}) => ({
+    id,
+    document_type: type,
+    at,
+    created: at,
+    store_id: 'k',
+    store_to_id: null,
+    lines: lines.map((l, i) => ({
+      line_no: i + 1,
+      sum_minor: null,
+      actual_amount: null,
+      direction: null,
+      ...l,
+    })),
+    ...extra,
+  });
+  const docs = [
+    // Before window: 10 kg at 200000 tiyn/kg in kitchen.
+    doc('d0', 'incoming_invoice', 10, [{ item_id: 'f', amount: q(10), sum_minor: 2000000n }]),
+    // Inside window [20, 60]:
+    doc('d1', 'incoming_invoice', 20, [{ item_id: 'f', amount: q(10), sum_minor: 3000000n }]),
+    // Average now 250000 tiyn/kg; transfer 4 kg kitchen -> bar.
+    doc('d2', 'internal_transfer', 30, [{ item_id: 'f', amount: q(4) }], { store_to_id: 'b' }),
+    // Sales act consumes 6 kg from kitchen (1500000).
+    doc('d3', 'sales', 40, [{ item_id: 'f', amount: q(6) }]),
+    // Inventory in kitchen counts exact book amount 10 kg (diff = 0 -> direction 'none').
+    doc('d4', 'inventory', 50, [{ item_id: 'f', amount: 0n, actual_amount: q(10) }]),
+    // Inventory in bar counts 3 kg against book 4 kg (shortage 1 kg = -250000).
+    doc('d5', 'inventory', 60, [{ item_id: 'f', amount: 0n, actual_amount: q(3) }], {
+      store_id: 'b',
+    }),
+    // After window: ignored.
+    doc('d6', 'writeoff', 70, [{ item_id: 'f', amount: q(5) }]),
+  ];
+  const kitchen = replayItemMovements(docs, {
+    item_id: 'f',
+    store_id: 'k',
+    fromMs: 20,
+    toMs: 60,
+  });
+  assert.deepEqual(kitchen.opening, { qty: q(10), value: 2000000n, avg_cost_minor: 200000n });
+  assert.deepEqual(kitchen.closing, { qty: q(10), value: 2500000n, avg_cost_minor: 250000n });
+  assert.equal(
+    kitchen.opening.qty + kitchen.totals.in_qty - kitchen.totals.out_qty,
+    kitchen.closing.qty,
+  );
+  assert.deepEqual(
+    kitchen.rows.map((r) => [r.document_id, r.direction, r.qty_delta, r.sum_delta_minor]),
+    [
+      ['d1', 'in', q(10), 3000000n],
+      ['d2', 'out', -q(4), -1000000n],
+      ['d3', 'out', -q(6), -1500000n],
+      ['d4', 'none', 0n, 0n],
+    ],
+  );
+  const allStores = replayItemMovements(docs, { item_id: 'f', fromMs: 20, toMs: 60 });
+  assert.deepEqual(allStores.opening, { qty: q(10), value: 2000000n, avg_cost_minor: 200000n });
+  assert.deepEqual(allStores.closing, { qty: q(13), value: 3250000n, avg_cost_minor: 250000n });
+  assert.equal(allStores.rows.length, 6); // d1, d2(out), d2(in), d3, d4, d5
+  assert.equal(
+    allStores.opening.qty + allStores.totals.in_qty - allStores.totals.out_qty,
+    allStores.closing.qty,
+  );
+
+  // storeGoodsAverageCosts: positive weighted average across stores + last-average fallback.
+  const { positions } = replayStock([
+    doc('p1', 'incoming_invoice', 1, [{ item_id: 'a', amount: q(2), sum_minor: 200000n }]),
+    doc('p2', 'incoming_invoice', 2, [{ item_id: 'a', amount: q(2), sum_minor: 400000n }], {
+      store_id: 'b',
+    }),
+    doc('p3', 'incoming_invoice', 3, [{ item_id: 'gone', amount: q(1), sum_minor: 50000n }]),
+    doc('p4', 'writeoff', 4, [{ item_id: 'gone', amount: q(2) }]),
+    doc('p5', 'writeoff', 5, [{ item_id: 'never', amount: q(1) }]),
+  ]);
+  const costs = storeGoodsAverageCosts(positions, 'k');
+  assert.equal(costs.get('a'), 150000n * 1_000_000n);
+  assert.equal(costs.get('gone'), 50000n * 1_000_000n);
+  assert.equal(costs.has('never'), false);
+});
+
+test('ops/nomenclature?store=movements on PostgreSQL: opening, period rows, store filter, errors', () =>
+  withSyncDatabases(async (c) => {
+    const input = syntheticIikoExport();
+    input.stores.push({
+      iikoUuid: BAR,
+      parentId: DEPARTMENT,
+      type: 'STORAGE',
+      name: 'Синтетический бар',
+      code: null,
+      deleted: false,
+    });
+    await inTransaction(c, (client) =>
+      applyIikoExport(client, c.org, prepareIikoExport(input), {
+        sha256: createHash('sha256').update(JSON.stringify(input)).digest('hex'),
+      }),
+    );
+    await inTransaction(c, (client) => applyStores(client, c.branch, KITCHEN));
+    const manager = await person(c, 'Синтетический управляющий', 'manager');
+    const bo = new Backoffice(c.cloud.pool, true, CALC);
+    const req = (command) => ({
+      request_id: randomUUID(),
+      reason: 'Синтетическое движение товара',
+      command,
+    });
+    const postDoc = (patch) =>
+      bo.command(
+        manager.token,
+        c.branch,
+        req({
+          type: 'store_document_save',
+          id: randomUUID(),
+          expected_revision: 0,
+          document_type: 'incoming_invoice',
+          date_at: '2026-11-10T10:00',
+          store_id: KITCHEN,
+          store_to_id: null,
+          counteragent: 'Поставщик',
+          account: '',
+          comment: '',
+          lines: [
+            {
+              item_id: I.fillet,
+              amount: '10',
+              sum_minor: 2000000,
+              actual_amount: null,
+              direction: null,
+            },
+          ],
+          post: true,
+          ...patch,
+        }),
+      );
+    // Opening balance on Nov 10: 10 kg at 200000 tiyn/kg.
+    await postDoc({ date_at: '2026-11-10T10:00' });
+    // Nov 11: +10 kg at 300000 tiyn/kg (avg becomes 250000), transfer 4 kg kitchen -> bar, writeoff 2 kg kitchen.
+    await postDoc({
+      date_at: '2026-11-11T09:00',
+      lines: [
+        {
+          item_id: I.fillet,
+          amount: '10',
+          sum_minor: 3000000,
+          actual_amount: null,
+          direction: null,
+        },
+      ],
+    });
+    await postDoc({
+      document_type: 'internal_transfer',
+      date_at: '2026-11-11T12:00',
+      store_id: KITCHEN,
+      store_to_id: BAR,
+      counteragent: '',
+      lines: [
+        { item_id: I.fillet, amount: '4', sum_minor: null, actual_amount: null, direction: null },
+      ],
+    });
+    await postDoc({
+      document_type: 'writeoff',
+      date_at: '2026-11-12T15:00',
+      store_id: KITCHEN,
+      account: 'spoilage',
+      counteragent: '',
+      lines: [
+        { item_id: I.fillet, amount: '2', sum_minor: null, actual_amount: null, direction: null },
+      ],
+    });
+    // Nov 14: outside [Nov 11, Nov 12].
+    await postDoc({
+      document_type: 'writeoff',
+      date_at: '2026-11-14T10:00',
+      store_id: KITCHEN,
+      account: 'spoilage',
+      counteragent: '',
+      lines: [
+        { item_id: I.fillet, amount: '1', sum_minor: null, actual_amount: null, direction: null },
+      ],
+    });
+
+    const kitchenMov = await bo.ops(manager.token, c.branch, 'nomenclature', {
+      store: 'movements',
+      item_id: I.fillet,
+      from: '2026-11-11',
+      to: '2026-11-12',
+      store_id: KITCHEN,
+    });
+    assert.equal(kitchenMov.item.id, I.fillet);
+    assert.deepEqual(kitchenMov.opening, {
+      amount: '10',
+      sum_minor: '2000000',
+      avg_cost_minor: '200000',
+    });
+    assert.deepEqual(kitchenMov.closing, {
+      amount: '14',
+      sum_minor: '3500000',
+      avg_cost_minor: '250000',
+    });
+    assert.deepEqual(kitchenMov.totals, {
+      in_amount: '10',
+      in_sum_minor: '3000000',
+      out_amount: '6',
+      out_sum_minor: '1500000',
+    });
+    assert.deepEqual(
+      kitchenMov.movements.map((m) => [
+        m.document_type,
+        m.direction,
+        m.qty_delta,
+        m.sum_delta_minor,
+        m.balance_after_amount,
+      ]),
+      [
+        ['incoming_invoice', 'in', '10', '3000000', '20'],
+        ['internal_transfer', 'out', '-4', '-1000000', '16'],
+        ['writeoff', 'out', '-2', '-500000', '14'],
+      ],
+    );
+
+    const allMov = await bo.ops(manager.token, c.branch, 'nomenclature', {
+      store: 'movements',
+      item_id: I.fillet,
+      from: '2026-11-11',
+      to: '2026-11-12',
+    });
+    assert.equal(allMov.closing.amount, '18');
+    assert.equal(allMov.movements.length, 4);
+
+    // Validation & not-found errors.
+    await assert.rejects(
+      bo.ops(manager.token, c.branch, 'nomenclature', {
+        store: 'movements',
+        item_id: I.fillet,
+        from: '2026-11-12',
+        to: '2026-11-11',
+      }),
+      refused('INVALID_REQUEST'),
+    );
+    await assert.rejects(
+      bo.ops(manager.token, c.branch, 'nomenclature', {
+        store: 'movements',
+        item_id: I.fillet,
+        from: '2026-01-01',
+        to: '2026-12-31',
+      }),
+      refused('INVALID_REQUEST'),
+    );
+    await assert.rejects(
+      bo.ops(manager.token, c.branch, 'nomenclature', {
+        store: 'movements',
+        item_id: '00000000-0000-4000-8000-000000000999',
+        from: '2026-11-11',
+        to: '2026-11-12',
+      }),
+      refused('NOT_FOUND'),
+    );
+    await assert.rejects(
+      bo.ops(manager.token, c.branch, 'nomenclature', {
+        store: 'movements',
+        item_id: I.fillet,
+        from: '2026-11-11',
+        to: '2026-11-12',
+        store_id: '00000000-0000-4000-8000-000000000999',
+      }),
+      refused('NOT_FOUND'),
+    );
   }));

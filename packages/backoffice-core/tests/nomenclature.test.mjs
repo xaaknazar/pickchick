@@ -2,7 +2,7 @@
 // the owner tool and GET .../ops/nomenclature. Synthetic data only (nomenclature-fixture.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { withSyncDatabases } from '../../../tests/helpers/sync.mjs';
 import { provisionCatalogManager } from '../../catalog-admin/dist/index.js';
 import {
@@ -25,6 +25,7 @@ import {
   prepareIikoExport,
   tiyn,
 } from '../../../infra/staging/nomenclature-owner.mjs';
+import { applyStores } from '../../../infra/staging/store-documents-owner.mjs';
 import {
   BACKOFFICE_NOMENCLATURE_RELATIONS,
   backofficeNomenclatureGrants,
@@ -409,4 +410,63 @@ test('ops/nomenclature: the list and the card with the cost of the day, for mone
       }),
       (e) => e instanceof BackofficeError && e.code === 'NOT_FOUND',
     );
+  }));
+
+test('ops/nomenclature: live 090 warehouse average cost overrides iiko price on and after invoice date', () =>
+  withSyncDatabases(async (c) => {
+    const manager = await person(c, 'Синтетический управляющий', 'manager');
+    await load(c);
+    const KITCHEN = '00000000-0000-4000-8000-0000000000f1';
+    const client = await c.cloud.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await applyStores(client, c.branch, KITCHEN);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+    const bo = new Backoffice(c.cloud.pool, true, CALC);
+    // Post an incoming invoice on 2026-12-01 buying fillet at 3000 ₸/kg (vs iiko 2000 ₸/kg).
+    await bo.command(manager.token, c.branch, {
+      request_id: randomUUID(),
+      reason: 'Синтетический приход для себестоимости',
+      command: {
+        type: 'store_document_save',
+        id: randomUUID(),
+        expected_revision: 0,
+        document_type: 'incoming_invoice',
+        date_at: '2026-12-01T10:00',
+        store_id: KITCHEN,
+        store_to_id: null,
+        counteragent: 'Поставщик',
+        account: '',
+        comment: '',
+        lines: [
+          {
+            item_id: I.fillet,
+            amount: '10',
+            sum_minor: 3000000,
+            actual_amount: null,
+            direction: null,
+          },
+        ],
+        post: true,
+      },
+    });
+    const onDay = await bo.ops(manager.token, c.branch, 'nomenclature', { date: '2026-12-01' });
+    const get = (res, key) => res.items.find((i) => i.id === I[key]);
+    assert.equal(get(onDay, 'fillet').cost_minor, '300000');
+    assert.equal(get(onDay, 'fillet').iiko_cost_minor, '200000');
+    assert.equal(get(onDay, 'fillet').cost_source, 'price');
+    assert.equal(get(onDay, 'marinated').cost_minor, '300100');
+    assert.equal(get(onDay, 'fried').cost_minor, '37362');
+    assert.equal(get(onDay, 'burger').cost_minor, '42362');
+    assert.equal(get(onDay, 'glovo').cost_minor, '47362');
+    assert.equal(get(onDay, 'vacuum').cost_minor, '300000');
+    // Before the invoice date, fillet still falls back to iiko's exported price.
+    const dayBefore = await bo.ops(manager.token, c.branch, 'nomenclature', { date: '2026-11-30' });
+    assert.equal(get(dayBefore, 'fillet').cost_minor, '200000');
   }));

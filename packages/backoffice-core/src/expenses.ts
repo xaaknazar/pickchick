@@ -22,6 +22,7 @@ import {
   type EntryFact,
   type RevenueFact,
 } from './expenses-report.js';
+import { readStoreSalesCogsByDay, storeCogsReadable } from './store-costing.js';
 
 /**
  * «Расходы» of the back office (owner request 11.11.2026; docs/operations/backoffice-expenses.md).
@@ -1137,7 +1138,9 @@ const POS_TABLES = [
 const CLOUD_TABLES = ['commerce_orders', 'commerce_captures', 'commerce_refund_effects'];
 const COGS_TABLES = ['bo_stock_documents', 'bo_stock_movements'];
 const posReadable = (db: Db) => readable(db, POS_TABLES);
-const cogsReadable = (db: Db) => readable(db, COGS_TABLES);
+const legacyCogsReadable = (db: Db) => readable(db, COGS_TABLES);
+const cogsReadable = async (db: Db) =>
+  (await storeCogsReadable(db)) || (await legacyCogsReadable(db));
 
 /**
  * Revenue by branch, Almaty day and type: cashier tenders of revenue sales by their business day,
@@ -1204,34 +1207,45 @@ const addDay = (day: string) =>
   new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
 
 /**
- * Cost of what was sold by the technological cards: the stock value of the automatic consumption
- * documents (cloud075, one per sold order), by the Almaty day the document was made, minus their
- * storno. Null when the stock tables are not readable; an empty map when nothing was consumed.
+ * Cost of what was sold by the technological cards: prefers posted 090/091 automatic realization
+ * acts (`bo_store_documents`, `document_type='sales'`, valued via `replayStock`), falling back
+ * per branch/day to legacy 075 consumption documents (`bo_stock_documents`, minus storno) when
+ * no 090 realization act exists for that day. Null when neither stock schema is readable.
  */
 export async function cogsByDay(db: Db, branches: string[], start: string, end: string) {
-  if (!(await cogsReadable(db))) return null;
+  const hasStore = await storeCogsReadable(db);
+  const hasLegacy = await legacyCogsReadable(db);
+  if (!hasStore && !hasLegacy) return null;
   const out = new Map<string, Map<string, bigint>>();
   if (!branches.length) return out;
-  const reversals = (
-    await db.query<{ ok: boolean }>(
-      "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='bo_stock_documents' AND column_name='reverses_document_id' AND table_schema=ANY(current_schemas(false))) ok",
-    )
-  ).rows[0]?.ok;
-  const sql = `SELECT d.branch_id,(d.created_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,sum(-m.value_delta_minor)::text amount
-    FROM bo_stock_documents d JOIN bo_stock_movements m ON m.document_id=d.id AND m.branch_id=d.branch_id
-    WHERE d.branch_id=ANY($1::uuid[]) AND d.created_at>=$2 AND d.created_at<$3 AND (d.kind='consumption'
-    ${reversals ? "OR (d.kind='reversal' AND EXISTS(SELECT 1 FROM bo_stock_documents x WHERE x.id=d.reverses_document_id AND x.branch_id=d.branch_id AND x.kind='consumption'))" : ''})
-    GROUP BY 1,2`;
-  for (const r of (
-    await db.query<{ branch_id: string; day: string; amount: string }>(sql, [
-      branches,
-      start + 'T00:00:00+05:00',
-      addDay(end) + 'T00:00:00+05:00',
-    ])
-  ).rows) {
-    let days = out.get(r.branch_id);
-    if (!days) out.set(r.branch_id, (days = new Map()));
-    days.set(r.day, big(r.amount));
+  const storeDays = hasStore
+    ? await readStoreSalesCogsByDay(db, branches, start, end)
+    : new Map<string, Map<string, bigint>>();
+  for (const [branchId, days] of storeDays) {
+    out.set(branchId, new Map(days));
+  }
+  if (hasLegacy) {
+    const reversals = (
+      await db.query<{ ok: boolean }>(
+        "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='bo_stock_documents' AND column_name='reverses_document_id' AND table_schema=ANY(current_schemas(false))) ok",
+      )
+    ).rows[0]?.ok;
+    const sql = `SELECT d.branch_id,(d.created_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,sum(-m.value_delta_minor)::text amount
+      FROM bo_stock_documents d JOIN bo_stock_movements m ON m.document_id=d.id AND m.branch_id=d.branch_id
+      WHERE d.branch_id=ANY($1::uuid[]) AND d.created_at>=$2 AND d.created_at<$3 AND (d.kind='consumption'
+      ${reversals ? "OR (d.kind='reversal' AND EXISTS(SELECT 1 FROM bo_stock_documents x WHERE x.id=d.reverses_document_id AND x.branch_id=d.branch_id AND x.kind='consumption'))" : ''})
+      GROUP BY 1,2`;
+    for (const r of (
+      await db.query<{ branch_id: string; day: string; amount: string }>(sql, [
+        branches,
+        start + 'T00:00:00+05:00',
+        addDay(end) + 'T00:00:00+05:00',
+      ])
+    ).rows) {
+      let days = out.get(r.branch_id);
+      if (!days) out.set(r.branch_id, (days = new Map()));
+      if (!days.has(r.day)) days.set(r.day, big(r.amount));
+    }
   }
   return out;
 }
@@ -1241,7 +1255,7 @@ export async function cogsByDay(db: Db, branches: string[], start: string, end: 
  * the cards, the cost of an order shared among its lines by their amounts. Empty without data.
  */
 export async function dishFoodcost(db: Db, branches: string[], start: string, end: string) {
-  if (!branches.length || !(await posReadable(db)) || !(await cogsReadable(db))) return [];
+  if (!branches.length || !(await posReadable(db)) || !(await legacyCogsReadable(db))) return [];
   const has = (
     await db.query<{ ok: boolean }>(
       "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='bo_stock_documents' AND column_name='source_ref' AND table_schema=ANY(current_schemas(false))) ok",
