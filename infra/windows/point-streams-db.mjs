@@ -200,11 +200,22 @@ export async function provisionPointFulfillment(pool, scope, { db, fulfillment }
       routing,
     });
     const kds = await fulfillment.provisionKdsStations(client, scope.branchId);
+    // Menu and kitchen are ready: the point takes orders (04.12.2026 monoblock: a fresh server kept
+    // the 001 default «closed», every sale BRANCH_UNAVAILABLE, and the register has no switch).
+    // Only a branch nobody ever switched (version 1); the old installer's local service did the same.
+    const opened = (
+      await client.query(
+        `UPDATE branch_config SET ordering_enabled=true,ordering_version=ordering_version+1
+         WHERE id=$1 AND NOT ordering_enabled AND ordering_version=1 RETURNING id`,
+        [scope.branchId],
+      )
+    ).rows.length;
     return {
       state: 'provisioned',
       created: true,
       routes: routing.routes.length,
       kds_stations: kds.stations.length,
+      ordering: opened ? 'opened' : 'kept',
     };
   });
 }

@@ -120,6 +120,17 @@ test('kitchen: waits for the first menu, then stations, routing and KDS; menu sy
     assert.equal(done.created, true);
     assert.equal(done.kds_stations, 6);
     assert.ok(done.routes >= first.items.length);
+    // The fresh point takes orders once its kitchen exists (no register switch is needed).
+    assert.equal(done.ordering, 'opened');
+    assert.deepEqual(
+      (
+        await c.edge.pool.query(
+          'SELECT ordering_enabled,ordering_version FROM branch_config WHERE id=$1',
+          [c.branch],
+        )
+      ).rows[0],
+      { ordering_enabled: true, ordering_version: 2 },
+    );
     const config = (
       await c.edge.pool.query(
         'SELECT organization_id,device_id,cloud_producer_id,active_routing_version FROM fulfillment_config WHERE branch_id=$1',
