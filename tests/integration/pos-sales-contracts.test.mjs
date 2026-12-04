@@ -283,10 +283,18 @@ test('POS request schemas extend the old ones strictly and reject what contracts
     PosRefundRequestSchema.safeParse({ ...refund, tenders: [tender, tender] }).success,
     false,
   );
+  // «Справочники кассы» (04.12): a custom slug of the back office is a reason code, anything
+  // outside the mask is not.
   assert.equal(
     PosRefundRequestSchema.safeParse({ ...refund, reason_code: 'defect' }).success,
-    false,
+    true,
   );
+  for (const reason_code of ['Defect', 'd', '1defect', 'брак'])
+    assert.equal(
+      PosRefundRequestSchema.safeParse({ ...refund, reason_code }).success,
+      false,
+      reason_code,
+    );
   for (const subject of [
     { order_id: id(), amount_minor: '0' },
     { quote_id: id(), amount_minor: '300000' },
