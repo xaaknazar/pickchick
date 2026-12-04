@@ -762,6 +762,48 @@
                       "yandex_eda",
                       "glovo"
                     ]
+                  },
+                  "discounts": {
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "discount_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount_minor": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{0,14}00$"
+                        }
+                      },
+                      "required": [
+                        "discount_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "approval": {
+                    "type": "object",
+                    "properties": {
+                      "approval_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "token": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "approval_id",
+                      "token"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2117,6 +2159,184 @@
                                 ],
                                 "additionalProperties": false
                               }
+                            },
+                            "discounts": {
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "percent_bp": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "value_minor": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^[1-9][0-9]{0,14}00$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "min_order_minor": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^[1-9][0-9]{0,14}00$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "partial": {
+                                    "type": "boolean"
+                                  },
+                                  "channels": {
+                                    "minItems": 1,
+                                    "maxItems": 3,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "hall",
+                                        "yandex_eda",
+                                        "glovo"
+                                      ]
+                                    }
+                                  },
+                                  "schedule": {
+                                    "type": "object",
+                                    "properties": {
+                                      "start_at": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "end_at": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "weekdays": {
+                                        "minItems": 1,
+                                        "maxItems": 7,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 7
+                                        }
+                                      },
+                                      "hours": {
+                                        "maxItems": 4,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "from": {
+                                              "type": "string",
+                                              "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+                                            },
+                                            "to": {
+                                              "type": "string",
+                                              "pattern": "^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+                                            }
+                                          },
+                                          "required": [
+                                            "from",
+                                            "to"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "start_at",
+                                      "end_at",
+                                      "weekdays",
+                                      "hours"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "requires_manager_pin": {
+                                    "type": "boolean"
+                                  },
+                                  "combinable": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "percent_bp",
+                                  "value_minor",
+                                  "min_order_minor",
+                                  "partial",
+                                  "channels",
+                                  "schedule",
+                                  "requires_manager_pin",
+                                  "combinable"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -2652,6 +2872,10 @@
                                   "total_minor": {
                                     "type": "string",
                                     "pattern": "^(0|[1-9]\\d{0,18})$"
+                                  },
+                                  "discount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
                                   }
                                 },
                                 "required": [
@@ -2675,7 +2899,7 @@
                             },
                             "discount_minor": {
                               "type": "string",
-                              "const": "0"
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             },
                             "total_minor": {
                               "type": "string",
@@ -2690,6 +2914,64 @@
                               "type": "string",
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "discounts": {
+                              "minItems": 1,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "discount_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2147483647
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "amount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
+                                  }
+                                },
+                                "required": [
+                                  "discount_id",
+                                  "revision",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "amount_minor"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -4304,6 +4586,30 @@
                           "amount_minor"
                         ],
                         "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "discount_ids": {
+                            "minItems": 1,
+                            "maxItems": 5,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
+                          "amount_minor": {
+                            "type": "string",
+                            "pattern": "^(?:0|[1-9][0-9]{0,17})$"
+                          }
+                        },
+                        "required": [
+                          "discount_ids",
+                          "amount_minor"
+                        ],
+                        "additionalProperties": false
                       }
                     ]
                   }
@@ -4852,6 +5158,10 @@
                                   "total_minor": {
                                     "type": "string",
                                     "pattern": "^(0|[1-9]\\d{0,18})$"
+                                  },
+                                  "discount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
                                   }
                                 },
                                 "required": [
@@ -4875,7 +5185,7 @@
                             },
                             "discount_minor": {
                               "type": "string",
-                              "const": "0"
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             },
                             "total_minor": {
                               "type": "string",
@@ -4890,6 +5200,64 @@
                               "type": "string",
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "discounts": {
+                              "minItems": 1,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "discount_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2147483647
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "amount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
+                                  }
+                                },
+                                "required": [
+                                  "discount_id",
+                                  "revision",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "amount_minor"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -19872,6 +20240,11 @@
               "TERMINAL_ATTEMPT_INVALID",
               "REASON_UNKNOWN",
               "CASH_TYPE_UNKNOWN",
+              "DISCOUNT_UNKNOWN",
+              "DISCOUNT_NOT_APPLICABLE",
+              "DISCOUNT_MIN_ORDER",
+              "DISCOUNT_AMOUNT_INVALID",
+              "DISCOUNT_NOT_COMBINABLE",
               "SHIFT_CLOSED",
               "HANDOVER_MARKS_REQUIRED",
               "KIOSK_TERMINAL_TAKEN",
@@ -21489,6 +21862,10 @@
                 "total_minor": {
                   "type": "string",
                   "pattern": "^(0|[1-9]\\d{0,18})$"
+                },
+                "discount_minor": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,14}00$"
                 }
               },
               "required": [
@@ -21512,7 +21889,7 @@
           },
           "discount_minor": {
             "type": "string",
-            "const": "0"
+            "pattern": "^(0|[1-9]\\d{0,18})$"
           },
           "total_minor": {
             "type": "string",
@@ -21527,6 +21904,64 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "discounts": {
+            "minItems": 1,
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "discount_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "receipt_name": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "percent",
+                    "amount",
+                    "open_amount"
+                  ]
+                },
+                "amount_minor": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,14}00$"
+                }
+              },
+              "required": [
+                "discount_id",
+                "revision",
+                "name",
+                "receipt_name",
+                "kind",
+                "amount_minor"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -21849,6 +22284,10 @@
                     "total_minor": {
                       "type": "string",
                       "pattern": "^(0|[1-9]\\d{0,18})$"
+                    },
+                    "discount_minor": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,14}00$"
                     }
                   },
                   "required": [
@@ -21872,7 +22311,7 @@
               },
               "discount_minor": {
                 "type": "string",
-                "const": "0"
+                "pattern": "^(0|[1-9]\\d{0,18})$"
               },
               "total_minor": {
                 "type": "string",
@@ -21887,6 +22326,64 @@
                 "type": "string",
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "discounts": {
+                "minItems": 1,
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "discount_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "receipt_name": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "percent",
+                        "amount",
+                        "open_amount"
+                      ]
+                    },
+                    "amount_minor": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,14}00$"
+                    }
+                  },
+                  "required": [
+                    "discount_id",
+                    "revision",
+                    "name",
+                    "receipt_name",
+                    "kind",
+                    "amount_minor"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
@@ -22243,6 +22740,10 @@
                           "total_minor": {
                             "type": "string",
                             "pattern": "^(0|[1-9]\\d{0,18})$"
+                          },
+                          "discount_minor": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,14}00$"
                           }
                         },
                         "required": [
@@ -22266,7 +22767,7 @@
                     },
                     "discount_minor": {
                       "type": "string",
-                      "const": "0"
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
                     },
                     "total_minor": {
                       "type": "string",
@@ -22281,6 +22782,64 @@
                       "type": "string",
                       "format": "date-time",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "discounts": {
+                      "minItems": 1,
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "discount_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 2147483647
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "receipt_name": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 40
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "percent",
+                              "amount",
+                              "open_amount"
+                            ]
+                          },
+                          "amount_minor": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,14}00$"
+                          }
+                        },
+                        "required": [
+                          "discount_id",
+                          "revision",
+                          "name",
+                          "receipt_name",
+                          "kind",
+                          "amount_minor"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -34749,6 +35308,10 @@
                               "total_minor": {
                                 "type": "string",
                                 "pattern": "^(0|[1-9][0-9]{0,29})$"
+                              },
+                              "discount_minor": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]{0,29})$"
                               }
                             },
                             "required": [
@@ -36682,6 +37245,10 @@
                         "total_minor": {
                           "type": "string",
                           "pattern": "^(0|[1-9]\\d{0,18})$"
+                        },
+                        "discount_minor": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{0,14}00$"
                         }
                       },
                       "required": [
@@ -36705,7 +37272,7 @@
                   },
                   "discount_minor": {
                     "type": "string",
-                    "const": "0"
+                    "pattern": "^(0|[1-9]\\d{0,18})$"
                   },
                   "total_minor": {
                     "type": "string",
@@ -36720,6 +37287,64 @@
                     "type": "string",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "discounts": {
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "discount_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2147483647
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "receipt_name": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "percent",
+                            "amount",
+                            "open_amount"
+                          ]
+                        },
+                        "amount_minor": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{0,14}00$"
+                        }
+                      },
+                      "required": [
+                        "discount_id",
+                        "revision",
+                        "name",
+                        "receipt_name",
+                        "kind",
+                        "amount_minor"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -37306,6 +37931,10 @@
                                   "total_minor": {
                                     "type": "string",
                                     "pattern": "^(0|[1-9]\\d{0,18})$"
+                                  },
+                                  "discount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
                                   }
                                 },
                                 "required": [
@@ -37329,7 +37958,7 @@
                             },
                             "discount_minor": {
                               "type": "string",
-                              "const": "0"
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             },
                             "total_minor": {
                               "type": "string",
@@ -37344,6 +37973,64 @@
                               "type": "string",
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "discounts": {
+                              "minItems": 1,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "discount_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2147483647
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "amount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
+                                  }
+                                },
+                                "required": [
+                                  "discount_id",
+                                  "revision",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "amount_minor"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -38790,6 +39477,23 @@
                 "type": "null"
               }
             ]
+          },
+          "accepts": {
+            "minItems": 1,
+            "maxItems": 2,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "const": 1
+                },
+                {
+                  "type": "number",
+                  "const": 2
+                }
+              ]
+            }
           }
         },
         "required": [

@@ -225,7 +225,7 @@ test('031 is accepted only as the reviewed register settings file: trigger funct
   for (const fn of helpers) assert.doesNotMatch(text, new RegExp(`\\b${fn}\\s*\\(`), fn);
 });
 
-test('032 is accepted only as the reviewed POS discounts file: one widened CHECK, no function or grant', async () => {
+test('032 is accepted only as the reviewed POS discounts file: one widened CHECK, the order report replaced in place, no grant', async () => {
   assert.deepEqual(Object.keys(POS_DISCOUNTS_SCHEMA_ROW), ['scope', 'version', 'checksum']);
   assert.equal(POS_DISCOUNTS_SCHEMA_ROW.version, '032_edge_pos_discounts.sql');
   const ledger = JSON.parse(
@@ -239,12 +239,30 @@ test('032 is accepted only as the reviewed POS discounts file: one widened CHECK
   assert.equal(createHash('sha256').update(text).digest('hex'), POS_DISCOUNTS_SCHEMA_ROW.checksum);
   const { version, checksum, scope } = ledger[PINNED_MIN + 3];
   assert.deepEqual({ scope, version, checksum }, POS_DISCOUNTS_SCHEMA_ROW);
-  assert.doesNotMatch(
-    text,
-    /CREATE (OR REPLACE )?FUNCTION|TRIGGER|SECURITY DEFINER|GRANT |REVOKE /,
+  // The only function: append_cashier_order_report(uuid) replaced with the same signature (so
+  // its owner and the EXECUTE entries of this tool stay), invoker, no new helper it would call.
+  assert.deepEqual(
+    [...text.matchAll(/CREATE (OR REPLACE )?FUNCTION ([\w(). ]+?) RETURNS/g)].map((m) => [
+      m[1],
+      m[2],
+    ]),
+    [['OR REPLACE ', 'append_cashier_order_report(target uuid)']],
   );
+  assert.doesNotMatch(text, /TRIGGER|SECURITY DEFINER|GRANT |REVOKE |SET search_path/);
   const tables = [...text.matchAll(/(?:ALTER TABLE|conrelid = ')(\w+)/g)].map(([, t]) => t);
   assert.deepEqual([...new Set(tables)], ['register_settings_snapshots']);
+  // The function body calls no function other than built-ins.
+  const body = text.slice(text.indexOf('CREATE OR REPLACE FUNCTION'));
+  assert.deepEqual(
+    [...new Set([...body.matchAll(/\b([a-z_]+)\(/g)].map(([, name]) => name))].sort(),
+    [
+      'append_cashier_order_report',
+      'cashier_report_outbox',
+      'jsonb_agg',
+      'jsonb_array_elements',
+      'jsonb_build_object',
+    ],
+  );
 });
 
 test('the tool grants or revokes EXECUTE on functions only and never prints driver text', async () => {

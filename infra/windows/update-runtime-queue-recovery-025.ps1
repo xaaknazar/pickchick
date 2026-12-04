@@ -239,8 +239,8 @@ function Wait-Stage2Backup([DateTime]$Since) {
 }
 
 $script:stage2Pins=@{
- 'native-edge-backup-ledger.json'='192db1ad4ccbf5cf311e613911afb9f16618395a8a51c8ab081102c01b17d22b'
- 'install-edge-backup.ps1'='076702aa6f1e6e6d30e379a6e867cb4fd17b3d55c34ebe937f6bf5a89b14f3d6'
+ 'native-edge-backup-ledger.json'='b2511e896ad4ec66aa8ef3926391c5196d7c01f7d0ab294e75511fab0b4e7853'
+ 'install-edge-backup.ps1'='026c03dfca3302cbef67cc5340f90040b45316ea1eac7abedc935b3afa84e242'
  'queue-recovery-upgrade-db.mjs'='f5cce0b0a757b9c49dc173a120598ffd3cc28c42f30cf6b857c5b730a4032440'
 }
 

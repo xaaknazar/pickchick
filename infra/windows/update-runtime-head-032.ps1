@@ -85,7 +85,7 @@ function Assert-HeadMigrationSet($Ledger) {
  $reviewed=Get-Content (Join-Path $PSScriptRoot 'native-edge-backup-ledger.json') -Raw|ConvertFrom-Json
  if(@($reviewed).Count -lt 32){throw 'Reviewed schema032 ledger required.'}
  $expected=@($reviewed[0..31])
- if($expected[30].version -cne '031_edge_register_settings.sql' -or $expected[30].checksum -cne '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6' -or $expected[31].version -cne '032_edge_pos_discounts.sql' -or $expected[31].checksum -cne '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d'){throw 'Reviewed schema032 ledger required.'}
+ if($expected[30].version -cne '031_edge_register_settings.sql' -or $expected[30].checksum -cne '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6' -or $expected[31].version -cne '032_edge_pos_discounts.sql' -or $expected[31].checksum -cne '5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830'){throw 'Reviewed schema032 ledger required.'}
  Assert-RuntimeLedger $Ledger $expected
 }
 function Assert-HeadPredecessor($Completed,[string]$Predecessor) {
@@ -210,8 +210,8 @@ function Assert-HeadToolPins {
 }
 
 $script:headPins=@{
- 'native-edge-backup-ledger.json'='192db1ad4ccbf5cf311e613911afb9f16618395a8a51c8ab081102c01b17d22b'
- 'install-edge-backup.ps1'='076702aa6f1e6e6d30e379a6e867cb4fd17b3d55c34ebe937f6bf5a89b14f3d6'
+ 'native-edge-backup-ledger.json'='b2511e896ad4ec66aa8ef3926391c5196d7c01f7d0ab294e75511fab0b4e7853'
+ 'install-edge-backup.ps1'='026c03dfca3302cbef67cc5340f90040b45316ea1eac7abedc935b3afa84e242'
 }
 $script:writers=@('PickChickPosSync','PickChickFulfillmentWorker','PickChickMenuSyncWorker','PickChickDeviceAccessWorker','PickChickKitchenLink','PickChickEdge')
 $script:startOrder=@('PickChickEdge','PickChickKitchenLink','PickChickDeviceAccessWorker','PickChickMenuSyncWorker','PickChickFulfillmentWorker','PickChickPosSync')

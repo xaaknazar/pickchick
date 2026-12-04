@@ -162,8 +162,8 @@ function Wait-Stage2Backup([DateTime]$Since) {
 $script:stage2Pins=@{
  'menu-sync-worker-grants.mjs'='5adfc476aa0a6c20d5a24a090e84a42db8495ff68d3137c133f902dcb06fd412'
  'register-settings-grants.mjs'='cc0c937643b93f8a6c213401b3a2cd2cacf249c7c1b912e6784acee5a71cde1c'
- 'native-edge-backup-ledger.json'='192db1ad4ccbf5cf311e613911afb9f16618395a8a51c8ab081102c01b17d22b'
- 'install-edge-backup.ps1'='076702aa6f1e6e6d30e379a6e867cb4fd17b3d55c34ebe937f6bf5a89b14f3d6'
+ 'native-edge-backup-ledger.json'='b2511e896ad4ec66aa8ef3926391c5196d7c01f7d0ab294e75511fab0b4e7853'
+ 'install-edge-backup.ps1'='026c03dfca3302cbef67cc5340f90040b45316ea1eac7abedc935b3afa84e242'
  'station-plan-upgrade-db.mjs'='817cf7d71c7fdca7d311a5d31fb139826ee67ce2d9eff12686754235bf5e607c'
  'cloud-link-grant.mjs'='5b3038025cbf15d5e052aa72c56b77d6f6c08f15f6026609df1a066df0dcc108'
 }

@@ -696,7 +696,7 @@ test('schema032 (POS discounts, owner 04.12.2026) is reviewed by the exact bytes
   const name = '032_edge_pos_discounts.sql';
   const bytes = await readFile(new URL('../../db/edge/migrations/' + name, import.meta.url));
   const checksum = createHash('sha256').update(bytes).digest('hex');
-  assert.equal(checksum, '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d');
+  assert.equal(checksum, '5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830');
   assert.deepEqual(pinned[31], { version: name, checksum, scope: 'edge' });
   assert.equal(verifiedSchema(rows(32), pinned), 'schema032');
   // A point still on 031 before the 032 step is backed up by the same tool.

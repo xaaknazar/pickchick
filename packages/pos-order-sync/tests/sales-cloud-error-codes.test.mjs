@@ -126,6 +126,12 @@ test('ErrorSchema lists every POS code of PosErrorCodeSchema and the KDS handove
     // «Справочники кассы» (04.12, edge 031): a reason or cash type not active on this point.
     'REASON_UNKNOWN',
     'CASH_TYPE_UNKNOWN',
+    // «Скидки на кассе» (04.12, edge 032): a discount the edge cannot apply to the quote.
+    'DISCOUNT_UNKNOWN',
+    'DISCOUNT_NOT_APPLICABLE',
+    'DISCOUNT_MIN_ORDER',
+    'DISCOUNT_AMOUNT_INVALID',
+    'DISCOUNT_NOT_COMBINABLE',
   ]);
   const listed = ErrorSchema.shape.code.options;
   for (const code of [...POS_CODES, ...KDS_CODES]) {

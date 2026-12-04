@@ -40,7 +40,7 @@ $script:toolPins = [ordered]@{
     'edge-backup-restore.mjs'        = 'dfc0c798c4190253f0fdf3d0b23347237c30efbb138e543e4c94ec5d5bafc08d'
     'edge-backup-setup.mjs'          = 'bd61834cf87cd5462d4b7f3ae9c7eff8d333fe324bccef7812301e48472bdabe'
     'edge-backup-task.mjs'           = 'c1ec995611196dc0aec8aed8f608e7e3c92caa680487c36c42ad70fb7e9c5ead'
-    'native-edge-backup-ledger.json' = '192db1ad4ccbf5cf311e613911afb9f16618395a8a51c8ab081102c01b17d22b'
+    'native-edge-backup-ledger.json' = 'b2511e896ad4ec66aa8ef3926391c5196d7c01f7d0ab294e75511fab0b4e7853'
 }
 $script:trusted = @('S-1-5-18', 'S-1-5-32-544')
 $taskPath = '\PickChick\'

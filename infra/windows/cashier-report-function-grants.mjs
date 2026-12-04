@@ -99,14 +99,16 @@ export const REGISTER_SETTINGS_SCHEMA_ROW = Object.freeze({
 });
 /**
  * 032 (POS discounts, «Скидки на кассе», owner 04.12.2026), reviewed by its exact bytes: only the
- * schema_version CHECK of register_settings_snapshots widens to 1 or 2. No function, trigger,
- * relation or grant, so 032 needs exactly the 028 plan. Any other 032 is refused until it is
- * reviewed here.
+ * schema_version CHECK of register_settings_snapshots widens to 1 or 2, and
+ * append_cashier_order_report(uuid) is replaced in place (CREATE OR REPLACE: same signature,
+ * invoker, owner and ACL, so the EXECUTE entries of this tool stay) to copy a line's discount_minor.
+ * No new function, trigger, relation or grant, so 032 needs exactly the 028 plan. Any other 032 is
+ * refused until it is reviewed here.
  */
 export const POS_DISCOUNTS_SCHEMA_ROW = Object.freeze({
   scope: 'edge',
   version: '032_edge_pos_discounts.sql',
-  checksum: '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d',
+  checksum: '5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830',
 });
 const REVIEWED_RANGE = 'Reviewed schema016 to schema032 required';
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;

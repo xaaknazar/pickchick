@@ -129,7 +129,13 @@ test('sale invariants of contracts 2.2 and section 00 reject each broken rule', 
     ['sale_marketing', (p) => (p.reason = null), 'revenue_kind'],
     ['sale_marketing', (p) => (p.revenue_kind = 'revenue'), 'revenue_kind'],
     ['sale_cash_with_change', (p, e) => (e.branch_id = p.order_id), 'quote'],
-    ['sale_cash_with_change', (p) => (p.quote.total_minor = '350001'), 'quote'],
+    // QuoteSchema itself (caa2b923) refuses subtotal - discount != total; a quote that is
+    // consistent but not the sale's total is the sale's violation.
+    [
+      'sale_cash_with_change',
+      (p) => (p.quote.total_minor = p.quote.subtotal_minor = '350001'),
+      'quote',
+    ],
     ['sale_cash_with_change', (p) => (p.quote.lines[0].quantity = 2), 'quote'],
   ];
   for (const [name, change, expected] of cases) {

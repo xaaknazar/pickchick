@@ -10,10 +10,12 @@ import { MENU_SYNC_ROLE, assertMenuSyncPrivileges } from './menu-sync-worker-gra
  * docs/operations/backoffice-pos-discounts.md). Run by the edge owner with every edge service
  * stopped and a fresh verified schema031 backup (the backup tool of this release already knows
  * schema032). `inspect` changes nothing. `apply` runs in one transaction: exactly the reviewed 032
- * bytes and its ledger row. 032 only lets register_settings_snapshots hold settings schema 2 (with
- * the discounts); it grants nothing. The tool proves that every existing row is unchanged, that no
- * privilege of any relation or column changed, and that the menu-sync worker still holds exactly
- * its reviewed set with the register settings rights of 031. A point already on the reviewed 032
+ * bytes and its ledger row. 032 lets register_settings_snapshots hold settings schema 2 (with the
+ * discounts) and replaces append_cashier_order_report(uuid) in place so an order report keeps the
+ * line discounts; it grants nothing. The tool proves that every existing row is unchanged, that no
+ * privilege of any relation or column changed, that the replaced function keeps its owner, ACL,
+ * invoker rights and settings, and that the menu-sync worker still holds exactly its reviewed set
+ * with the register settings rights of 031. A point already on the reviewed 032
  * is a verified no-op for both modes; any other ledger is refused.
  *
  * Nothing is switched on: the menu-sync worker of this runtime asks the cloud for settings schema
@@ -26,7 +28,7 @@ import { MENU_SYNC_ROLE, assertMenuSyncPrivileges } from './menu-sync-worker-gra
 export const POS_DISCOUNTS_MIGRATION = '032_edge_pos_discounts.sql';
 /** SHA-256 of the reviewed 032; any other 032 bytes are refused. */
 export const POS_DISCOUNTS_SHA256 =
-  '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d';
+  '5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830';
 /** The reviewed register settings 031 this step follows. */
 export const REGISTER_SETTINGS_SHA256 =
   '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6';
@@ -75,6 +77,22 @@ async function snapshotChecks(client, schema) {
       [identifier(schema)],
     )
   ).rows.map((r) => r.def);
+}
+
+/** Owner, ACL, security and settings of the report function 032 replaces (never its body). */
+async function reportFunction(client, schema) {
+  const rows = (
+    await client.query(
+      `SELECT pg_get_userbyid(p.proowner) AS owner, p.prosecdef AS secdef,
+              COALESCE(p.proconfig::text,'') AS config,
+              COALESCE((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(p.proacl) x),'') AS acl
+         FROM pg_proc p WHERE p.pronamespace=$1::regnamespace
+          AND p.oid=($2 || '.append_cashier_order_report(uuid)')::regprocedure`,
+      [schema, identifier(schema)],
+    )
+  ).rows;
+  if (rows.length !== 1) throw refused('Cashier order report function required');
+  return JSON.stringify(rows[0]);
 }
 
 export async function posDiscountsMigration(
@@ -178,7 +196,11 @@ export async function posDiscountsMigration(
       }
       return JSON.stringify(result);
     };
-    const before = { rows: await rows(), privileges: await privilegeRows(client, schema) };
+    const before = {
+      rows: await rows(),
+      privileges: await privilegeRows(client, schema),
+      report: await reportFunction(client, schema),
+    };
     let applied = false;
     if (!installed) {
       await client.query(file.toString('utf8'));
@@ -192,9 +214,16 @@ export async function posDiscountsMigration(
         throw refused('Register settings snapshot check differs after 032');
       applied = mode === 'apply';
     }
-    const after = { rows: await rows(), privileges: await privilegeRows(client, schema) };
+    const after = {
+      rows: await rows(),
+      privileges: await privilegeRows(client, schema),
+      report: await reportFunction(client, schema),
+    };
     if (after.rows !== before.rows) throw refused('Data changed during migration');
-    if (JSON.stringify(after.privileges) !== JSON.stringify(before.privileges))
+    if (
+      JSON.stringify(after.privileges) !== JSON.stringify(before.privileges) ||
+      after.report !== before.report
+    )
       throw refused('Privileges changed during migration');
     await assertMenuSyncPrivileges(client, workerRole, schema, {
       databaseDefaultsRevoked,

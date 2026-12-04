@@ -306,3 +306,46 @@ test('a partial refund fits the sale lines by discounting the largest first', ()
   assert.throws(() => fitFiscalLines(lines, 419001n));
   assert.throws(() => fitFiscalLines([], 1n));
 });
+
+test('a discounted quote: the line discount joins the rounding, a refund fits the net lines', () => {
+  // «Скидки на кассе» (edge 032): 3 × 333,34 ₸ with 100 ₸ of the order discount, a drink taken whole.
+  const lines = fiscalLinesOf(
+    {
+      lines: [
+        {
+          name: { ru: 'Бургер', kk: 'Бургер' },
+          quantity: 3,
+          total_minor: '100000',
+          discount_minor: '10000',
+        },
+        { name: { ru: 'Морс' }, quantity: 1, total_minor: '50000', discount_minor: '50000' },
+        { name: { ru: 'Соус' }, quantity: 1, total_minor: '20000' },
+      ],
+    },
+    110000n,
+  );
+  assert.deepEqual(
+    lines.map((l) => [l.quantity, l.unitPriceMinor, l.discountMinor]),
+    [
+      [3, 33334n, 10002n],
+      [1, 50000n, 50000n],
+      [1, 20000n, 0n],
+    ],
+  );
+  assert.throws(
+    () =>
+      fiscalLinesOf(
+        { lines: [{ name: 'x', quantity: 1, total_minor: '5', discount_minor: '6' }] },
+        -1n,
+      ),
+    /Invalid quote line/,
+  );
+  // A partial refund never takes the zero line below zero; it takes from the others.
+  const refund = fitFiscalLines(lines, 2n);
+  assert.deepEqual(
+    refund.map((l) => l.unitPriceMinor * BigInt(l.quantity) - l.discountMinor),
+    [1n, 0n, 1n],
+  );
+  assert.deepEqual(fitFiscalLines(lines, 110000n), lines);
+  assert.throws(() => fitFiscalLines(lines, 1n), /cannot fit/);
+});

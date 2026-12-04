@@ -227,7 +227,9 @@ test('apply: snapshot, active version, receipt and the 026 audit row of each cha
     };
     await reject(settings(c.branch, 2, { enabled: ['cash'] }), 'VERSION_NOT_NEWER');
     await reject(settings(c.branch, 1), 'VERSION_NOT_NEWER');
-    await reject(settings(c.branch, 3, { patch: { schema_version: 2 } }), 'SCHEMA_UNSUPPORTED');
+    await reject(settings(c.branch, 3, { patch: { schema_version: 3 } }), 'SCHEMA_UNSUPPORTED');
+    // Edge 032: schema 2 is understood, but it needs its discounts list.
+    await reject(settings(c.branch, 3, { patch: { schema_version: 2 } }), 'INVALID_SETTINGS');
     const noOther = settings(c.branch, 3);
     noOther.removal_reasons = noOther.removal_reasons.filter((r) => r.code !== 'other');
     await reject(noOther, 'INVALID_SETTINGS');
@@ -263,7 +265,7 @@ test('apply: snapshot, active version, receipt and the 026 audit row of each cha
       applyRegisterSettings(pool, c.branch, delivery({ ...v2, version: 5 })),
       code('CONFLICT'),
     );
-    assert.equal(await count(pool, 'register_settings_receipts'), 8);
+    assert.equal(await count(pool, 'register_settings_receipts'), 9);
 
     // The guards: snapshots are immutable, the active version only moves forward, a receipt is
     // reported once.
@@ -400,7 +402,8 @@ test('sync over HTTP as the menu-sync role: 404 unavailable, pull, apply, receip
       assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
         state: 'idle',
       });
-      assert.deepEqual(cloud.calls.at(-1).body, { active: null });
+      // Edge 032: the pull lists the settings schemas it applies.
+      assert.deepEqual(cloud.calls.at(-1).body, { active: null, accepts: [1, 2] });
       assert.equal(cloud.calls.at(-1).headers['x-device-id'], c.device);
       offered = delivery(settings(c.branch, 1, { enabled: ['cash'] }));
       assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
@@ -425,6 +428,7 @@ test('sync over HTTP as the menu-sync role: 404 unavailable, pull, apply, receip
       });
       assert.deepEqual(cloud.calls.at(-1).body, {
         active: { settings_id: offered.settings.settings_id, version: 1 },
+        accepts: [1, 2],
       });
       // A receipt that did not reach the cloud stays durable and goes first next time.
       offered = delivery(settings(c.branch, 2, { patch: { schema_version: 9 } }));

@@ -69,7 +69,9 @@ export function parseEvent(input: unknown): PosOrderEvent {
     q.branch_id !== event.branch_id ||
     p.quote_id !== q.quote_id ||
     p.total_minor !== q.total_minor ||
-    q.total_minor !== q.subtotal_minor ||
+    // «Скидки на кассе» (edge 032): only a paid POS sale may carry discounts; QuoteSchema proves
+    // subtotal - discount = total and that the lines hold exactly the applied discounts.
+    (q.discount_minor !== '0' && !sale) ||
     p.service_mode !== q.service_mode ||
     new Set(
       q.lines.map((line) =>
@@ -91,7 +93,7 @@ export function parseEvent(input: unknown): PosOrderEvent {
           0n,
         ) > BigInt(l.unit_price_minor),
     ) ||
-    q.lines.reduce((total, l) => total + BigInt(l.total_minor), 0n) !== BigInt(q.total_minor) ||
+    q.lines.reduce((total, l) => total + BigInt(l.total_minor), 0n) !== BigInt(q.subtotal_minor) ||
     Date.parse(q.expires_at) <= Date.parse(q.created_at)
   )
     throw new PosSyncError('INVALID_REQUEST');

@@ -175,7 +175,7 @@ test('operator upgrade 031 -> 032: inspect changes nothing, apply widens the sna
                 POS_DISCOUNTS_MIGRATION,
               ])
             ).rows[0].checksum,
-            '4dbb6b14babe754255bc65a213a4eb30a6c3f1c43628331f633ee6f01341f31d',
+            '5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830',
           );
           assert.deepEqual(await privilegeCatalog(client, schema), catalogBefore);
           // 032 stores a schema-2 version; a payload that disagrees with its column is refused.

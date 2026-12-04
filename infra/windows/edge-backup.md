@@ -121,7 +121,7 @@ Install делает:
 `pos-sales-upgrade-db.mjs apply-028`, 029 (Kaspi Smart POS) - с `kaspi-pos-upgrade-db.mjs`, 030
 (привязка кассы по коду) - с `pos-pairing-upgrade-db.mjs`, 031 (справочники кассы, SHA-256
 `966e7fb5...0102f6`) - с `register-settings-upgrade-db.mjs`, 032 (скидки на кассе, SHA-256
-`4dbb6b14...41f31d`) - с `pos-discounts-upgrade-db.mjs`. Любая другая схема (например,
+`5f72d3d1...9db830`) - с `pos-discounts-upgrade-db.mjs`. Любая другая схема (например,
 миграция 033 до её проверки здесь)
 останавливает копию с кодом `UNREVIEWED_SCHEMA`, мониторинг это
 показывает. Каждая новая edge-миграция требует добавить её в ledger, проверить и заново

@@ -84,7 +84,8 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
 ## Точка (edge 032) и касса
 
 - 032: хранение схемы 2 (`register_settings_active` / журнал принимают `schema_version` 2 и
-  `discounts`), ничего больше в старых таблицах не меняется. Оператор обновления 031 -> 032 по
+  `discounts`) и отчёт кассира о заказе (`append_cashier_order_report`, та же сигнатура и права)
+  копирует `discount_minor` строки; ничего больше в старых таблицах не меняется. Оператор обновления 031 -> 032 по
   образцу `update-runtime-head-031.ps1` и `register-settings-upgrade-db.mjs` (принимает
   предшественника `runtime-head-031-<sha7>` и `point-install-<sha7>` со схемой 31).
 - Воркер меню тянет с `accepts: [1,2]`, применяет схему 2 так же, как 1, плюс сохраняет скидки.
@@ -113,7 +114,11 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
 - Продажа, Kaspi, смешанная оплата, сдача - от `total_minor` как сейчас. Webkassa: у строки чека
   `discountMinor` = её `discount_minor`; частичный возврат уже учитывает скидку строки.
 - Возврат и отмена: деньги - из оплаченного, строки - за вычетом их скидки.
-- Синхронизация продажи в облако несёт `discounts` и скидки строк.
+- Синхронизация продажи в облако несёт `discounts` и скидки строк. Событие продажи - без новых
+  полей: `payload.quote` (`QuoteSchema`) несёт `discount_minor`, `discounts[]` и
+  `lines[].discount_minor`. Поток заказов (`order.created`/`order.cancelled`, pos-order-sync) и
+  отчёт кассира о заказе принимают скидку только у оплаченной продажи `pos_sale`: строки до скидок
+  = `subtotal_minor`, за вычетом `discount_minor` строк = итог.
 
 Касса (POS):
 
@@ -153,10 +158,12 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
    ```
 
    `inspect` ничего не меняет: `"migrations":31,"applied":false,"alreadyInstalled":false`.
-   `apply` - одна транзакция: точные байты 032 (SHA-256 `4dbb6b14…`) и строка журнала. 032 только
+   `apply` - одна транзакция: точные байты 032 (SHA-256 `5f72d3d1…`) и строка журнала. 032
    расширяет CHECK `register_settings_snapshots.schema_version` до 1 или 2 (и требует, чтобы
-   `payload.schema_version` совпадал); прав не выдаёт. Инструмент доказывает, что строки всех
-   таблиц и все права на таблицы и столбцы не изменились, а у `pickchick_menu_sync` ровно
+   `payload.schema_version` совпадал) и заменяет на месте `append_cashier_order_report(uuid)`
+   (строка отчёта о заказе несёт `discount_minor`); прав не выдаёт. Инструмент доказывает, что
+   строки всех таблиц, все права на таблицы и столбцы, владелец, права и настройки этой функции не
+   изменились, а у `pickchick_menu_sync` ровно
    проверенный набор с правами справочников 031. Ответ `"migrations":32,"applied":true`. Повтор на
    032 - проверка без изменений (`"alreadyInstalled":true`). Отказы ничего не меняют: «Edge
    services must be stopped», «Expected unchanged schema031 and only reviewed migration032» (не
@@ -174,7 +181,7 @@ discount_id, revision, name, receipt_name, kind, amount_minor)`, неизмен�
 
    Проверяет то же, что `head-031`, для схемы 032: ровно 32 миграции подряд, 001-031 по байтам
    равны установленным, журнал равен первым 32 строкам закреплённого журнала (031 -
-   `966e7fb5…`, 032 - `4dbb6b14…`), запись предшественника схемы 31 (`runtime-head-031-<7 знаков>`
+   `966e7fb5…`, 032 - `5f72d3d1…`), запись предшественника схемы 31 (`runtime-head-031-<7 знаков>`
    или `point-install-<7 знаков>`; число 31 принимается и как Int32 в PowerShell 5.1, и как Int64 в
    PowerShell 7, текст «31» - нет), базу ровно 001-032, XML пяти служб (каждый - результат
    `head-031` из его `original-<i>.xml` или привязка чистой установки), режим синхронизации
