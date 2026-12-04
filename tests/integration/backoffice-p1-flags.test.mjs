@@ -81,6 +81,16 @@ const without = (state, keys) => {
   const capabilities = { ...state.capabilities };
   for (const key of keys) delete capabilities[key];
   const copy = { ...state, capabilities };
+  // pos_day also brings «Кассовые смены» (owner 04.12.2026, cloud 095): the cash_shifts key, and
+  // the right to accept a shift, the last P1 permission, while the 095 rights are there.
+  if (keys.includes('pos_day')) {
+    assert.equal(state.capabilities.cash_shifts, true, 'pos_day adds cash_shifts');
+    delete capabilities.cash_shifts;
+    if (Array.isArray(copy.permissions)) {
+      assert.equal(copy.permissions.at(-1), 'cash_shifts.accept');
+      copy.permissions = copy.permissions.slice(0, -1);
+    }
+  }
   // stock_p1 (stock P1 under the existing BACKOFFICE_STOCK_V2_ENABLED, step 4) also adds
   // counted_at to the stock rows and the storno keys to the documents (none in these branches).
   if (keys.includes('stock_p1')) {
@@ -336,6 +346,7 @@ test('each P1 flag adds only its capability key (pos_day also the registry field
         assert.deepEqual(Object.keys(state.capabilities), [
           ...offKeys,
           key,
+          ...(key === 'pos_day' ? ['cash_shifts'] : []),
           ...(cloud.stockV2Enabled ? ['stock_p1'] : []),
         ]);
         assert.deepEqual(without(state, [key]), off);
@@ -355,6 +366,7 @@ test('each P1 flag adds only its capability key (pos_day also the registry field
       assert.deepEqual(Object.keys(all.capabilities), [
         ...Object.keys(off.capabilities).filter((k) => k !== 'stock_p1'),
         'pos_day',
+        'cash_shifts',
         'stock_autoconsume',
         'manager_shifts',
         'staff_positions',
@@ -421,6 +433,7 @@ test('HTTP: the API maps the config flags; flag-off bodies are the cloud lane bo
     assert.deepEqual(on.branch.body.capabilities, {
       ...off.branch.body.capabilities,
       pos_day: true,
+      cash_shifts: true,
       manager_shifts: true,
       staff_positions: true,
       discounts: true,

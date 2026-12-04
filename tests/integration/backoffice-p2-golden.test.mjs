@@ -18,10 +18,12 @@ import {
   migrationsUpTo,
 } from './fixtures/backoffice-bo-ui-golden.mjs';
 import { withoutPosDiscounts } from './fixtures/pos-discounts-golden.mjs';
+import { withoutCashShifts } from './fixtures/cash-shifts-golden.mjs';
 
 const golden = async () => JSON.parse(await readFile(GOLDEN_FILE, 'utf8'));
-const outputs = async (c, options, cloud094 = true) =>
-  withoutPosDiscounts(await goldenOutputs(lane, c, options), cloud094);
+// The full schema has cloud 094 and 095, the bo-ui schema (075) neither.
+const outputs = async (c, options, full = true) =>
+  withoutCashShifts(withoutPosDiscounts(await goldenOutputs(lane, c, options), full), full);
 async function sameAsGolden(c, cloud094 = true) {
   const expected = await golden();
   const ours = await outputs(c, lane.backofficeP2Options({}), cloud094);

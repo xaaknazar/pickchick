@@ -120,6 +120,13 @@ export const BACKOFFICE_P1_PERMISSIONS = [
    * the 092 relations. The manager only (the iiko settings of the department).
    */
   'register.settings',
+  /**
+   * «Кассовые смены и их приём» (cash-shifts.ts, cloud 095, owner 04.12.2026): accept a closed
+   * cash shift (iiko «Принять смену»), while ops/cash-shifts is available
+   * (BACKOFFICE_POS_DAY_ENABLED) and the API role may write the 095 relation. The manager and the
+   * shift manager (the shift is handed over to them); the accountant and the analyst only read.
+   */
+  'cash_shifts.accept',
 ] as const;
 export type BackofficeP1Permission = (typeof BACKOFFICE_P1_PERMISSIONS)[number];
 /**
@@ -191,7 +198,8 @@ export const ROLE_PERMISSIONS: Readonly<
  * consumption by the manager and the shift manager; the manager shift by the manager and the
  * shift manager (design-bo-ui 4), its checklist template by the manager; positions and the roster
  * by the manager; discounts by the manager only (owner decision 05.11: they are made only in the
- * back office; the shift manager approves one at the cash desk with a PIN, P1).
+ * back office; the shift manager approves one at the cash desk with a PIN, P1); cash shifts
+ * accepted by the manager and the shift manager (owner 04.12.2026).
  */
 export const P1_ROLE_PERMISSIONS: Readonly<
   Record<BackofficeEffectiveRole, readonly BackofficeP1Permission[]>
@@ -202,6 +210,8 @@ export const P1_ROLE_PERMISSIONS: Readonly<
     'manager_shifts.write',
     // Decision 07.11: evening deliveries are received by shift leads.
     'store_docs.write',
+    // Owner 04.12.2026: the shift manager accepts the cash shifts of the point.
+    'cash_shifts.accept',
   ] as const),
   accountant: Object.freeze(['stock.reverse'] as const),
   analyst: Object.freeze([] as const),

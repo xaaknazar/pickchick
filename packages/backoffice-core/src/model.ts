@@ -116,6 +116,12 @@ export const BackofficeErrorReasonSchema = z.enum([
   // published register settings but not publish a new version (grants `on`, not `write`).
   'REGISTER_DISCOUNTS_LIMIT',
   'REGISTER_SETTINGS_READ_ONLY',
+  // «Кассовые смены и их приём» (cash-shifts.ts, cloud 095, owner 04.12.2026): cash_shift_accept
+  // of a shift the cloud knows without its Z, of a shift accepted already, and without the comment
+  // a discrepancy or a pending Webkassa receipt needs.
+  'CASH_SHIFT_NOT_CLOSED',
+  'CASH_SHIFT_ACCEPTED',
+  'CASH_SHIFT_COMMENT_REQUIRED',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {

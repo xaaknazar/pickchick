@@ -95,7 +95,22 @@ import {
   stockConsumption,
   withIngredientP2,
 } from './stock-reports.js';
-import { posOrderCard, posOrderExtras, posStaffNames, readPosDay } from './pos-day.js';
+import {
+  cashierReportsReadable,
+  posDayReadable,
+  posOrderCard,
+  posOrderExtras,
+  posStaffNames,
+  readPosDay,
+} from './pos-day.js';
+import {
+  CASH_SHIFTS_ACCEPT_PERMISSION,
+  CashShiftRequest,
+  acceptCashShift,
+  cashShiftsWritable,
+  readCashShifts,
+  type CashShiftRequestInput,
+} from './cash-shifts.js';
 import {
   IngredientP1,
   STOCK_P1_RECORD_KEYS,
@@ -178,6 +193,7 @@ export * from './supplier-import.js';
 export * from './stock-reports.js';
 export * from './staff-assignments.js';
 export * from './pos-day.js';
+export * from './cash-shifts.js';
 export * from './edge-staff.js';
 export * from './stock-p1.js';
 export * from './consumption.js';
@@ -699,6 +715,10 @@ export class Backoffice {
       // with `write`.
       const registerSettings = this.registerSettingsOn() && (await registerSettingsReady(db));
       const registerSettingsEdit = registerSettings && (await registerSettingsWritable(db));
+      // «Кассовые смены и их приём» (04.12, cloud 095): the list rides BACKOFFICE_POS_DAY_ENABLED,
+      // accepting also needs the 095 write rights.
+      const cashShiftsAccept =
+        this.options.posDayEnabled === true && (await cashShiftsWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
@@ -733,6 +753,7 @@ export class Backoffice {
                     : []),
                   ...(placeRules ? (['stock.settings'] as const) : []),
                   ...(registerSettingsEdit ? ([REGISTER_SETTINGS_PERMISSION] as const) : []),
+                  ...(cashShiftsAccept ? ([CASH_SHIFTS_ACCEPT_PERMISSION] as const) : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
                 // step 5: the staff assignment, while it is available.
@@ -923,7 +944,8 @@ export class Backoffice {
    *   otherwise exactly the 404 of an unknown view.
    * - `pos-day` (bo-ui «Касса», pos-day.ts) and `orders` (the order registry on the server,
    *   orders-registry.ts, audit F10): only while BACKOFFICE_POS_DAY_ENABLED is on; otherwise
-   *   exactly the 404 of an unknown view.
+   *   exactly the 404 of an unknown view. `cash-shifts` («Кассовые смены», cash-shifts.ts, owner
+   *   04.12.2026) with the same flag.
    * - `discounts` (bo-ui step 7, discounts.ts): only while BACKOFFICE_DISCOUNTS_ENABLED is on;
    *   otherwise exactly the 404 of an unknown view.
    * - `suppliers`, `supply-requests` and `supplier-imports` (bo-ui2 steps 2-3, supply.ts and
@@ -988,6 +1010,12 @@ export class Backoffice {
       // Back-office P1 «Касса» (bo-ui, pos-day.ts): only while BACKOFFICE_POS_DAY_ENABLED is on.
       if (view === 'pos-day' && this.options.posDayEnabled === true)
         return readPosDay(db, branch, input, new Date());
+      // «Кассовые смены» (04.12, cash-shifts.ts): exactly while ops/pos-day is; every role reads,
+      // the answer says whether this actor may accept (cash_shifts.accept and the 095 rights).
+      if (view === 'cash-shifts' && this.options.posDayEnabled === true)
+        return readCashShifts(db, branch, input, new Date(), {
+          canAccept: can(actor.effective, CASH_SHIFTS_ACCEPT_PERMISSION),
+        });
       // The order registry searched, sorted, paged and totalled on the server (audit F10).
       if (view === 'orders' && this.options.posDayEnabled === true)
         return readOrdersRegistry(db, branch, input, new Date());
@@ -1344,10 +1372,34 @@ export class Backoffice {
       return null;
     return parse(RegisterSettingsRequest, input);
   }
+  /**
+   * «Кассовые смены и их приём» (cash-shifts.ts): a command of type cash_shift_accept is parsed by
+   * its own envelope while BACKOFFICE_POS_DAY_ENABLED is on (it also needs cloud 095 and its write
+   * rights, checked in the transaction). With the flag off it is an unknown command.
+   */
+  private cashShiftRequest(input: unknown): CashShiftRequestInput | null {
+    if (this.options.posDayEnabled !== true) return null;
+    const command =
+      input !== null && typeof input === 'object'
+        ? (input as { command?: unknown }).command
+        : undefined;
+    if (
+      command === null ||
+      typeof command !== 'object' ||
+      (command as { type?: unknown }).type !== 'cash_shift_accept'
+    )
+      return null;
+    return parse(CashShiftRequest, input);
+  }
   async command(token: string, branch: string, input: unknown) {
     const req:
-      z.infer<typeof Request> | P1RequestInput | P2RequestInput | RegisterSettingsRequestInput =
+      | z.infer<typeof Request>
+      | P1RequestInput
+      | P2RequestInput
+      | RegisterSettingsRequestInput
+      | CashShiftRequestInput =
       this.registerRequest(input) ??
+      this.cashShiftRequest(input) ??
       this.p1Request(input) ??
       this.p2Request(input) ??
       parse(Request, input);
@@ -1363,12 +1415,14 @@ export class Backoffice {
       ? p2Permissions[0]!
       : c0.type === 'register_settings_publish'
         ? REGISTER_SETTINGS_PERMISSION
-        : c0.type in P1_COMMAND_PERMISSIONS
-          ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
-          : commandPermission(
-              c0 as z.infer<typeof Request>['command'],
-              this.options.calculatorEnabled === true,
-            );
+        : c0.type === 'cash_shift_accept'
+          ? CASH_SHIFTS_ACCEPT_PERMISSION
+          : c0.type in P1_COMMAND_PERMISSIONS
+            ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
+            : commandPermission(
+                c0 as z.infer<typeof Request>['command'],
+                this.options.calculatorEnabled === true,
+              );
     try {
       return await transaction(this.pool, async (db) => {
         const actor = await this.scope(db, token, branch, permission);
@@ -1562,6 +1616,21 @@ export class Backoffice {
           });
           result = done.result;
           before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'cash_shift_accept') {
+          // «Кассовые смены и их приём» (cash-shifts.ts, owner 04.12.2026): the Z reports of
+          // cloud 073 and the 095 write rights; the right cash_shifts.accept (the manager, the
+          // shift manager). Once per shift; the comment explains a discrepancy.
+          if (!(await posDayReadable(db)) || !(await cashShiftsWritable(db)))
+            throw new ErrorCode('NOT_READY');
+          const done = await acceptCashShift(
+            db,
+            branch,
+            actor.id,
+            c,
+            await cashierReportsReadable(db),
+          );
+          result = done.result;
           entity = done.entity;
         } else if (c.type === 'store_place_rules_save') {
           // «Склады списания по типам мест приготовления» (store-place-rules.ts, owner 04.12.2026):
