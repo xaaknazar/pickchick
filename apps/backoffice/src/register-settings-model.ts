@@ -11,7 +11,14 @@
  * The backoffice bundle has no zod: the rules of the contract are repeated here (names 1-60
  * signs, codes ^[a-z][a-z0-9_]{1,47}$, the six built-in reasons always present, at least one
  * active reason, unique codes, at most 50 reasons and 50 cash types).
+ *
+ * «Скидки на кассе» (04.12, cloud 093, schema 2): the newest version may carry `payload.discounts`
+ * (RegisterDiscountSchema of contracts pos-discounts.ts), the active discounts of the point when
+ * the version was made. The cabinet shows them read only (tab «Скидки») and never sends them: the
+ * cloud puts them into each new version itself. A server before 093 has no key: no discounts.
  */
+import { channelsText, valueText } from './discounts-model.js';
+import { tenge } from './ui-fixes.js';
 
 type Data = Record<string, unknown>;
 const isObject = (v: unknown): v is Data =>
@@ -152,6 +159,21 @@ export type Delivery = {
   recorded_at: string | null;
   applied_version: number | null;
 };
+/** One discount of a version (RegisterDiscountSchema); only what the cabinet shows. */
+export type RegisterDiscount = {
+  id: string;
+  revision: number;
+  name: string;
+  receipt_name: string | null;
+  kind: 'percent' | 'amount' | 'open_amount';
+  percent_bp: number | null;
+  value_minor: string | null;
+  min_order_minor: string | null;
+  scope: { categories: string[]; products: string[] };
+  channels: string[];
+  requires_manager_pin: boolean;
+  combinable: boolean;
+};
 export type RegisterSettingsView = {
   /** The last published version, null while only the starter set exists. */
   version: number | null;
@@ -160,6 +182,8 @@ export type RegisterSettingsView = {
   /** No version yet: the payload is the starter set (as in iiko). */
   starter: boolean;
   payload: RegisterPayload;
+  /** payload.discounts of the newest version; [] for the starter set or a server before 093. */
+  discounts: RegisterDiscount[];
   delivery: Delivery;
   /** BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED on the server; absent from older servers. */
   delivery_enabled?: boolean;
@@ -220,10 +244,64 @@ function cashType(v: unknown): CashType {
   };
 }
 const unique = (codes: string[]) => new Set(codes).size === codes.length;
+const DISCOUNT_KINDS = ['percent', 'amount', 'open_amount'] as const;
+const tiyn = (v: unknown) => typeof v === 'string' && /^[1-9][0-9]{0,14}00$/.test(v);
+const strings = (v: unknown, max: number): v is string[] =>
+  Array.isArray(v) && v.length <= max && v.every((x) => typeof x === 'string' && x.length <= 80);
+function registerDiscount(v: unknown): RegisterDiscount {
+  if (
+    !isObject(v) ||
+    !uuid(v.id) ||
+    !versionValue(v.revision) ||
+    typeof v.name !== 'string' ||
+    !v.name.trim() ||
+    v.name.length > 80 ||
+    !(
+      v.receipt_name === null ||
+      (typeof v.receipt_name === 'string' && v.receipt_name.length <= 40)
+    ) ||
+    !DISCOUNT_KINDS.some((k) => k === v.kind) ||
+    !(
+      v.percent_bp === null ||
+      (typeof v.percent_bp === 'number' &&
+        Number.isInteger(v.percent_bp) &&
+        v.percent_bp >= 1 &&
+        v.percent_bp <= 10000)
+    ) ||
+    !(v.value_minor === null || tiyn(v.value_minor)) ||
+    !(v.min_order_minor === null || tiyn(v.min_order_minor)) ||
+    (v.kind === 'percent') !== (v.percent_bp !== null) ||
+    (v.kind === 'amount') !== (v.value_minor !== null) ||
+    !isObject(v.scope) ||
+    !strings(v.scope.categories, 30) ||
+    !strings(v.scope.products, 100) ||
+    !strings(v.channels, 3) ||
+    !v.channels.length ||
+    typeof v.requires_manager_pin !== 'boolean' ||
+    typeof v.combinable !== 'boolean'
+  )
+    invalid();
+  return {
+    id: v.id,
+    revision: v.revision,
+    name: v.name,
+    receipt_name: v.receipt_name as string | null,
+    kind: v.kind as RegisterDiscount['kind'],
+    percent_bp: v.percent_bp as number | null,
+    value_minor: v.value_minor as string | null,
+    min_order_minor: v.min_order_minor as string | null,
+    scope: { categories: [...v.scope.categories], products: [...v.scope.products] },
+    channels: [...v.channels],
+    requires_manager_pin: v.requires_manager_pin,
+    combinable: v.combinable,
+  };
+}
 /** ?register=settings, checked (the eight payment methods once each, unique codes). */
 export function registerSettingsView(value: unknown, branch: string): RegisterSettingsView {
   if (!isObject(value)) invalid();
-  if ('schema_version' in value && value.schema_version !== 1) invalid();
+  // Schema 2 (cloud 093) adds the discounts of the version.
+  if ('schema_version' in value && value.schema_version !== 1 && value.schema_version !== 2)
+    invalid();
   if ('branch_id' in value && value.branch_id !== branch) invalid();
   const p = value.payload,
     d = value.delivery;
@@ -237,6 +315,7 @@ export function registerSettingsView(value: unknown, branch: string): RegisterSe
     !Array.isArray(p.payment_types) ||
     !Array.isArray(p.removal_reasons) ||
     !Array.isArray(p.cash_types) ||
+    !(p.discounts === undefined || (Array.isArray(p.discounts) && p.discounts.length <= 50)) ||
     !isObject(d) ||
     !DELIVERY_STATES.some((s) => s === d.state) ||
     !(d.reason === null || d.reason === undefined || typeof d.reason === 'string') ||
@@ -263,12 +342,16 @@ export function registerSettingsView(value: unknown, branch: string): RegisterSe
     !unique(payload.cash_types.map((x) => x.code))
   )
     invalid();
+  const discounts = ((p.discounts as unknown[] | undefined) ?? []).map(registerDiscount);
+  if (!unique(discounts.map((x) => x.id))) invalid();
   return {
     version: value.version as number | null,
     settings_id: value.settings_id as string | null,
     published_at: value.published_at as string | null,
     starter: value.starter,
     payload,
+    // The starter set never reached a cash desk: no discounts there.
+    discounts: value.version === null ? [] : discounts,
     delivery: {
       state: d.state as DeliveryState,
       reason: (d.reason as string | null | undefined) ?? null,
@@ -746,6 +829,54 @@ export function registerStatus(v: RegisterSettingsView, now = new Date()): Regis
         detail: `Доставка на кассу пока не включена на сервере: касса работает на прежних настройках.${onDesk}`,
       };
   }
+}
+
+// ---------------------------------------------------------------------------- discounts ----
+
+/** The read-only tab «Скидки» (not a block of the editor: the cabinet never sends discounts). */
+export const DISCOUNTS_TAB = 'Скидки';
+export const DISCOUNTS_TAB_HINT =
+  'Скидки этой версии справочников. Их меняют в разделе «Скидки»: включённая скидка сама попадает в новую версию.';
+export const DISCOUNTS_TAB_HEAD = [
+  'Скидка',
+  'Название в чеке',
+  'Размер',
+  'На что',
+  'Каналы',
+  'PIN',
+  'С другими скидками',
+] as const;
+/** «Категорий: 2, позиций: 1» or «Всё меню». */
+export function discountScopeText(scope: RegisterDiscount['scope']): string {
+  const parts = [];
+  if (scope.categories.length) parts.push(`категорий: ${scope.categories.length}`);
+  if (scope.products.length) parts.push(`позиций: ${scope.products.length}`);
+  if (!parts.length) return 'Всё меню';
+  const text = parts.join(', ');
+  return text[0]!.toUpperCase() + text.slice(1);
+}
+/** One line of the tab per discount of the version, by name; cells in DISCOUNTS_TAB_HEAD order. */
+export function registerDiscountRows(v: RegisterSettingsView): { id: string; cells: string[] }[] {
+  return [...v.discounts]
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru') || a.id.localeCompare(b.id))
+    .map((d) => ({
+      id: d.id,
+      cells: [
+        d.name,
+        d.receipt_name ?? 'Как название',
+        valueText(d) + (d.min_order_minor ? `, заказ от ${tenge(d.min_order_minor)}` : ''),
+        discountScopeText(d.scope),
+        channelsText(d.channels),
+        d.requires_manager_pin ? 'Нужен' : 'Не нужен',
+        d.combinable ? 'Можно' : 'Нельзя',
+      ],
+    }));
+}
+/** The empty tab: the starter set, or a version without discounts. */
+export function discountsTabEmpty(v: RegisterSettingsView): string {
+  return v.version === null
+    ? 'Справочники ещё не отправлялись на кассу: включённые скидки попадут в первую версию.'
+    : `В версии ${v.version} скидок нет.`;
 }
 
 // ---------------------------------------------------------------------- command answer ----

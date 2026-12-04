@@ -510,6 +510,32 @@
 .dc-state-active {
   font-weight: 600;
 }
+/* «Скидки на кассе» (04.12): the «На кассе» line; the words carry the state, the mark helps. */
+.dc-till {
+  font-size: 0.875rem;
+}
+.dc-till::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #8a94a6;
+  vertical-align: middle;
+}
+.dc-till-good::before {
+  background: #2f9e5b;
+}
+.dc-till-wait::before {
+  background: #d9a400;
+}
+.dc-till-bad {
+  color: #b42318;
+}
+.dc-till-bad::before {
+  background: #c92a2a;
+}
 .dc-actions {
   flex-wrap: wrap;
   gap: 6px;
