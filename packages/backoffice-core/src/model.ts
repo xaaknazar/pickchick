@@ -107,6 +107,10 @@ export const BackofficeErrorReasonSchema = z.enum([
   'POINT_SERVER_NONE',
   'POINT_SERVER_CHANGED',
   'TERMINAL_ON_OLD_SERVER',
+  // «Справочники кассы» (register-settings.ts, cloud 092, owner 04.12.2026): with `path`.
+  'REGISTER_SETTINGS_INVALID',
+  'REGISTER_REASON_BUILTIN_MISSING',
+  'REGISTER_NO_ACTIVE_REASON',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {
@@ -121,6 +125,11 @@ export class BackofficeError extends Error {
       | 'INSUFFICIENT_STOCK'
       | 'NOT_READY',
     public readonly reason?: BackofficeErrorReason,
+    /**
+     * Where in the request the refusal points (a dotted path such as `payment_types.2.name`);
+     * only with a reason. The API adds it to `error` next to the reason code.
+     */
+    public readonly path?: string,
   ) {
     super(code);
   }

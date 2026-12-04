@@ -24,7 +24,9 @@ import { placeRouting, placeRulesOf, placeRulesReady } from './store-place-rules
  *   goods, written off at the average cost of the store;
  * - an automatic «Акт списания» per account for what was not sold for money: 6.06 «Питание
  *   персонала» (staff_meal), «Маркетинг» (marketing) and 5.07 «Удаление блюд со списанием»
- *   (dish_removal: an order cancelled after the kitchen started it);
+ *   (dish_removal: an order cancelled after the kitchen started it; once the edge applied a
+ *   version of «Справочники кассы», cloud 092, only when its void/refund reason is «со списанием»
+ *   in the newest applied version: realization.ts with register-settings.ts removalWritesOff);
  * - each by store: the goods of a dish leave the store the department assigns to the dish's
  *   cooking place type («Склады списания по типам мест приготовления», cloud 091,
  *   store-place-rules.ts); no type, no rule = the main store (bo_stores.is_default).

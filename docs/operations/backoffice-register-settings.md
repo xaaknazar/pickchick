@@ -24,23 +24,136 @@
 
 ## Облако (cloud 092)
 
-- Таблицы по образцу 070: `bo_register_settings` (неизменяемые версии: id, branch_id,
-  organization_id, version, schema_version, payload, checksum, actor, created_at),
-  `bo_register_settings_deliveries`, `bo_register_settings_receipts`.
-- Чтение `ops/register-settings`: текущая версия (или стартовый набор, если версий нет) и
-  состояние доставки: опубликовано → получено точкой → применено / отклонено с причиной.
-- Команда `register_settings_publish` с полным набором (payment_types, removal_reasons,
-  cash_types): проверка по контракту, такой же набор как последняя версия = ничего не меняется,
-  иначе новая версия. Право `register.settings` (управляющий). Запись в аудит.
-- Транспорт для точки: `POST internal/v1/edge/register-settings/pull` и `/receipt`, только
-  через туннель устройства; 404, пока не включены `BACKOFFICE_ENABLED` и
-  `BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED`.
-- `cloud_pos_refunds.reason_code` (073) принимает коды по маске `^[a-z][a-z0-9_]{1,47}$`.
-- Ночной акт (`store-sales-acts.ts`): авто-акт `dish_removal` берёт только возвраты, чья причина
-  в последней применённой точкой версии отмечена «со списанием». Пока версий нет, все причины
-  считаются «со списанием» (как сейчас).
-- Инструмент владельца `infra/staging/register-settings-owner.mjs`: `inspect-092`, `deploy-092`,
-  `grants write`.
+Сделано (ветка `agent/reg-cloud`): миграция `db/cloud/migrations/092_cloud_backoffice_register_settings.sql`,
+модуль `packages/backoffice-core/src/register-settings.ts`, транспорт
+`services/api/src/register-settings-controller.ts`, инструмент владельца
+`infra/staging/register-settings-owner.mjs`, права `infra/staging/register-settings-grants.mjs`.
+
+### Таблицы 092
+
+- `bo_register_settings` — неизменяемые версии точки (триггер `commerce_immutable`): id, branch_id,
+  organization_id, version (растёт, уникальна на точке), schema_version=1, payload (весь
+  `RegisterSettingsSchema`; CHECK: settings_id/branch_id/version/schema_version совпадают с
+  колонками, ровно 8 типов оплат, 1-50 причин, до 50 типов внесений), checksum (SHA-256
+  канонического JSON, как у плана станций), actor_id, created_at.
+- `bo_register_settings_deliveries` — выдача версии точке (первая и последняя, счётчик; только
+  вперёд). Выдача не означает применение.
+- `bo_register_settings_receipts` — квитанция точки, одна на версию (applied / rejected + причина
+  `^[A-Z][A-Z_]{0,63}$`), неизменяемая.
+- `bo_register_settings_edge_state` — что точка сообщила при последнем pull (активная версия).
+  Только наблюдение; новая версия выделяется выше активной версии точки (точка из бэкапа).
+- `cloud_pos_refunds.reason_code` (073): старый CHECK со списком шести кодов найден по
+  определению (CHECK этой таблицы только на reason_code со встроенными кодами, ровно один) и
+  заменён на `cloud_pos_refunds_reason_code_mask_check` (`^[a-z][a-z0-9_]{1,47}$`). Приём продаж
+  (`pos-order-sync` sales-model) принимает ту же маску.
+
+### Чтение для кабинета
+
+`GET /v1/admin/backoffice/branches/{branchId}/ops/nomenclature?register=settings` (через кабинет —
+`operations/branches/{branchId}/ops/nomenclature?register=settings`; другие ключи запроса —
+`INVALID_REQUEST`). Читает любая роль (без finance.read). Раздел кабинета (чтение, команда,
+`capabilities.register_settings`) есть при `BACKOFFICE_CALCULATOR_ENABLED=true` (семейство
+представления номенклатуры, как склады мест приготовления) или
+`BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED=true`; при обоих выключенных ответ прежний
+(чтение — как у номенклатуры, команда — неизвестная, ключа нет). Без 092 или без прав чтения —
+`409 NOT_READY`.
+
+```json
+{
+  "version": 3,                     // null, пока версий нет
+  "settings_id": "uuid",            // null вместе с version
+  "published_at": "2026-12-04T…Z",  // null вместе с version
+  "starter": false,                 // true: версий нет, payload = стартовый набор
+  "payload": {
+    "payment_types":   [{ "code", "name", "enabled", "fiscal_policy", "sort" }],   // всегда 8
+    "removal_reasons": [{ "code", "name", "writeoff", "active", "sort" }],
+    "cash_types":      [{ "code", "name", "direction", "account", "active", "sort" }]
+  },
+  "delivery": {
+    "state": "none | published | delivered | applied | rejected",
+    "reason": null,                 // код отказа точки при rejected
+    "delivered_at": null,           // первая выдача новейшей версии точке
+    "recorded_at": null,            // время квитанции по новейшей версии
+    "applied_version": null         // новейшая версия, которую точка применила
+  },
+  "delivery_enabled": false,        // BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED
+  "can_edit": true                  // право register.settings и права записи 092
+}
+```
+
+`state` относится к новейшей версии: `none` — версий нет; `published` — версия есть, точка её ещё
+не забирала (в том числе пока выключен флаг доставки); `delivered` — выдана, квитанции нет;
+`applied` / `rejected` — ответ точки. `applied_version` остаётся прежним, если новую версию точка
+отклонила.
+
+Стартовый набор: 8 способов оплаты выключены (Наличные, Kaspi терминал, Kaspi вручную — чек
+`manual_webkassa`; ChocoFood, Яндекс Еда, Glovo, Питание персонала, Маркетинг — `not_required`);
+6 встроенных причин (Гость передумал, Неверный заказ, Качество блюда, Агрегатор отменил, Ошибка
+кассира, Другое) «со списанием» и активны; типы внесений `deposit` Внесение (in), `imprest`
+Подотчёт (out), `collection` Инкассация (out), `supplier_advance` Аванс поставщику (out), статья
+`null`. Порядок `sort` = 0, 10, 20, …
+
+### Команда `register_settings_publish`
+
+`POST /v1/admin/backoffice/branches/{branchId}/commands` тем же конвертом:
+
+```json
+{ "request_id": "uuid", "reason": "3-500 символов",
+  "command": { "type": "register_settings_publish",
+               "payment_types": [...], "removal_reasons": [...], "cash_types": [...] } }
+```
+
+- Право `register.settings` (управляющий; в `permissions[]` при `BACKOFFICE_ROLES_ENABLED`, пока у
+  роли API есть права записи 092). Команда есть при тех же флагах, что и раздел; без 092 или
+  прав `write` — `409 NOT_READY`.
+- Сервер заполняет `schema_version`, `settings_id`, `branch_id`, `version`, `published_at`,
+  `checksum`; проверяет набор контрактом; сортирует списки по `sort`, затем `code`.
+- Ответ: `{ "version": 1, "settings_id": "uuid", "changed": true }`. Тот же набор, что в новейшей
+  версии (если точка её не отклонила и не потеряла) — `changed: false`, версия не создаётся.
+- Отказы (`400 INVALID_REQUEST`, `error.code` и `error.path`):
+  `REGISTER_SETTINGS_INVALID` (путь первого неверного поля, например `payment_types.2.name`, или
+  список при повторе кода / не 8 способах), `REGISTER_REASON_BUILTIN_MISSING`
+  (`removal_reasons`), `REGISTER_NO_ACTIVE_REASON` (`removal_reasons`); без права —
+  `403 FORBIDDEN` (`ROLE_FORBIDDEN` у назначенной роли).
+- Журнал: действие `register_settings_publish`, «до» — `{version, payment_types, removal_reasons,
+cash_types}` прежней версии или `null`, «после» — ответ команды, сущность — settings_id.
+- `GET branches/{id}` — `capabilities.register_settings: true` при флаге раздела, пока 092
+  читается ролью API.
+
+### Транспорт точки
+
+`POST /internal/v1/edge/register-settings/pull` (`RegisterSettingsPullRequestSchema`
+`{active: {settings_id, version} | null}` → `{delivery: {settings, checksum} | null}`) и
+`POST /internal/v1/edge/register-settings/receipt` (`RegisterSettingsReceiptSchema` →
+`{settings_id, recorded: true}`). Заголовки устройства как у планов станций (`Authorization:
+Bearer <token>`, `X-Device-Id`), только через туннель; публичный шлюз их не ведёт. 404, пока не
+включены `BACKOFFICE_ENABLED` и `BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED`; с включённым
+флагом API не поднимается без 092 и прав `write`. Pull выдаёт только новейшую версию без
+квитанции; квитанция сверяет версию и контрольную сумму, повтор — тот же ответ, другой вердикт — 409.
+
+### Ночной акт
+
+`realization.ts` (и авто-акт `dish_removal` в `store-sales-acts.ts`): заказ, отменённый после
+начала готовки, списывается, только если хотя бы одна его причина void/возврата отмечена «со
+списанием» в новейшей версии, которую точка ПРИМЕНИЛА. Без применённой версии, без строки
+причины (заказ приложения, void без строки) или с причиной, которой нет в версии, — списывается,
+как раньше. Отмена до начала готовки не списывается никогда.
+
+### Выпуск
+
+1. Владелец: `node infra/staging/register-settings-owner.mjs inspect-092`, затем `deploy-092`
+   (ledger побайтно, 073 применена, до 092 нет других ожидающих кроме 078/083; права после
+   деплоя — `off`).
+2. `node infra/staging/register-settings-owner.mjs grants on` (кабинет читает, ночной акт видит
+   версии) или сразу `grants write` (публикация и транспорт).
+3. Выкатить API с этой веткой (флаг доставки выключен). При включённом калькуляторе в кабинете
+   появляется раздел; версии ждут точку в состоянии `published`.
+4. После сервера точки 031 и кассы: `BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED=true` (нужны
+   права `write`; переменную нужно добавить в `environment` сервиса api установленного compose,
+   как флаги калькулятора), опубликовать версию, проверить квитанцию (`delivery.state =
+applied`).
+5. Откат: флаг `false` (маршруты 404), `grants off`; таблицы 092 остаются, CHECK 073 остаётся
+   расширенным.
 
 ## Сервер точки (edge 031) и касса
 
