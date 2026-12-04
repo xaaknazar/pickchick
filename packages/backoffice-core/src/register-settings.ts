@@ -599,6 +599,8 @@ export type RegisterSettingsLabels = {
   payment_types: Record<string, string>;
   removal_reasons: Record<string, string>;
 };
+export const hasRegisterLabels = (labels: RegisterSettingsLabels) =>
+  Object.keys(labels.payment_types).length > 0 || Object.keys(labels.removal_reasons).length > 0;
 
 /**
  * Pure merge of payment type and removal reason names across applied versions of a branch

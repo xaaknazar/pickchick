@@ -3,7 +3,7 @@ import type { DatabaseClient } from '@pickchick/database';
 import { parse, periodWindow } from './model.js';
 import { NO_REVENUE_METHODS, SALES_REPORT_METHODS, averageMinor } from './sales-report.js';
 import { edgeStaffNames, type EdgeStaffName } from './edge-staff.js';
-import { appliedRegisterLabels } from './register-settings.js';
+import { appliedRegisterLabels, hasRegisterLabels } from './register-settings.js';
 
 /**
  * «Касса» of the back office (lane bo-ui, design-bo-ui.md 5.1; iiko-gap P0-1, P0-2, P0-3, P0-5).
@@ -882,6 +882,7 @@ export async function readPosDay(db: Db, branch: string, input: unknown, now: Da
       total_minor: (v.sales - v.voids - v.refunds).toString(),
     };
   });
+  const registerLabels = await appliedRegisterLabels(db, branch);
   return {
     schema_version: 1 as const,
     branch_id: branch,
@@ -963,7 +964,7 @@ export async function readPosDay(db: Db, branch: string, input: unknown, now: Da
         }
       : null,
     staff,
-    register_labels: await appliedRegisterLabels(db, branch),
+    ...(hasRegisterLabels(registerLabels) ? { register_labels: registerLabels } : {}),
     limits: { ...POS_DAY_LIMITS },
     truncated,
   };
@@ -1019,16 +1020,15 @@ export async function posOrderExtras(
 
 /** The receipt card of one POS order for the order dialog (null without cloud073 or no sale). */
 export async function posOrderCard(db: Db, branch: string, orderId: string, cashier: boolean) {
-  if (!(await posDayReadable(db)))
-    return { pos_sale: null, pos_staff: {}, pos_terminal: null, pos_register_labels: null };
+  if (!(await posDayReadable(db))) return { pos_sale: null, pos_staff: {}, pos_terminal: null };
   const [card] = await posSaleCards(db, branch, [orderId]);
-  if (!card)
-    return { pos_sale: null, pos_staff: {}, pos_terminal: null, pos_register_labels: null };
+  if (!card) return { pos_sale: null, pos_staff: {}, pos_terminal: null };
   const terminals = await posTerminals(db, branch, { pos: true, cashier });
+  const registerLabels = await appliedRegisterLabels(db, branch);
   return {
     pos_sale: card,
     pos_staff: await posStaffNames(db, branch, staffIds([card])),
     pos_terminal: terminals.find((t) => t.terminal_id === card.terminal_id) ?? null,
-    pos_register_labels: await appliedRegisterLabels(db, branch),
+    ...(hasRegisterLabels(registerLabels) ? { pos_register_labels: registerLabels } : {}),
   };
 }
