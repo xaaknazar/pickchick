@@ -346,3 +346,58 @@ export function newItemCode(items: readonly ChecklistItem[]) {
   while (items.some((i) => i.code === `item_${n}`)) n++;
   return `item_${n}`;
 }
+
+export type ShiftPrintRow = {
+  label: string;
+  answer: string;
+  comment: string;
+  autoCheck: string;
+};
+export type ManagerShiftPrintSheet = {
+  title: string;
+  meta: string[];
+  headers: string[];
+  opening: ShiftPrintRow[];
+  closing: ShiftPrintRow[] | null;
+  handover: string | null;
+  signatures: string[];
+};
+const shiftDmy = (day: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : day;
+};
+const printItems = (items: readonly StoredAnswer[] | undefined): ShiftPrintRow[] =>
+  (items ?? []).map((a) => ({
+    label: a.label,
+    answer: ANSWER_LABELS[a.status],
+    comment: (a.comment ?? '').trim() || '-',
+    autoCheck: a.check && a.auto ? checkText(a.auto, a.check) : '-',
+  }));
+/** A4 print sheet for «Смена менеджера» (workforce.css @media print, .sp-print-root). */
+export function managerShiftPrintModel(shift: ManagerShift): ManagerShiftPrintSheet {
+  const meta = [
+    `День смены: ${shiftDmy(shift.business_date)}.`,
+    `Открыта: ${almatyDateTime(shift.opened_at)}${shift.opened_by_name ? ', открыл(а) ' + shift.opened_by_name : ''}.`,
+  ];
+  const closed = Boolean(shift.closing && !shift.closing.draft);
+  if (shift.closed_at)
+    meta.push(
+      `Закрыта: ${almatyDateTime(shift.closed_at)}${shift.closed_by_name ? ', закрыл(а) ' + shift.closed_by_name : ''}.`,
+    );
+  meta.push(`Шаблон чек-листа: версия ${shift.template_version}.`);
+  const handover = closed ? (shift.closing?.handover ?? '').trim() || '-' : null;
+  return {
+    title: shiftTitle(shift),
+    meta,
+    headers: ['Пункт', 'Ответ', 'Комментарий', 'Авто-проверка'],
+    opening: printItems(shift.opening.items),
+    closing: closed ? printItems(shift.closing?.items) : null,
+    handover,
+    signatures: closed
+      ? [
+          'Сдал смену: ____________________   Подпись: __________',
+          'Принял смену: ____________________   Подпись: __________',
+        ]
+      : ['Менеджер смены: ____________________   Подпись: __________'],
+  };
+}

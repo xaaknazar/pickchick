@@ -7,6 +7,7 @@ import {
   allowedFor,
   assignCommand,
   assignmentDayView,
+  assignmentPrintModel,
   clock,
   dmy,
   intervalText,
@@ -20,6 +21,7 @@ import {
   validTime,
   type Assignment,
   type AssignmentDay,
+  type AssignmentPrintSheet,
 } from './assignment-model.js';
 
 type Data = Record<string, unknown>;
@@ -68,6 +70,42 @@ function dialog(title: string, sub: string, testId: string) {
   d.showModal();
   d.addEventListener('close', () => d.remove());
   return d;
+}
+
+/** A4 print sheet for «Расстановка» (workforce.css @media print, .sp-print-root). */
+function printAssignment(sheet: AssignmentPrintSheet) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'sp-print-root';
+  root.append(el('h1', '', sheet.title));
+  for (const line of sheet.meta) root.append(el('p', '', line));
+  if (sheet.earlier.length) {
+    root.append(el('h2', '', 'Не закрыты интервалы прошлых дней'));
+    for (const line of sheet.earlier) root.append(el('p', '', line));
+  }
+  const t = el('table', 'count-sheet');
+  const head = el('tr');
+  for (const h of sheet.headers) head.append(el('th', '', h));
+  t.append(head);
+  for (const r of sheet.rows) {
+    const tr = el('tr');
+    for (const cell of r) tr.append(el('td', '', cell));
+    t.append(tr);
+  }
+  root.append(t);
+  if (sheet.free.length) root.append(el('p', '', `Не расставлены: ${sheet.free.join(', ')}.`));
+  for (const sig of sheet.signatures) root.append(el('p', '', sig));
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 60000);
 }
 
 /**
@@ -175,7 +213,8 @@ export class AssignmentPage {
     );
     place.disabled = !write || v.employees.length === 0;
     if (why) place.title = why;
-    bar.append(place);
+    const onPrint = () => printAssignment(assignmentPrintModel(v));
+    bar.append(place, button('Печать', onPrint, 'button subtle', 'as-print'));
     p.append(bar);
     const notes: string[] = [
       `День смены ${dmy(v.date)}${v.date === v.today ? ' (сегодня)' : ''}. Время с 00:00 до 05:59 - ночь после этого дня.`,
