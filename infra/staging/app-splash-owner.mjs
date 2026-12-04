@@ -84,9 +84,7 @@ export async function migrateAppSplash(client, directory) {
     guard(sha(await source(r.version)) === r.checksum, `Changed migration: ${r.version}`);
   }
   guard(!rows.some((r) => r.version === MIGRATION), 'Already deployed');
-  const earlierPending = files.filter(
-    (f) => f < MIGRATION && !rows.some((r) => r.version === f),
-  );
+  const earlierPending = files.filter((f) => f < MIGRATION && !rows.some((r) => r.version === f));
   guard(earlierPending.length === 0, `Missing earlier migrations: ${earlierPending.join(', ')}`);
   for (const name of APP_SPLASH_RELATIONS) {
     const exists = (await client.query('SELECT to_regclass($1) r', [name])).rows[0]?.r !== null;

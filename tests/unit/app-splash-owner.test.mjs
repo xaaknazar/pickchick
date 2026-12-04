@@ -15,9 +15,8 @@ const MIGRATIONS = fileURLToPath(new URL('../../db/cloud/migrations/', import.me
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 function mockClient({ skip = [MIGRATION], existingTable = null, tamper = null } = {}) {
-  const files = readdirSync(MIGRATIONS)
-    .filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n))
-    .sort();
+  const files = readdirSync(MIGRATIONS).filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n));
+  files.sort();
   const rows = files
     .filter((f) => !skip.includes(f))
     .map((f) => ({
@@ -60,10 +59,7 @@ test('migrateAppSplash / deployAppSplash: applies skipped 078 when 079..091 are 
   const c = mockClient();
   const out = await deployAppSplash(c, { directory: MIGRATIONS, inspect: true });
   assert.deepEqual(out, { inspect: true, applied: [MIGRATION], grants: {} });
-  assert.equal(
-    c.executed.some((e) => e.insert === MIGRATION),
-    true,
-  );
+  assert.equal(c.executed.some((e) => e.insert === MIGRATION), true);
 });
 
 test('migrateAppSplash refuses already deployed, earlier gap, tampered checksum, or existing table', async () => {
