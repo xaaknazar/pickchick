@@ -114,8 +114,9 @@ with sync_playwright() as pw:
         button(page, 'Промокод').click()
         expect(page.locator('.pos-toast')).to_have_text('Эта функция пока не подключена.')
 
-        # KS8: no default service mode, the pay button names what is missing.
-        expect(page.get_by_test_id('sale-channels')).to_be_visible()
+        # KS8: no default service mode, the pay button names what is missing. A hall order shows no
+        # channel tabs (owner 04.12.2026 «как в iiko»): Яндекс Еда and Glovo are payment tiles.
+        expect(page.get_by_test_id('sale-channels')).to_have_count(0)
         tile.click()
         choose = button(page, 'Выберите: в зале или с собой')
         expect(choose).to_be_visible()
@@ -145,7 +146,8 @@ with sync_playwright() as pw:
         expect(pay).to_be_visible()
         expect(pay.locator('.sale-hint')).to_have_text('Выберите способ оплаты')
         expect(page.get_by_test_id('sale-pay-confirm')).to_have_attribute('aria-disabled', 'true')
-        for label in ('НАЛИЧНЫЕ', 'KASPI ТЕРМИНАЛ', 'KASPI ВРУЧНУЮ', 'СМЕШАННАЯ', 'CHOCOFOOD', 'ПИТАНИЕ СОТРУДНИКА', 'МАРКЕТИНГ'):
+        for label in ('НАЛИЧНЫЕ', 'KASPI ТЕРМИНАЛ', 'KASPI ВРУЧНУЮ', 'СМЕШАННАЯ', 'CHOCOFOOD', 'ПИТАНИЕ СОТРУДНИКА', 'МАРКЕТИНГ',
+                      'ЯНДЕКС ЕДА', 'GLOVO'):
             expect(pay.get_by_role('button', name=re.compile(label))).to_be_visible()
         pay.get_by_role('button', name=re.compile('НАЛИЧНЫЕ')).click()
         keys(page, '.sale-pay .sale-keys', '5000')
@@ -177,18 +179,18 @@ with sync_playwright() as pw:
         capture(page, 'sale-done-1920.png')
         button(page, 'Новый заказ').click()
 
-        # Aggregator: channel, its number, channel price, always takeaway, delivery pickup.
+        # Aggregator from the payment screen: its number, channel price, takeaway, delivery pickup.
         tile.click()
-        page.get_by_test_id('sale-channels').get_by_role('button', name='ЯНДЕКС ЕДА', exact=True).click()
-        button(page, 'Введите номер заказа агрегатора').click()
+        button(page, re.compile('^С СОБОЙ'), exact=False).click()
+        button(page, 'К ОПЛАТЕ · 3 490 ₸').click()
+        button(page, 'Гость подтвердил - к оплате').click()
+        pay = page.locator('.sale-pay')
+        pay.get_by_role('button', name=re.compile('ЯНДЕКС ЕДА')).click()
         entry = page.locator('.sale-entry')
         expect(entry.get_by_text('Номер заказа Яндекс Еды', exact=True)).to_be_visible()
         for key in 'YA-123':
             entry.get_by_role('button', name=key, exact=True).click()
         entry.get_by_role('button', name='Готово', exact=True).click()
-        expect(page.get_by_test_id('sale-external-ref')).to_contain_text('YA-123')
-        capture(page, 'sale-order-aggregator-1920.png')
-        button(page, 'К ОПЛАТЕ · 3 490 ₸').click()
         expect(page.get_by_test_id('sale-review-type')).to_have_text('ДОСТАВКА · ЯНДЕКС ЕДА №YA-123')
         expect(page.get_by_test_id('sale-review-total')).to_have_text('3 590 ₸')
         button(page, 'Гость подтвердил - к оплате').click()
@@ -296,10 +298,9 @@ with sync_playwright() as pw:
         urlopen(fixture['control'] + '/desk-2').read()
         urlopen(fixture['control'] + '/config-ok').read()
         nav.get_by_role('button', name=re.compile('^ЗАКАЗ$')).click()
-        expect(page.get_by_test_id('sale-channels')).to_be_visible(timeout=10000)
-        assert page.evaluate(HINT) == 'pos_sale'
         chip = nav.locator('.nav-info > div:not(.lock-action)')
-        expect(chip).to_contain_text('Кассир · касса 2')
+        expect(chip).to_contain_text('Кассир · касса 2', timeout=10000)
+        assert page.evaluate(HINT) == 'pos_sale'
         assert page.evaluate(DESK_HINT) == '2'
 
         # Part B on an edge that sells again: refund, void, Webkassa tab, X report, closing.

@@ -3064,14 +3064,9 @@ test('screens: order screen never preselects the service mode and names what is 
   const { view, said } = screens(model);
   // What the app renders: the order screen values win over the closed overlays.
   let order = view.templateValues(legacyValues);
-  assert.equal(order.saleChannelBar, true);
+  assert.equal(order.saleChannelBar, false, 'a hall order shows no channel tabs (owner 04.12)');
   assert.equal(order.isSalePay, false);
   assert.equal(order.payBtnLabel, 'К ОПЛАТЕ');
-  assert.deepEqual(
-    order.saleChannels.map((c) => c.label),
-    ['ЗАЛ', 'ЯНДЕКС ЕДА'],
-    'a switched-off channel is not shown',
-  );
   model.quantity(edge.item.variant_id, 1);
   order = view.orderValues(legacyValues);
   assert.equal(order.payBtnLabel, 'Выберите: в зале или с собой');
@@ -3090,8 +3085,14 @@ test('screens: order screen never preselects the service mode and names what is 
   assert.equal(order.modeOpts[1].bg, 'var(--blue)');
   assert.equal(order.payBtnLabel, 'К ОПЛАТЕ · 6 990 ₸');
   assert.equal(order.payBtnBg, undefined, 'the designer colours of an active button stay');
-  await order.saleChannels[1].pick();
+  model.setChannel('yandex_eda');
   order = view.orderValues(legacyValues);
+  assert.equal(order.saleChannelBar, true, 'an aggregator order shows the way back to hall');
+  assert.deepEqual(
+    order.saleChannels.map((c) => c.label),
+    ['ЗАЛ', 'ЯНДЕКС ЕДА'],
+    'a switched-off channel is not shown',
+  );
   assert.equal(order.saleRefShown, true);
   assert.equal(order.saleRefTitle, 'Номер заказа Яндекс Еды*');
   assert.equal(order.payBtnLabel, 'Введите номер заказа агрегатора');
@@ -3100,6 +3101,32 @@ test('screens: order screen never preselects the service mode and names what is 
   await order.toPay();
   assert.equal(view.values().saleEntryOpen, true, 'the number is asked first');
   assert.equal(view.values().saleEntryTitle, 'Номер заказа Яндекс Еды');
+});
+
+test('screens: Яндекс Еда on the hall payment screen asks the number and repeats the aggregator total', async () => {
+  const edge = saleEdge();
+  const model = await saleCashier(edge);
+  const { view } = screens(model);
+  await reviewed(model, edge);
+  view.setState({ screen: 'pay' });
+  const tile = view.values().saleTiles.find((t) => t.label === 'ЯНДЕКС ЕДА');
+  await tile.pick();
+  assert.equal(model.state.saleDraft.channel, 'yandex_eda');
+  assert.equal(model.state.draft.service_mode, 'takeaway');
+  assert.equal(model.state.quote, null, 'the hall total is not paid by the aggregator');
+  assert.equal(view.values().saleEntryOpen, true);
+  assert.equal(view.values().saleEntryTitle, 'Номер заказа Яндекс Еды');
+  await tap(view.values().saleEntryKeys, ['Y', 'A', '-', '1', '2', '3']);
+  await view.values().saleEntrySave();
+  const values = view.values();
+  assert.equal(values.isSaleReview, true, 'the new total is repeated first');
+  assert.equal(values.saleReviewType, 'ДОСТАВКА · ЯНДЕКС ЕДА №YA-123');
+  await values.saleReviewConfirm();
+  assert.equal(view.state.method, 'aggregator');
+  assert.deepEqual(
+    view.values().saleTiles.map((t) => t.label),
+    ['ОПЛАЧЕНО АГРЕГАТОРОМ'],
+  );
 });
 
 test('screens: payment tiles follow pos/config; an aggregator order has one tile', async () => {
@@ -3112,7 +3139,16 @@ test('screens: payment tiles follow pos/config; an aggregator order has one tile
   view.setState({ screen: 'pay' });
   assert.deepEqual(
     view.values().saleTiles.map((t) => t.label),
-    ['НАЛИЧНЫЕ', 'KASPI ТЕРМИНАЛ', 'СМЕШАННАЯ', 'CHOCOFOOD', 'ПИТАНИЕ СОТРУДНИКА', 'МАРКЕТИНГ'],
+    [
+      'НАЛИЧНЫЕ',
+      'KASPI ТЕРМИНАЛ',
+      'СМЕШАННАЯ',
+      'CHOCOFOOD',
+      'ПИТАНИЕ СОТРУДНИКА',
+      'МАРКЕТИНГ',
+      'ЯНДЕКС ЕДА',
+      'GLOVO',
+    ],
   );
   model.state.posConfig.methods.find((m) => m.code === 'kaspi_terminal').allow_in_mix = false;
   assert.ok(!view.values().saleTiles.some((t) => t.label === 'СМЕШАННАЯ'), 'needs two methods');
@@ -3320,7 +3356,7 @@ test('screens: mixed payment parts, staff meal with the PIN modal, aggregator nu
   await view.values().saleNext();
 
   model.quantity(edge.item.variant_id, 1);
-  await view.orderValues(legacyValues).saleChannels[1].pick();
+  model.setChannel('yandex_eda');
   await view.orderValues(legacyValues).saleRefPick();
   await tap(view.values().saleEntryKeys, ['Y', 'A']);
   await view.values().saleEntrySave();
