@@ -484,12 +484,28 @@ test('stop list v2 shows catalog names, edge versions, open commands and edge ve
       f.stop({ catalog_ref: { product_id: 'toast' }, expected_version: 0 }),
     );
     await f.heartbeat4();
+    // The same heartbeat reports the edge's stop states, toast at 5 (as the worker does).
+    const toastState = {
+      id: toast,
+      version: 5,
+      stopped: false,
+      source: 'pos',
+      expiresAt: null,
+      shiftScoped: false,
+    };
     await f.heartbeat4({
       stopReceipts: [{ commandId: stale.command_id, result: 'conflict', version: 5 }],
+      stopStates: [toastState],
     });
     row = (await f.bo.stops(f.manager.token, f.branch)).items.find((i) => i.variant_id === toast);
     assert.equal(row.last_result.state, 'conflict');
     assert.equal(row.version, 5);
+    // A replaced point server (04.12.2026) never stopped toast: its report has no toast, so the
+    // next command expects 0, not the old server's 5 from the last verdict.
+    await f.heartbeat4();
+    row = (await f.bo.stops(f.manager.token, f.branch)).items.find((i) => i.variant_id === toast);
+    assert.equal(row.last_result.state, 'conflict');
+    assert.equal(row.version, 0);
 
     // An unanswered command shows as expired once its deadline passes.
     const lost = await f.bo.requestStop(
