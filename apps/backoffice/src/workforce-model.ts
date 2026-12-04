@@ -298,3 +298,97 @@ export class WorkforceModel {
     return ok;
   }
 }
+
+export type PayrollPrintRowInput = {
+  employee: string;
+  base_minor: string;
+  bonus_minor: string;
+  additions_minor: string;
+  deductions_minor: string;
+  total_minor: string;
+  status: string;
+};
+export type PayrollPrintSheet = {
+  title: string;
+  meta: string[];
+  headers: string[];
+  rows: string[][];
+  totals: string[];
+  signatures: string[];
+};
+
+const PAYROLL_STATUS_LABELS: Readonly<Record<string, string>> = {
+  draft: 'Черновик',
+  confirmed: 'Подтверждено',
+  paid: 'Выплачено',
+};
+const payrollMoney = (value: string) => {
+  const n = BigInt(value || '0');
+  const neg = n < 0n;
+  const a = neg ? -n : n;
+  const whole = (a / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const part = a % 100n;
+  return `${neg ? '-' : ''}${whole}${part ? ',' + part.toString().padStart(2, '0') : ''} ₸`;
+};
+
+/** Printable A4 salary payout sheet («Платёжная ведомость») with exact BigInt totals (pure). */
+export function payrollPrintModel(input: {
+  month: string;
+  closed: boolean;
+  rows: PayrollPrintRowInput[];
+}): PayrollPrintSheet {
+  const ym = input.month.slice(0, 7);
+  let sumBase = 0n;
+  let sumBonus = 0n;
+  let sumDeductions = 0n;
+  let sumTotal = 0n;
+  const rows = input.rows.map((r, i) => {
+    const base = BigInt(r.base_minor || '0');
+    const bonus = BigInt(r.additions_minor || '0') + BigInt(r.bonus_minor || '0');
+    const deductions = BigInt(r.deductions_minor || '0');
+    const total = BigInt(r.total_minor || '0');
+    sumBase += base;
+    sumBonus += bonus;
+    sumDeductions += deductions;
+    sumTotal += total;
+    return [
+      String(i + 1),
+      r.employee,
+      payrollMoney(base.toString()),
+      payrollMoney(bonus.toString()),
+      payrollMoney(deductions.toString()),
+      payrollMoney(total.toString()),
+      PAYROLL_STATUS_LABELS[r.status] ?? r.status,
+      '',
+    ];
+  });
+  return {
+    title: `Платёжная ведомость за ${ym}`,
+    meta: [
+      `Период: ${ym} (${input.closed ? 'период закрыт' : 'период открыт'})`,
+      `Сотрудников: ${rows.length} · Итого к выплате: ${payrollMoney(sumTotal.toString())}`,
+    ],
+    headers: [
+      '№',
+      'Сотрудник',
+      'База',
+      'Доплаты / KPI',
+      'Авансы / удержания',
+      'К выплате',
+      'Статус',
+      'Подпись',
+    ],
+    rows,
+    totals: [
+      '',
+      'Итого',
+      payrollMoney(sumBase.toString()),
+      payrollMoney(sumBonus.toString()),
+      payrollMoney(sumDeductions.toString()),
+      payrollMoney(sumTotal.toString()),
+      '',
+      '',
+    ],
+    signatures: ['Управляющий', 'Бухгалтер'],
+  };
+}

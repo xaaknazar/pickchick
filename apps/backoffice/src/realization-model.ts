@@ -239,3 +239,77 @@ export function realizationCsv(act: RealizationAct): string[][] {
     ]),
   ];
 }
+
+export type RealizationPrintSheet = {
+  title: string;
+  meta: string[];
+  unlinked: string[][];
+  goods: string[][];
+  goodsTotal: string;
+  positions: string[][];
+  warnings: string[];
+  signatures: string[];
+};
+
+const printDate = (iso: string) => {
+  const [y, m, d] = iso.split('-');
+  return d && m && y ? `${d}.${m}.${y}` : iso;
+};
+const printMoney = (value: string | null) => {
+  if (value === null) return '-';
+  const n = BigInt(value);
+  const neg = n < 0n;
+  const a = neg ? -n : n;
+  const whole = (a / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const part = a % 100n;
+  return `${neg ? '-' : ''}${whole}${part ? ',' + part.toString().padStart(2, '0') : ''} ₸`;
+};
+
+/** Printable A4 sheet data for «Акт реализации» (pure, no DOM). */
+export function realizationPrintModel(act: RealizationAct): RealizationPrintSheet {
+  const channels = channelTotals(act).map(
+    (c) =>
+      `${ACT_CHANNEL_LABELS[c.channel]}: ${c.sold}` +
+      (c.unlinked ? ` (не списывается ${c.unlinked})` : ''),
+  );
+  const meta = [
+    `Точка iiko: ${act.department?.name ?? 'не определена'}`,
+    `Заказов: ${act.orders.orders}` +
+      (act.orders.excluded ? `, отменено до кухни: ${act.orders.excluded}` : '') +
+      (act.orders.without_revenue ? `, без выручки: ${act.orders.without_revenue}` : ''),
+    ...(channels.length ? [`Каналы: ${channels.join('; ')}`] : []),
+    `Себестоимость: ${printMoney(act.totals.cost_minor)}` +
+      (act.totals.complete ? '' : ' (неполная)'),
+    ...(!act.sources.pos ? ['Продажи кассы недоступны: только приложение и киоск.'] : []),
+    ...(act.sources.truncated ? ['Показана часть продаж дня (достигнут предел строк).'] : []),
+  ];
+  return {
+    title: `Акт реализации за ${printDate(act.date)}`,
+    meta,
+    unlinked: act.unlinked.map((p) => [
+      positionName(p),
+      ACT_CHANNEL_LABELS[p.channel],
+      String(p.quantity),
+      STATUS_LABELS[p.status] + (p.item?.name ? ` (${p.item.name})` : ''),
+    ]),
+    goods: act.goods.map((g, i) => [
+      String(i + 1),
+      g.num ?? '-',
+      g.name ?? g.item_id,
+      GOODS_KIND_LABELS[g.kind],
+      actQuantity(g.quantity, g.unit),
+      printMoney(g.unit_cost_minor),
+      printMoney(g.cost_minor),
+    ]),
+    goodsTotal: printMoney(act.totals.cost_minor),
+    positions: act.positions.map((p) => [
+      ACT_CHANNEL_LABELS[p.channel],
+      positionName(p),
+      String(p.quantity),
+      p.item ? `${p.item.name ?? 'удалено'}${p.item.num ? ` (${p.item.num})` : ''}` : '-',
+      p.status === 'ok' ? printMoney(p.cost_minor) : STATUS_LABELS[p.status],
+    ]),
+    warnings: act.warnings.map((w) => `${WARNING_LABELS[w.code]}: ${w.name ?? w.item_id}`),
+    signatures: ['Управляющий', 'Бухгалтер-калькулятор'],
+  };
+}
