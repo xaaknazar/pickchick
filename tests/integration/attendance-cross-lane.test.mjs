@@ -117,7 +117,8 @@ test('cross-lane: a cabinet card signs in on the cash desk, its personal shift r
         { enabled: true, branchId: c.branch, origin: url, identity },
         createPosSalesSchedule(),
       );
-      assert.deepEqual(sent, { state: 'delivered', count: 2, more: false });
+      // Both marks and the PIN sign-in (a journal event of edge 037 / cloud 101).
+      assert.deepEqual(sent, { state: 'delivered', count: 3, more: false });
       const pending = await c.edge.pool.query(
         'SELECT count(*)::int AS n FROM pos_sale_outbox WHERE acknowledged_at IS NULL',
       );
