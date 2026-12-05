@@ -393,6 +393,7 @@ export class AdminUsers {
 
   /** «Пользователи» and «Роли»: people, their roles per point, the roles, the journal. */
   async read(token: string, branch: string) {
+    this.on();
     return transaction(this.pool, async (db) => {
       await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       const issuer = await this.scope(db, token, branch);
@@ -524,6 +525,7 @@ export class AdminUsers {
 
   /** The commands of both screens (module comment); one organization lock each. */
   async command(token: string, branch: string, input: unknown) {
+    this.on();
     const body = parse(AdminRequest, input);
     return transaction(this.pool, async (db) => {
       const issuer = await this.scope(db, token, branch);
