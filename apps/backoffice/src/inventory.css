@@ -707,11 +707,13 @@
 .au-rights {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  align-items: start;
   gap: 12px;
 }
 .au-group {
   min-width: 0;
   display: grid;
+  align-content: start;
   gap: 6px;
   border: 1px solid #d5deea;
   border-radius: 12px;

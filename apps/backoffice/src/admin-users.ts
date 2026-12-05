@@ -759,6 +759,8 @@ export class InvitePage {
     who.dataset.testid = 'invite-who';
     card.append(who);
     const form = el('form', 'login-form');
+    // Our own words for a short or repeated password, not the bubble of the browser.
+    form.noValidate = true;
     const mk = (label: string, id: string) => {
       const wrap = el('label', 'field');
       const input = el('input');
