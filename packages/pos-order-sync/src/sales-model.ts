@@ -3,6 +3,7 @@ import {
   ManagerApprovalActionSchema,
   POS_PAYMENT_METHOD_POLICY,
   PosAttendanceEventSchema,
+  PosAuditEventSchema,
   PosFiscalReceiptSchema,
   PosPaymentConfirmationSchema,
   PosPaymentMethodSchema,
@@ -56,6 +57,7 @@ export const PosSaleEventKindSchema = z.enum([
   'fiscal',
   'shift_report',
   'attendance',
+  'audit',
 ]);
 export const PosSaleWireTenderSchema = z.strictObject({
   tender_id: uuid,
@@ -134,6 +136,11 @@ export const PosSaleShiftReportPayloadSchema = z.strictObject({
  * close of a personal shift. Its branch_id repeats the envelope's.
  */
 export const PosSaleAttendancePayloadSchema = PosAttendanceEventSchema;
+/**
+ * `audit` («Журнал событий», edge 037, cloud 101; contracts pos-audit.ts): one row of the edge
+ * local_audit of a listed action with its details. Its branch_id repeats the envelope's.
+ */
+export const PosSaleAuditPayloadSchema = PosAuditEventSchema;
 const envelope = { event_id: uuid, branch_id: uuid, sequence, occurred_at: datetime };
 export const PosSaleEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...envelope, kind: z.literal('sale'), payload: PosSaleSalePayloadSchema }),
@@ -150,6 +157,7 @@ export const PosSaleEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('attendance'),
     payload: PosSaleAttendancePayloadSchema,
   }),
+  z.strictObject({ ...envelope, kind: z.literal('audit'), payload: PosSaleAuditPayloadSchema }),
 ]);
 /** POST body; `{events: []}` is the support probe (any 200 = the cloud supports posSales). */
 export const PosSaleBatchSchema = z.strictObject({
@@ -343,6 +351,10 @@ export function posSaleEventViolation(event: PosSaleEvent): string | null {
       return event.payload.branch_id.toLowerCase() === event.branch_id.toLowerCase()
         ? null
         : 'attendance_branch';
+    case 'audit':
+      return event.payload.branch_id.toLowerCase() === event.branch_id.toLowerCase()
+        ? null
+        : 'audit_branch';
   }
 }
 

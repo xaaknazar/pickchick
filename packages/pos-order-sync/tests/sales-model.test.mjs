@@ -385,3 +385,65 @@ test('an attendance mark is a posSales event of its own kind, in its own branch'
   assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(elsewhere)), 'attendance_branch');
   assert.throws(() => parsePosSaleEvent(elsewhere), { code: 'INVALID_REQUEST' });
 });
+
+// «Журнал событий» (edge 037, cloud 101; packages/contracts/src/pos-audit.ts): one listed row of
+// local_audit travels as kind 'audit'; the pinned vectors stay as they are.
+const audit = (change = () => {}) => {
+  const event = copy(vectors.sale_cash_with_change.event);
+  const payload = {
+    audit_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e70',
+    branch_id: event.branch_id,
+    staff_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e71',
+    staff_name: 'Синтетический "менеджер" \\ 🍗',
+    action: 'cash_shift.movement',
+    resource_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e72',
+    occurred_at: '2026-12-05T13:00:00.123456Z',
+    terminal_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e73',
+    details: {
+      cash_shift_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e74',
+      direction: 'out',
+      amount_minor: '250000',
+      reason: 'Синтетическая инкассация',
+    },
+  };
+  const result = { ...event, kind: 'audit', payload };
+  change(payload, result);
+  return result;
+};
+
+test('an audit row is a posSales event of its own kind, in its own branch, without secrets', () => {
+  const event = audit();
+  assert.deepEqual(parsePosSaleEvent(event), event);
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(event)), null);
+  const login = audit((p) => {
+    p.action = 'staff.pin_login';
+    delete p.details;
+  });
+  assert.deepEqual(parsePosSaleEvent(login), login);
+  const closed = audit((p) => {
+    p.action = 'cash_shift.closed';
+    p.details = {
+      cash_shift_id: p.details.cash_shift_id,
+      counted_cash_minor: '507000',
+      discrepancy_minor: '-500',
+    };
+  });
+  assert.deepEqual(parsePosSaleEvent(closed), closed);
+  for (const broken of [
+    audit((p) => (p.action = 'personal_shift.opened')),
+    audit((p) => (p.action = 'staff.roster_pin_set')),
+    audit((p) => (p.token = 'a'.repeat(64))),
+    audit((p) => (p.details.pin = '1234')),
+    audit((p) => (p.details.amount_minor = '-1')),
+    audit((p) => (p.details.direction = 'sideways')),
+    audit((p) => (p.occurred_at = 'today')),
+    audit((p, e) => (e.payload = vectors.sale_cash_with_change.event.payload)),
+    { ...copy(vectors.sale_cash_with_change.event), payload: audit().payload },
+  ])
+    assert.throws(() => parsePosSaleEvent(broken), { code: 'INVALID_REQUEST' });
+  const elsewhere = audit((p) => (p.branch_id = '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e75'));
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(elsewhere)), 'audit_branch');
+  assert.throws(() => parsePosSaleEvent(elsewhere), { code: 'INVALID_REQUEST' });
+  // The canonical hash is the one the edge trigger computes (event-journal-edge.test.mjs).
+  assert.equal(posSalePayloadHash(event), hashJson(event.payload));
+});

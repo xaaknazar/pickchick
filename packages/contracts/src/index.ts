@@ -775,6 +775,7 @@ export * from './station-plans.js';
 export * from './register-settings.js';
 export * from './staff-roster.js';
 export * from './pos-attendance.js';
+export * from './pos-audit.js';
 export * from './pos-discounts.js';
 export * from './kds.js';
 

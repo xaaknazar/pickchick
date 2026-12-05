@@ -51,6 +51,14 @@ import type { PosSaleBatchResult, PosSaleEvent } from './sales-model.js';
  * proposes as a paid interval. An unknown account keeps its mark with no card and no workforce
  * event; the batch is never rejected for it. A cloud without 098 or its grants (or without the
  * workforce rights) ends the batch before the event, never parked, as for Wolt and discounts.
+ *
+ * «Журнал событий» (cloud 101, edge 037; docs/operations/backoffice-admin.md, slice 2): an `audit`
+ * event is one row of the edge local_audit of a listed action with its details (contracts
+ * pos-audit.ts). It is stored once in cloud_pos_audit (unique audit_id; the same row under another
+ * event id with the same payload hash is acknowledged without a second row, another payload is a
+ * CONFLICT). Nothing is resolved here: the journal names the person when it reads. A cloud without
+ * 101 or its grants ends the batch before the event, never parked: the edge keeps it and sends it
+ * again, as for attendance without 098.
  */
 
 export type PosSaleRejectCode = 'CONFLICT' | 'INVALID_EVENT';
@@ -105,6 +113,19 @@ async function woltWritable(client: DatabaseClient) {
 }
 /** The mark cannot be stored by this cloud yet (module comment). */
 class AttendanceNotReady extends Error {}
+/** The audit row cannot be stored by this cloud yet (module comment). */
+class AuditNotReady extends Error {}
+/** cloud 101 is installed and this role may store an audit row. */
+async function auditWritable(client: DatabaseClient) {
+  const row = (
+    await client.query<{ ready: boolean }>(
+      `SELECT CASE WHEN to_regclass('cloud_pos_audit') IS NULL THEN false
+         ELSE has_table_privilege('cloud_pos_audit','SELECT')
+           AND has_table_privilege('cloud_pos_audit','INSERT') END AS ready`,
+    )
+  ).rows[0];
+  return row?.ready === true;
+}
 /** cloud 098 is installed and this role may store a mark and its workforce event. */
 async function attendanceWritable(client: DatabaseClient) {
   const row = (
@@ -565,6 +586,50 @@ async function applyAttendance(
   );
 }
 
+type AuditEvent = PosSaleEvent & { kind: 'audit' };
+/** One audit row of the edge (module comment): stored once, never changed. */
+async function applyAudit(
+  client: DatabaseClient,
+  branch: string,
+  device: string,
+  event: AuditEvent,
+  hash: string,
+) {
+  if (!(await auditWritable(client))) throw new AuditNotReady();
+  const p = event.payload;
+  const stored = (
+    await client.query<{ branch_id: string; payload_hash: string }>(
+      'SELECT branch_id,payload_hash FROM cloud_pos_audit WHERE audit_id=$1',
+      [p.audit_id],
+    )
+  ).rows[0];
+  if (stored) {
+    // Sent again under another event id: nothing new is stored.
+    if (stored.branch_id !== branch || stored.payload_hash !== hash)
+      throw new Rejection('CONFLICT', 'audit_identity');
+    return;
+  }
+  await client.query(
+    `INSERT INTO cloud_pos_audit(audit_id,branch_id,device_id,event_id,payload_hash,staff_id,
+     staff_name,action,resource_id,terminal_id,occurred_at,details)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`,
+    [
+      p.audit_id,
+      branch,
+      device,
+      event.event_id,
+      hash,
+      p.staff_id,
+      p.staff_name ?? null,
+      p.action,
+      p.resource_id,
+      p.terminal_id ?? null,
+      p.occurred_at,
+      JSON.stringify(p.details ?? {}),
+    ],
+  );
+}
+
 type ShiftReportEvent = PosSaleEvent & { kind: 'shift_report' };
 type ShiftReport = ShiftReportEvent['payload']['report'];
 /** Tenders of the shift's sales and the refund parts paid at the shift, per method (cloud rows). */
@@ -752,6 +817,9 @@ async function receiveOne(client: DatabaseClient, auth: DeviceAuth, event: PosSa
     case 'attendance':
       await applyAttendance(client, branch, device, event, hash);
       break;
+    case 'audit':
+      await applyAudit(client, branch, device, event, hash);
+      break;
   }
   await insertInbox(client, branch, device, event, hash);
   return 'accepted' as const;
@@ -804,7 +872,8 @@ export async function receivePosSales(
       if (
         error instanceof DiscountsNotReady ||
         error instanceof WoltNotReady ||
-        error instanceof AttendanceNotReady
+        error instanceof AttendanceNotReady ||
+        error instanceof AuditNotReady
       )
         return PosSaleBatchResultSchema.parse({ receipts });
       if (error instanceof Rejection) return reject(error.code, error.reason);

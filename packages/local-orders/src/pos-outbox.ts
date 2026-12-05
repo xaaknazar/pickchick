@@ -11,7 +11,9 @@ export type PosSaleEventKind =
   | 'fiscal'
   | 'shift_report'
   // «Явки с кассы» (edge schema036 widens the kind CHECK).
-  | 'attendance';
+  | 'attendance'
+  // «Журнал событий» (edge schema037): written only by the local_audit trigger of 037, never here.
+  | 'audit';
 
 /**
  * @internal Appends one posSales event in the caller's transaction (the sale, void, refund,
