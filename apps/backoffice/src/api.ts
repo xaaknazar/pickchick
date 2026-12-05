@@ -11,6 +11,31 @@ export class ApiError extends Error {
 export type Request = { method?: 'GET' | 'PUT' | 'POST'; body?: unknown };
 export type Transport = (path: string, token: string, options?: Request) => Promise<unknown>;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+/** Any UUID shape: the edge staff ids of the journal are derived (version 8) or random. */
+const ANY_UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/**
+ * «Журнал событий» (cloud 101): from/to (both or none), scope, type, source, person, receipt;
+ * each at most once. The server checks the 31 days and the rest again.
+ */
+function journalQuery(search: string | undefined) {
+  if (search === undefined) return true;
+  if (search.length > 400) return false;
+  const q = new URLSearchParams(search);
+  const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt'];
+  const one = (k: string, re: RegExp) => q.get(k) === null || re.test(q.get(k) ?? '');
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  return (
+    [...q.keys()].every((k) => known.includes(k) && q.getAll(k).length === 1) &&
+    (q.get('from') === null) === (q.get('to') === null) &&
+    one('from', day) &&
+    one('to', day) &&
+    one('scope', /^(branch|all)$/) &&
+    one('type', /^[a-z_]{1,24}$/) &&
+    one('source', /^(pos|office)$/) &&
+    one('person', new RegExp(`^(employee|staff|manager):${ANY_UUID}$`)) &&
+    one('receipt', /^[1-9]\d{0,8}$/)
+  );
+}
 /** Lane bo-ui (audit F10): GET .../ops/orders, the order registry on the server. */
 function ordersQuery(q: URLSearchParams) {
   const keys = ['start_date', 'end_date', 'q', 'channel', 'terminal_id', 'sort', 'page'];
@@ -367,6 +392,9 @@ export function allowedPath(path: string): boolean {
     new RegExp(`^operations/branches/${UUID}/admin/(?:users|commands)$`).test(pathname)
   )
     return true;
+  // «Журнал событий» (cloud 101): a period of Almaty days and the filters, each at most once.
+  if (new RegExp(`^operations/branches/${UUID}/admin/journal$`).test(pathname))
+    return journalQuery(search);
   if (new RegExp(`^operations/branches/${UUID}$`).test(pathname)) return reportQuery(search ?? '');
   return (
     search === undefined &&

@@ -9,7 +9,7 @@ import { ApiError } from './api.js';
 export const ADMIN_SECTION = [
   'admin',
   'Администрирование',
-  'Пользователи кабинета, их роли на точках и набор прав каждой роли',
+  'Пользователи кабинета, их роли на точках, права ролей и журнал событий',
 ] as const;
 export const ADMIN_PERMISSION = 'admin.users';
 export const REASON_MIN = 3;

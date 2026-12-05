@@ -497,6 +497,32 @@ export const allowed = (method, path) => {
   }
   if (method === 'GET' && new RegExp(`^/v1/admin/backoffice/branches/${UUID}$`, 'i').test(pathname))
     return reportQuery(search ?? '');
+  // «Администрирование» -> «Журнал событий» (cloud 101): one read of a period with its filters,
+  // each at most once; the server checks the 31 days and the right audit.read again.
+  if (
+    method === 'GET' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/journal$`, 'i').test(pathname)
+  ) {
+    if (search === undefined) return true;
+    const q = new URLSearchParams(search);
+    const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt'];
+    const one = (k, re) => q.get(k) === null || re.test(q.get(k) ?? '');
+    return (
+      search.length <= 400 &&
+      [...q.keys()].every((k) => known.includes(k) && q.getAll(k).length === 1) &&
+      (q.get('from') === null) === (q.get('to') === null) &&
+      one('from', /^\d{4}-\d{2}-\d{2}$/) &&
+      one('to', /^\d{4}-\d{2}-\d{2}$/) &&
+      one('scope', /^(branch|all)$/) &&
+      one('type', /^[a-z_]{1,24}$/) &&
+      one('source', /^(pos|office)$/) &&
+      one(
+        'person',
+        /^(employee|staff|manager):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      ) &&
+      one('receipt', /^[1-9]\d{0,8}$/)
+    );
+  }
   // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): one read, one command route.
   if (
     search === undefined &&
@@ -666,6 +692,10 @@ const assets = new Map([
     // the invite link (only while the server reports invites).
     'admin-users',
     'admin-users-model',
+    // «Журнал событий» of «Администрирование» (cloud 101, shown only with
+    // capabilities.event_journal).
+    'event-journal',
+    'event-journal-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,

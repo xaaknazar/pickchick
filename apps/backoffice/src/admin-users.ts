@@ -2,10 +2,12 @@
  * «Администрирование» -> «Пользователи» и «Роли» (cloud 100, docs/operations/backoffice-admin.md,
  * срез 1), and the page of the one-time invite link where the person sets the password.
  * Every change asks for a reason and is written to the access journal on the server.
+ * The tab «Журнал событий» (срез 2, cloud 101) is drawn by event-journal.ts.
  */
 import { ApiError, message } from './api.js';
 import { element as el, button, check, field, select } from './dom.js';
 import { labelledCards } from './ui-fixes.js';
+import type { EventJournalView } from './event-journal.js';
 import {
   ADMIN_REASONS,
   ADMIN_PERMISSION,
@@ -40,6 +42,10 @@ export type AdminUsersCallbacks = {
   scope: () => string;
   changed: () => void;
   origin: () => string;
+  /** «Пользователи» и «Роли» are on (capabilities.admin_users); default on. */
+  users?: () => boolean;
+  /** «Журнал событий» (capabilities.event_journal) and its view. */
+  journal?: { shown: () => boolean; view: EventJournalView };
 };
 type Command = Record<string, unknown>;
 const REFRESH_MS = 60_000;
@@ -87,7 +93,7 @@ export class AdminUsersPage {
   private loading = false;
   private loadedFor = '';
   private loadedAt = 0;
-  private tab: 'users' | 'roles' = 'users';
+  private tab: 'users' | 'roles' | 'journal' = 'users';
   private dialog: HTMLDialogElement | null = null;
   constructor(private readonly cb: AdminUsersCallbacks) {}
 
@@ -113,6 +119,28 @@ export class AdminUsersPage {
     }
   }
   render(host: HTMLElement) {
+    const users = this.cb.users?.() ?? true;
+    const journal = this.cb.journal?.shown() ? this.cb.journal.view : null;
+    const tabs = [
+      ...(users
+        ? ([
+            ['users', 'Пользователи'],
+            ['roles', 'Роли'],
+          ] as const)
+        : []),
+      ...(journal ? ([['journal', 'Журнал событий']] as const) : []),
+    ];
+    if (!tabs.some(([key]) => key === this.tab) && tabs[0]) this.tab = tabs[0][0];
+    if (this.tab === 'journal' && journal) {
+      const page = el('section', 'panel admin-users');
+      page.dataset.testid = 'admin-users';
+      host.append(page);
+      const head = el('div', 'au-head');
+      head.append(this.tabBar(tabs));
+      page.append(head);
+      journal.render(page);
+      return;
+    }
     const scope = this.cb.scope();
     if (this.loadedFor !== scope) {
       this.view = null;
@@ -131,12 +159,30 @@ export class AdminUsersPage {
     page.dataset.testid = 'admin-users';
     host.append(page);
     const head = el('div', 'au-head');
+    const tabBar = this.tabBar(tabs);
+    const refresh = button(
+      this.loading ? 'Обновляем...' : 'Обновить',
+      () => void this.reload(),
+      'button subtle',
+      'au-refresh',
+    );
+    refresh.disabled = this.loading;
+    head.append(tabBar, refresh);
+    page.append(head);
+    if (this.error) page.append(alert(this.error));
+    const v = this.view;
+    if (!v) {
+      if (!this.error) page.append(el('p', 'op-note', 'Загружаем пользователей и роли...'));
+      return;
+    }
+    if (this.tab === 'users') this.users(page, v);
+    else this.roles(page, v);
+  }
+
+  private tabBar(list: readonly (readonly ['users' | 'roles' | 'journal', string])[]) {
     const tabs = el('nav', 'inventory-tabs');
     tabs.setAttribute('aria-label', 'Администрирование');
-    for (const [key, label] of [
-      ['users', 'Пользователи'],
-      ['roles', 'Роли'],
-    ] as const) {
+    for (const [key, label] of list) {
       const b = button(
         label,
         () => {
@@ -149,23 +195,7 @@ export class AdminUsersPage {
       b.setAttribute('aria-pressed', String(this.tab === key));
       tabs.append(b);
     }
-    const refresh = button(
-      this.loading ? 'Обновляем...' : 'Обновить',
-      () => void this.reload(),
-      'button subtle',
-      'au-refresh',
-    );
-    refresh.disabled = this.loading;
-    head.append(tabs, refresh);
-    page.append(head);
-    if (this.error) page.append(alert(this.error));
-    const v = this.view;
-    if (!v) {
-      if (!this.error) page.append(el('p', 'op-note', 'Загружаем пользователей и роли...'));
-      return;
-    }
-    if (this.tab === 'users') this.users(page, v);
-    else this.roles(page, v);
+    return tabs;
   }
 
   // ------------------------------------------------------------------ «Пользователи» ----

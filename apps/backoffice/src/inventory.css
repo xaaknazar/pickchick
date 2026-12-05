@@ -743,3 +743,61 @@
     grid-template-columns: 1fr;
   }
 }
+/* «Журнал событий» (cloud 101, event-journal.ts): filters, the list newest first, CSV. */
+.ej-filter-wrap {
+  margin: 16px 0 8px;
+}
+.ej-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+.ej-filters .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+.ej-filters .check input {
+  width: auto;
+  min-height: 0;
+}
+.ej-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ej-hint {
+  margin: 8px 0 0;
+}
+.ej-summary {
+  margin: 12px 0 8px;
+}
+.ej-table td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.ej-time,
+.ej-amount {
+  white-space: nowrap;
+}
+.ej-source-pos {
+  color: #0047bb;
+}
+.ej-source-office {
+  color: #4c5a70;
+}
+@media (max-width: 640px) {
+  .ej-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ej-actions .button {
+    flex: 1 1 auto;
+  }
+  /* The cards of a phone: no label without a value. */
+  .ej-table td:has(> span:empty) {
+    display: none;
+  }
+}

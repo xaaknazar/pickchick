@@ -31,6 +31,8 @@ import {
 } from './register-settings-model.js';
 import { RegisterSettingsPage } from './register-settings.js';
 import { AdminUsersPage, InvitePage } from './admin-users.js';
+import { EventJournalView } from './event-journal.js';
+import { eventJournalAvailable, parseJournal } from './event-journal-model.js';
 import {
   ADMIN_SECTION,
   adminUsersAvailable,
@@ -134,7 +136,8 @@ let wantAssignment = location.hash === '#assignment';
 let wantRegister = location.hash === '#register';
 // «Расходы» (cloud077): #expenses opens once the server answers GET expenses/meta for this login.
 let wantExpenses = location.hash === '#expenses';
-// «Администрирование» (cloud 100): #admin opens once the server reports admin_users.
+// «Администрирование» (cloud 100): #admin opens once the server reports admin_users or (cloud
+// 101) event_journal.
 let wantAdmin = location.hash === '#admin';
 /**
  * The sections of this server: `sections`, plus «Касса» after «Заказы» while pos_day is on,
@@ -173,7 +176,7 @@ const allSections = (): readonly (readonly [string, string, string])[] => {
     list = [...list.slice(0, at), DISCOUNTS_SECTION, ...list.slice(at)];
   }
   // «Администрирование» last: the owner opens it rarely.
-  return adminUsersAvailable(operations.data) ? [...list, ADMIN_SECTION] : list;
+  return adminShown() ? [...list, ADMIN_SECTION] : list;
 };
 let cashierJournalOpen = false;
 const operations = new OperationsModel(
@@ -349,6 +352,22 @@ const registerPage = new RegisterSettingsPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
 });
+// «Администрирование» -> «Журнал событий» (cloud 101), only with capabilities.event_journal.
+const journalView = new EventJournalView({
+  load: async (query) =>
+    parseJournal(
+      await model.operations(
+        `branches/${operations.branch}/admin/journal${query ? `?${query}` : ''}`,
+      ),
+    ),
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+  manyBranches: () => model.branches.length > 1,
+});
+/** The section shows «Пользователи» и «Роли», «Журнал событий», or both. */
+function adminShown() {
+  return adminUsersAvailable(operations.data) || eventJournalAvailable(operations.data);
+}
 // «Администрирование» -> «Пользователи» и «Роли» (cloud 100), only with capabilities.admin_users.
 const adminPage = new AdminUsersPage({
   load: async () => {
@@ -363,6 +382,8 @@ const adminPage = new AdminUsersPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
   origin: () => location.origin,
+  users: () => adminUsersAvailable(operations.data),
+  journal: { shown: () => eventJournalAvailable(operations.data), view: journalView },
 });
 // The page of the invite link: the person sets the password and is signed in at once.
 const invitePage = pendingInvite
@@ -929,9 +950,9 @@ function render() {
   }
   if (wantAdmin && operations.data) {
     wantAdmin = false;
-    if (adminUsersAvailable(operations.data)) page = 'admin';
+    if (adminShown()) page = 'admin';
   }
-  if (page === 'admin' && operations.data && !adminUsersAvailable(operations.data)) page = 'dash';
+  if (page === 'admin' && operations.data && !adminShown()) page = 'dash';
   if (page === 'finance' && expenses.available) page = 'expenses';
   if (page === 'expenses' && expenses.available === false) page = 'finance';
   if (page !== shownPage) navigationOpen = false;
