@@ -232,12 +232,17 @@ test('a cloud before 101 ends the batch before an audit row, never parks it; dep
           owner: [2, true],
           shift_manager: [1, false],
         });
-        // The ready roles are exactly the rights of the code, and still guarded.
+        // The ready roles are exactly the rights of the code, and still guarded (admin.settings
+        // of «Владелец» comes with cloud 102, after this step).
         for (const code of ['owner', 'manager', 'accountant']) {
           const [row] = await c.q('SELECT permissions FROM bo_roles WHERE id=$1', [
             SYSTEM_ROLE_IDS[code],
           ]);
-          assert.deepEqual(row.permissions, systemRolePermissions(code), code);
+          assert.deepEqual(
+            row.permissions,
+            systemRolePermissions(code).filter((p) => p !== 'admin.settings'),
+            code,
+          );
         }
         await assert.rejects(
           c.cloud.pool.query("UPDATE bo_roles SET name='Другая' WHERE id=$1", [
