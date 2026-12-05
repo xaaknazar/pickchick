@@ -22,7 +22,7 @@
 
 - **Роли кабинета в коде** (`packages/backoffice-core/src/roles.ts`): доступ по точке
   `manager` (меняет) или `analyst` (читает); за флагом `BACKOFFICE_ROLES_ENABLED` оператор
-  назначает `shift_manager` и `accountant`; 21 право (`reports.read`, `workforce.write`,
+  назначает `shift_manager` и `accountant`; права (`reports.read`, `workforce.write`,
   `stock.receipt`, `staff.pin`...) жёстко привязаны к ролям.
 - **Личные входы** (`docs/operations/ceo-login.md`, коды устройств): учётные записи заводит
   оператор на сервере, в кабинете их не создают.
