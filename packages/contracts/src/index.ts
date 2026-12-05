@@ -770,6 +770,7 @@ export * from './device-access.js';
 export * from './notifications.js';
 export * from './station-plans.js';
 export * from './register-settings.js';
+export * from './staff-roster.js';
 export * from './pos-discounts.js';
 export * from './kds.js';
 
