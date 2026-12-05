@@ -8,6 +8,7 @@
  * the main unit (9 places, a balance may be negative), money whole tiyn in strings.
  */
 import { decimalInput, dmy, quantityText, tengeInput, tengeText } from './nomenclature-model.js';
+import { csvTenge, csvTextCell } from './sales-report-model.js';
 import { tenge } from './ui-fixes.js';
 
 type Data = Record<string, unknown>;
@@ -1271,4 +1272,125 @@ export function documentPrintModel(
     signatures = 'Сдал: ____________________   Принял: ____________________';
   }
   return { title, facts, head, rows, footer, signatures };
+}
+
+const partyLabel = (d: Pick<DocumentSummary, 'document_type' | 'account' | 'counteragent'>) =>
+  d.document_type === 'writeoff' && d.account ? ACCOUNT_LABELS[d.account] : d.counteragent || '-';
+
+/** CSV rows for the filtered «Склад 090 - Журнал документов» table (formula-safe). */
+export function documentsJournalCsv(
+  stores: readonly Store[],
+  docs: readonly DocumentSummary[],
+  from: string,
+  to: string,
+): string[][] {
+  return [
+    ['Журнал складских документов PickChick', `${dmy(from)} - ${dmy(to)}`],
+    ['Документов в выгрузке', String(docs.length)],
+    [],
+    [
+      'Номер',
+      'Дата и время',
+      'Вид документа',
+      'Источник',
+      'Склад',
+      'Контрагент или счёт',
+      'Строк',
+      'Сумма, ₸',
+      'Статус',
+      'Комментарий',
+    ],
+    ...docs.map((d) => [
+      csvTextCell(d.number),
+      momentText(d.date_at),
+      DOCUMENT_TYPE_LABELS[d.document_type],
+      isAutoDocument(d) ? 'Автоматически' : 'Вручную',
+      csvTextCell(storeText(stores, d)),
+      csvTextCell(partyLabel(d)),
+      String(d.lines),
+      d.sum_minor === null ? '' : csvTenge(d.sum_minor),
+      STATE_LABELS[d.status],
+      csvTextCell(d.comment),
+    ]),
+  ];
+}
+
+/** A4 print sheet for the filtered «Склад 090 - Журнал документов» list. */
+export function documentsJournalPrintModel(
+  stores: readonly Store[],
+  docs: readonly DocumentSummary[],
+  from: string,
+  to: string,
+): StorePrintSheet {
+  let sum = 0n;
+  let hasSum = false;
+  const rows = docs.map((d, idx) => {
+    if (d.sum_minor !== null && d.status !== 'deleted') {
+      sum += BigInt(d.sum_minor);
+      hasSum = true;
+    }
+    return [
+      String(idx + 1),
+      d.number,
+      momentText(d.date_at),
+      DOCUMENT_TYPE_LABELS[d.document_type] + (isAutoDocument(d) ? ' (авто)' : ''),
+      storeText(stores, d),
+      partyLabel(d),
+      moneyText(d.sum_minor),
+      STATE_LABELS[d.status],
+    ];
+  });
+  return {
+    title: `Журнал складских документов за ${dmy(from)} - ${dmy(to)}`,
+    facts: [
+      ['Период', `${dmy(from)} - ${dmy(to)}`],
+      ['Документов', String(docs.length)],
+      ['Итого (без удалённых)', hasSum ? moneyText(sum.toString()) : '-'],
+    ],
+    head: [
+      '№',
+      'Номер',
+      'Дата и время',
+      'Вид документа',
+      'Склад',
+      'Контрагент или счёт',
+      'Сумма',
+      'Статус',
+    ],
+    rows,
+    footer: ['', 'Итого', '', '', '', '', hasSum ? moneyText(sum.toString()) : '-', ''],
+    signatures: 'Ответственный: ____________________   Утвердил: ____________________',
+  };
+}
+
+/** A4 print sheet for «Склад 090 - Остатки» on a chosen store and moment. */
+export function balancesPrintModel(
+  storeName: string,
+  at: string,
+  shown: { rows: BalanceRow[]; sum_minor: string; negative: number },
+): StorePrintSheet {
+  const facts: [string, string][] = [
+    ['Склад', storeName],
+    ['На дату и время', momentText(at)],
+    ['Позиций', String(shown.rows.length)],
+    ['Сумма остатков', moneyText(shown.sum_minor)],
+  ];
+  if (shown.negative) facts.push(['Позиций в минусе', String(shown.negative)]);
+  const rows = shown.rows.map((r, idx) => [
+    String(idx + 1),
+    r.num || '-',
+    r.name || 'позиция удалена',
+    amountText(r.amount),
+    r.unit || '-',
+    moneyText(r.avg_cost_minor),
+    moneyText(r.sum_minor),
+  ]);
+  return {
+    title: `Ведомость остатков склада - ${storeName}`,
+    facts,
+    head: ['№', 'Артикул', 'Название', 'Остаток', 'Ед. изм.', 'Средняя цена', 'Сумма'],
+    rows,
+    footer: ['', 'Итого', '', '', '', '', moneyText(shown.sum_minor)],
+    signatures: 'Кладовщик: ____________________   Управляющий: ____________________',
+  };
 }
