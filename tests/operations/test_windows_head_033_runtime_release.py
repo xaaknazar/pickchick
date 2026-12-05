@@ -188,7 +188,7 @@ try {
  [IO.File]::WriteAllText((Join-Path $dir 'head-ledger.ps1'),(($ledgerFunctions|ForEach-Object {$_.Extent.Text}) -join "`n"))
  . (Join-Path $dir 'head-ledger.ps1')
  $rows=[Text.Encoding]::UTF8.GetString($ledgerBytes)|ConvertFrom-Json
- Check (@($rows).Count -eq 34) 'The reviewed ledger has 34 rows (032 plus the cash shift withdrawal 033 and Wolt 034 rows)'
+ Check (@($rows).Count -eq 35) 'The reviewed ledger has 35 rows (032 plus the cash shift withdrawal 033, Wolt 034 and staff roster 035 rows)'
  function Copy-LedgerRows($Rows){return @($Rows|ForEach-Object {@{scope=$_.scope;version=$_.version;checksum=$_.checksum}})}
  Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..32]);Check $true 'The reviewed 033 candidate is accepted'
  Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..31])} 'A 032 candidate is not a 033 candidate'

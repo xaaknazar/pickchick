@@ -16,6 +16,7 @@ import {
   POS_DISCOUNTS_SCHEMA_ROW,
   CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW,
   WOLT_SCHEMA_ROW,
+  STAFF_ROSTER_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -31,8 +32,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 35, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema034 required/);
+  for (const length of [15, 36, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema035 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -371,4 +372,33 @@ test('034 is accepted only as the reviewed Wolt file: CHECKs, one method row, tw
     ],
   );
   assert.ok(SALES_FUNCTIONS.includes('pos_sale_assert_complete(uuid,uuid)'));
+});
+
+test('035 is accepted only as the reviewed staff roster file: new tables, two trigger guards and one owner-rights apply function without PUBLIC EXECUTE, no helper replaced', async () => {
+  assert.deepEqual(Object.keys(STAFF_ROSTER_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(STAFF_ROSTER_SCHEMA_ROW.version, '035_edge_staff_roster.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('035_')),
+    [STAFF_ROSTER_SCHEMA_ROW.version],
+  );
+  const text = await migration(STAFF_ROSTER_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), STAFF_ROSTER_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 6];
+  assert.deepEqual({ scope, version, checksum }, STAFF_ROSTER_SCHEMA_ROW);
+  assert.doesNotMatch(text, /CREATE OR REPLACE|GRANT /);
+  assert.deepEqual(
+    [...text.matchAll(/^CREATE FUNCTION (\w+)\(/gm)].map(([, f]) => f),
+    ['guard_staff_roster_active', 'guard_staff_roster_receipt', 'staff_roster_apply'],
+  );
+  // The only owner-rights function: the apply step, callable by nobody until a grant tool runs.
+  assert.equal(text.match(/^LANGUAGE plpgsql SECURITY DEFINER/gm)?.length, 1);
+  assert.deepEqual(
+    [...text.matchAll(/^REVOKE [^;]+;/gm)].map(([r]) => r),
+    ['REVOKE ALL ON FUNCTION staff_roster_apply(jsonb, text, text) FROM PUBLIC;'],
+  );
+  for (const fn of [...REPORT_FUNCTIONS, ...SALES_FUNCTIONS, ...OWNER_FUNCTIONS])
+    assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
 });

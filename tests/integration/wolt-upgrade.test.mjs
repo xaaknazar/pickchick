@@ -448,24 +448,28 @@ test('clean point install at 033 (installer roles and grants): inspect, apply, t
       },
       { edgeMigrationDirectory: dir },
     );
-    // A clean install at 034 (the installer of this release).
-    await withSyncDatabases(async (ctx) => {
-      await install(ctx, 34);
-      const client = await ctx.edge.pool.connect();
-      try {
-        const fresh = await woltMigration(client, {
-          mode: 'inspect',
-          appRoot,
-          branchId: ctx.branch,
-          schema: ctx.edge.schema,
-          databaseDefaultsRevoked: false,
-        });
-        assert.equal(fresh.alreadyInstalled, true);
-        assert.deepEqual(await state(client, ctx.edge.schema), upgraded);
-      } finally {
-        client.release();
-      }
-    });
+    // A clean install at 034 (the installer of the Wolt release; 035 follows with its own step).
+    const dir034 = await migrationsBefore(root, '035');
+    await withSyncDatabases(
+      async (ctx) => {
+        await install(ctx, 34);
+        const client = await ctx.edge.pool.connect();
+        try {
+          const fresh = await woltMigration(client, {
+            mode: 'inspect',
+            appRoot,
+            branchId: ctx.branch,
+            schema: ctx.edge.schema,
+            databaseDefaultsRevoked: false,
+          });
+          assert.equal(fresh.alreadyInstalled, true);
+          assert.deepEqual(await state(client, ctx.edge.schema), upgraded);
+        } finally {
+          client.release();
+        }
+      },
+      { edgeMigrationDirectory: dir034 },
+    );
   } finally {
     if (created) {
       const cleanup = createPool(loadConfig('edge').databaseUrl, 1);

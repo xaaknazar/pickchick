@@ -205,6 +205,8 @@ const CUTOVER_EDGE = {
     '23ba0b51980ba9fbada91b2e9cf33c225ae0f322cfc32525c35f98946c7a005c',
   // Wolt, the third aggregator (backoffice-wolt.md «Точка 034»), only after 033.
   '034_edge_wolt_channel.sql': '76c88c2aeba155e67d8538dcea9ae3cbb101e8722655be442d43f07d9ce2c01d',
+  // Staff roster from the back office (backoffice-staff.md «Сделано на точке (035)»), only after 034.
+  '035_edge_staff_roster.sql': 'da4bfb4db9ff5df2ecbca9019ca5c84aa416b5a2ea6d3fc499c8c451f3ce27fa',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {
