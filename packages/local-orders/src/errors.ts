@@ -41,7 +41,9 @@ export class OrderError extends Error {
       | 'DISCOUNT_MIN_ORDER'
       | 'DISCOUNT_AMOUNT_INVALID'
       | 'DISCOUNT_NOT_COMBINABLE'
-      | 'DISCOUNT_WHOLE_ORDER',
+      | 'DISCOUNT_WHOLE_ORDER'
+      // «Явки с кассы» (edge schema036): no open personal shift of that person to close; 409.
+      | 'PERSONAL_SHIFT_NOT_OPEN',
   ) {
     super(code);
   }
@@ -84,4 +86,5 @@ export const orderErrorStatus = {
   DISCOUNT_AMOUNT_INVALID: 400,
   DISCOUNT_NOT_COMBINABLE: 409,
   DISCOUNT_WHOLE_ORDER: 409,
+  PERSONAL_SHIFT_NOT_OPEN: 409,
 } as const;

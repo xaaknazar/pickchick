@@ -38,6 +38,13 @@ def pin(page, digits):
         button(page, digit).click()
 
 
+def personal_later(page):
+    """«Явки с кассы» (edge 036): after a PIN sign-in the desk offers «Начать смену»; not now."""
+    dialog = page.get_by_role('dialog', name='Личная смена')
+    dialog.get_by_role('button', name='Позже', exact=True).click()
+    expect(dialog).to_have_count(0)
+
+
 def toast(page, text):
     expect(page.locator('.pos-toast')).to_have_text(text)
 
@@ -120,6 +127,7 @@ with sync_playwright() as pw:
         expect(page.locator('.pin-connection')).to_have_text(TEST_LOCK)
         assert page.evaluate(HINT) is None
         pin(page, '2468')
+        personal_later(page)
         subtitle = page.locator('.shift-open-subtitle')
         expect(subtitle).to_contain_text('Абая 62 · ')
         expect(subtitle).to_contain_text('открывает Синтетический начальник (Начальник смены)')
@@ -142,6 +150,7 @@ with sync_playwright() as pw:
         paid_lock(page)
         capture(page, 'paid-lock-1366.png')
         pin(page, '1357')
+        personal_later(page)
         expect(page.get_by_text('Кассир' + CHIP, exact=True).first).to_be_visible()
         first = sell(page, 'cash')
         page.get_by_test_id('sale-receipt').click()
@@ -212,6 +221,7 @@ with sync_playwright() as pw:
 
         # The shift manager closes the sales shift: one receipt is still to punch.
         pin(page, '2468')
+        personal_later(page)
         nav.get_by_role('button', name=re.compile('^СМЕНА')).click()
         no_test_text(page, 'shift tab')
         button(page, 'Закрыть смену').click()

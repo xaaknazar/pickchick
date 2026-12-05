@@ -425,6 +425,8 @@ export const PosErrorCodeSchema = z.enum([
   'DISCOUNT_AMOUNT_INVALID',
   'DISCOUNT_NOT_COMBINABLE',
   'DISCOUNT_WHOLE_ORDER',
+  // «Явки с кассы» (edge schema036, pos-attendance.ts): no open personal shift to close.
+  'PERSONAL_SHIFT_NOT_OPEN',
 ]);
 export type PosErrorCode = z.infer<typeof PosErrorCodeSchema>;
 const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze({
@@ -456,6 +458,7 @@ const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze
   DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
   DISCOUNT_WHOLE_ORDER:
     'Скидки не могут покрыть весь заказ - бесплатный заказ оформите как «Питание персонала» или «Маркетинг»',
+  PERSONAL_SHIFT_NOT_OPEN: 'Личная смена уже закрыта',
 });
 const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = Object.freeze({
   yandex_eda: 'Нет в меню Яндекс Еды',

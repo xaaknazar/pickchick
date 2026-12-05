@@ -53,6 +53,37 @@ export const PosPersonalShiftStateSchema = z.strictObject({
   shift: PosPersonalShiftSchema.nullable(),
 });
 
+/**
+ * Additive request and list shapes of the edge routes (edge 036). POST pos/personal-shift/close
+ * names the open shift it closes (a retry never closes a later one); POST
+ * pos/personal-shift/close-other is the shift manager closing the open shift of another person.
+ * GET pos/personal-shifts lists the open shifts of the branch for the shift manager.
+ */
+export const PosPersonalShiftCloseSchema = z.strictObject({ personal_shift_id: uuid });
+export const PosPersonalShiftClosedSchema = z.strictObject({
+  personal_shift_id: uuid,
+  staff_id: uuid,
+  opened_at: z.iso.datetime({ offset: true }),
+  closed_at: z.iso.datetime({ offset: true }),
+  terminal_id: uuid,
+  closed_terminal_id: uuid,
+  closed_by_staff_id: uuid,
+});
+export const PosPersonalShiftCloseResultSchema = z.strictObject({
+  closed: PosPersonalShiftClosedSchema,
+});
+export const PosOpenPersonalShiftSchema = PosPersonalShiftSchema.extend({
+  name: z.string().min(1).max(100),
+  role: z.enum(['cashier', 'shift_manager', 'kitchen']),
+});
+export const PosPersonalShiftListSchema = z.strictObject({
+  shifts: z.array(PosOpenPersonalShiftSchema).max(500),
+  server_time: z.iso.datetime({ offset: true }),
+});
+
 export type PosAttendanceDirection = z.infer<typeof PosAttendanceDirectionSchema>;
 export type PosAttendanceEvent = z.infer<typeof PosAttendanceEventSchema>;
 export type PosPersonalShift = z.infer<typeof PosPersonalShiftSchema>;
+export type PosPersonalShiftClosed = z.infer<typeof PosPersonalShiftClosedSchema>;
+export type PosOpenPersonalShift = z.infer<typeof PosOpenPersonalShiftSchema>;
+export type PosPersonalShiftList = z.infer<typeof PosPersonalShiftListSchema>;

@@ -121,6 +121,9 @@ const POS_SALE_READS = [
   `pos/fiscal-receipts/${UUID}/webkassa/print`,
   'pos/kiosk-receipts',
   `pos/kiosk-receipts/${UUID}/print`,
+  // 05.12: «Явки с кассы», the personal shift of the signed-in person (edge 036).
+  'pos/personal-shift',
+  'pos/personal-shifts',
 ];
 const POS_SALE_WRITES = [
   'staff/approvals',
@@ -129,6 +132,9 @@ const POS_SALE_WRITES = [
   `pos/sales/${UUID}/refunds`,
   `pos/fiscal-receipts/${UUID}/record`,
   'pos/terminal-payments',
+  'pos/personal-shift/open',
+  'pos/personal-shift/close',
+  'pos/personal-shift/close-other',
 ];
 export const POS_READ_PATH = new RegExp(
   `^/edge/v1/(session|menu|menu/version|ordering|cloud-link|orders|orders/${UUID}|cash-shifts|cash-shifts/current|cash-shifts/${UUID}|availability/stops(?:/${UUID})?|${POS_SALE_READS.join('|')})$`,

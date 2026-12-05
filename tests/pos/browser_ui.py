@@ -16,6 +16,13 @@ def pin(page, digits):
     for digit in digits:
         page.get_by_role('button', name=digit, exact=True).click()
 
+def personal_later(page):
+    """«Явки с кассы» (edge 036): after a PIN sign-in the desk offers «Начать смену»; not now."""
+    dialog=page.get_by_role('dialog', name='Личная смена')
+    expect(dialog.get_by_text('Начать личную смену?', exact=True)).to_be_visible()
+    dialog.get_by_role('button', name='Позже', exact=True).click()
+    expect(dialog).to_have_count(0)
+
 def bounded(locator, width, height):
     expect(locator).to_be_visible()
     box = locator.bounding_box()
@@ -93,6 +100,8 @@ with sync_playwright() as pw:
         assert page.evaluate('window.pinNodes.every(node => node.isConnected)'), 'Clock update recreated PIN screen'
         page.evaluate('Date.now = window.realDateNow')
         pin(page, '2468')
+        audit_touch_layout(page,output,'personal-offer','.personal-modal')
+        personal_later(page)
         expect(page.locator('.shift-open-card')).to_be_visible()
         expect(page.locator('.shift-open-subtitle')).to_contain_text('Абая 62 · Касса 1 · ')
         expect(page.locator('.shift-open-subtitle')).to_contain_text('открывает Тестовый начальник (Начальник смены)')
@@ -169,6 +178,7 @@ with sync_playwright() as pw:
         expect(page.get_by_text('10 000 ₸',exact=True).first).to_be_visible()
         page.get_by_role('button',name='Блокировать',exact=True).click()
         pin(page,'1357')
+        personal_later(page)
         expect(page.get_by_text('КОМБО',exact=True)).to_be_visible()
         page.get_by_role('button',name='СТОП-ЛИСТ',exact=True).click()
         page.get_by_role('button',name='Доступность Pick Combo',exact=True).click()
@@ -289,6 +299,7 @@ with sync_playwright() as pw:
         page.set_viewport_size({'width':1920,'height':1080})
         page.get_by_role('button',name='Блокировать',exact=True).click()
         pin(page,'2468')
+        personal_later(page)
         page.get_by_role('button',name='СМЕНА',exact=True).click()
         audit_touch_layout(page,output,'shift')
         expect(page.get_by_text('Заказы без оплаты',exact=True)).to_be_visible()
@@ -322,6 +333,10 @@ with sync_playwright() as pw:
         # 23.11: «Заказы» reads the whole branch on every desk, paid or not; it is not a paid route.
         branch_reads=[c for c in paid_calls if re.fullmatch(r'GET pos/branch-orders\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}',c)]
         paid_calls=[c for c in paid_calls if c not in branch_reads]
+        # 05.12: «Явки с кассы» asks for the personal shift after each sign-in; not a paid route.
+        personal_reads=[c for c in paid_calls if c=='GET pos/personal-shift']
+        assert len(personal_reads)==3, paid_calls
+        paid_calls=[c for c in paid_calls if c not in personal_reads]
         assert paid_calls and set(paid_calls)=={'GET pos/config'}, paid_calls
         assert pos_config and set(pos_config) <= {(404, None), (200, 'unpaid_service')}, pos_config
     except Exception:

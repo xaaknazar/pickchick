@@ -12,6 +12,10 @@ import {
   cashShiftWithdrawalRuntimeGrantSql,
 } from './cash-shift-withdrawal-grants.mjs';
 import { STAFF_ROSTER_MIGRATION, staffRosterRuntimeGrantSql } from './staff-roster-grants.mjs';
+import {
+  PERSONAL_SHIFTS_MIGRATION,
+  personalShiftsRuntimeGrantSql,
+} from './personal-shifts-grants.mjs';
 
 const posRead = [
   'schema_migrations',
@@ -427,6 +431,18 @@ export async function applyEdgeRuntimeGrants(pool, role, options = {}) {
     ).rows[0];
     if (roster.applied !== roster.keys) throw new Error('Staff roster migration objects differ');
     if (roster.applied) await client.query(staffRosterRuntimeGrantSql(role, schema));
+    // Edge schema036 («Явки с кассы»): personal shifts and attendance marks of the cash desk
+    // (personal-shifts-grants.mjs). Before 036 nothing is granted.
+    const attendance = (
+      await client.query(
+        `SELECT EXISTS(SELECT 1 FROM ${namespace}.schema_migrations WHERE scope='edge' AND version=$1) AS applied,
+       to_regclass($2) IS NOT NULL AS shifts`,
+        [PERSONAL_SHIFTS_MIGRATION, `${namespace}.local_personal_shifts`],
+      )
+    ).rows[0];
+    if (attendance.applied !== attendance.shifts)
+      throw new Error('Personal shifts migration objects differ');
+    if (attendance.applied) await client.query(personalShiftsRuntimeGrantSql(role, schema));
 
     const create = await client.query("SELECT has_schema_privilege($1,$2,'CREATE') AS permitted", [
       role,

@@ -265,6 +265,9 @@ export const ErrorSchema = z.strictObject({
     'DISCOUNT_AMOUNT_INVALID',
     'DISCOUNT_NOT_COMBINABLE',
     'DISCOUNT_WHOLE_ORDER',
+    // Cashier edge personal shifts («Явки с кассы», schema036, 409): no open personal shift of
+    // that person to close. Only a POS that offers personal shifts calls those routes.
+    'PERSONAL_SHIFT_NOT_OPEN',
     'SHIFT_CLOSED',
     // Kitchen edge only (cutover KDS-4, CR kds-6): handoff of a delivery order without the three
     // courier marks. Only kitchen clients with the KDS layout send marks; cloud routes never

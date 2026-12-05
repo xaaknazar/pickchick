@@ -173,5 +173,10 @@
     "version": "035_edge_staff_roster.sql",
     "checksum": "da4bfb4db9ff5df2ecbca9019ca5c84aa416b5a2ea6d3fc499c8c451f3ce27fa",
     "scope": "edge"
+  },
+  {
+    "version": "036_edge_personal_shifts.sql",
+    "checksum": "a7e18d93be0bbce5ed99c62a096a0b641dce49b1c021f0ae03c2d86d808b06fb",
+    "scope": "edge"
   }
 ]

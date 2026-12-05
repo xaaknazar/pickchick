@@ -125,6 +125,11 @@ ADMIN_FILES = (
     # next to it and imports menu-sync-worker-grants.mjs and the grant module.
     'infra/windows/staff-roster-grants.mjs',
     'infra/windows/staff-roster-upgrade-db.mjs',
+    # Attendance from the cash desk (edge 036, owner 05.12.2026): the guarded edge 035 -> 036 step
+    # for a running point (update-runtime-head-036.ps1 follows); it reads the reviewed ledger next
+    # to it and imports the grant module (edge-runtime-grants.mjs composes it after 036).
+    'infra/windows/personal-shifts-grants.mjs',
+    'infra/windows/personal-shifts-upgrade-db.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.

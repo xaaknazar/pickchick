@@ -623,6 +623,76 @@ const openapi = {
               "terminal_reported_minor and approval only for a sales shift. With receipts of its sales and refunds pending, the approval 'shift_close_pending_fiscal' for {shift_id, amount_minor: their sum}, typed on the shift's own desk, is required (409 FISCAL_PENDING without it; until ErrorSchema lists the POS codes the body says CONFLICT). The shift closes, then its Z report is frozen.",
           },
         },
+        // «Явки с кассы» (edge schema036, packages/contracts/src/pos-attendance.ts): the personal
+        // shift of the signed-in person; not the cash shift. 404 on an edge without 036.
+        '/edge/v1/pos/personal-shift': {
+          get: {
+            operationId: 'readPersonalShift',
+            security: staff,
+            responses: { 200: ok(c.PosPersonalShiftStateSchema), ...errors },
+            description:
+              'The open personal shift of the signed-in person, or null. 404 on an edge without schema036: the cash desk shows no personal shift.',
+          },
+        },
+        '/edge/v1/pos/personal-shift/open': {
+          post: {
+            operationId: 'openPersonalShift',
+            security: staff,
+            parameters: [uuidParameter('Idempotency-Key', 'header')],
+            requestBody: {
+              required: false,
+              content: {
+                'application/json': {
+                  schema: { type: 'object', additionalProperties: false, maxProperties: 0 },
+                },
+              },
+            },
+            responses: {
+              200: ok(c.PosPersonalShiftStateSchema, 'The open personal shift'),
+              ...errors,
+            },
+            description:
+              "«Начать смену». One transaction: the shift, its 'in' attendance mark and the posSales event of kind 'attendance'. While a shift of this person is open it is returned as it is, with no second mark. Selling never needs a personal shift.",
+          },
+        },
+        '/edge/v1/pos/personal-shift/close': {
+          post: {
+            operationId: 'closePersonalShift',
+            security: staff,
+            parameters: [uuidParameter('Idempotency-Key', 'header')],
+            requestBody: body(c.PosPersonalShiftCloseSchema),
+            responses: {
+              200: ok(c.PosPersonalShiftCloseResultSchema, 'The closed personal shift'),
+              ...errors,
+              409: response('Error', 'PERSONAL_SHIFT_NOT_OPEN, or CONFLICT (idempotency)'),
+            },
+            description:
+              "«Закончить смену»: the person's own open shift, named by its id, with its 'out' attendance mark and posSales event.",
+          },
+        },
+        '/edge/v1/pos/personal-shifts': {
+          get: {
+            operationId: 'listOpenPersonalShifts',
+            security: staff,
+            responses: { 200: ok(c.PosPersonalShiftListSchema), ...errors },
+            description: 'Open personal shifts of the branch with names; shift manager only (403).',
+          },
+        },
+        '/edge/v1/pos/personal-shift/close-other': {
+          post: {
+            operationId: 'closeOtherPersonalShift',
+            security: staff,
+            parameters: [uuidParameter('Idempotency-Key', 'header')],
+            requestBody: body(c.PosPersonalShiftCloseSchema),
+            responses: {
+              200: ok(c.PosPersonalShiftCloseResultSchema, 'The closed personal shift'),
+              ...errors,
+              409: response('Error', 'PERSONAL_SHIFT_NOT_OPEN, or CONFLICT (idempotency)'),
+            },
+            description:
+              "A shift manager closes someone's forgotten open shift; its 'out' attendance mark names closed_by_staff_id (403 for any other role).",
+          },
+        },
       };
     })()),
     // cutover:pos end

@@ -2790,8 +2790,8 @@
                     >
                       {{ userName }}
                     </div>
-                    <div style="font-size: 14px; color: var(--n600)">
-                      {{ userRole }} · личная смена с {{ shiftAtLabel }}
+                    <div class="personal-line" style="font-size: 14px; color: var(--n600)">
+                      {{ userRole }} · {{ personalLine }}
                     </div>
                   </div>
                   <div
@@ -2812,6 +2812,39 @@
                     Сменить кассира
                   </div>
                 </div>
+                <sc-if value="{{ personalKnown }}" hint-placeholder-val="{{ false }}">
+                  <div class="personal-actions" style="display: flex; gap: 10px">
+                    <div
+                      onClick="{{ personalBtn }}"
+                      class="personal-btn"
+                      style="flex:1;min-height:56px;padding:6px 14px;border-radius:12px;border:2px solid {{ personalBtnColor }};color:{{ personalBtnColor }};display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:16px;font-weight:700;cursor:pointer"
+                    >
+                      {{ personalBtnLabel }}
+                      <span style="font-size: 13px; font-weight: 600; color: var(--n600)"
+                        >{{ personalBtnNote }}</span
+                      >
+                    </div>
+                    <sc-if value="{{ canListPersonal }}" hint-placeholder-val="{{ false }}">
+                      <div
+                        onClick="{{ openPersonalList }}"
+                        class="personal-list-btn"
+                        style="
+                          min-height: 56px;
+                          padding: 0 14px;
+                          border-radius: 12px;
+                          border: 2px solid var(--n300);
+                          display: flex;
+                          align-items: center;
+                          font-size: 16px;
+                          font-weight: 700;
+                          cursor: pointer;
+                        "
+                      >
+                        Открытые смены
+                      </div>
+                    </sc-if>
+                  </div>
+                </sc-if>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
                   <div style="background: var(--n100); border-radius: 12px; padding: 14px">
                     <div style="font-size: 13px; color: var(--n600)">Заказов за смену</div>
@@ -5992,6 +6025,179 @@
           >
             {{ opsCloseCta }}
           </div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+  <!-- P. ЛИЧНАЯ СМЕНА (явки с кассы, точка 036) -->
+  <sc-if value="{{ personalAsk }}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; background: rgba(14, 21, 36, 0.5); z-index: 30"></div>
+    <div
+      style="
+        position: absolute;
+        inset: 0;
+        z-index: 31;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      "
+    >
+      <div
+        class="personal-modal modal-card"
+        role="dialog"
+        aria-label="Личная смена"
+        style="
+          width: 560px;
+          flex: none;
+          pointer-events: auto;
+          background: #fff;
+          color: var(--n900);
+          border-radius: 20px;
+          padding: 28px 32px;
+          box-shadow: 0 30px 80px rgba(14, 21, 36, 0.35);
+          animation: posFade 0.2s ease both;
+        "
+      >
+        <div
+          class="personal-title"
+          style="font-family: Montserrat, sans-serif; font-weight: 800; font-size: 30px"
+        >
+          {{ personalTitle }}
+        </div>
+        <div class="personal-sub" style="margin-top: 8px; font-size: 18px; color: var(--n600)">
+          {{ personalSub }}
+        </div>
+        <div style="margin-top: 24px; display: flex; flex-direction: column; gap: 12px">
+          <div
+            onClick="{{ personalPrimary }}"
+            class="personal-primary"
+            style="height:76px;border-radius:18px;background:{{ personalPrimaryBg }};color:#fff;display:flex;align-items:center;justify-content:center;font-family:Montserrat,sans-serif;font-weight:700;font-size:24px;cursor:pointer"
+          >
+            {{ personalPrimaryLabel }}
+          </div>
+          <div
+            onClick="{{ personalSecondary }}"
+            class="personal-secondary"
+            style="
+              height: 64px;
+              border-radius: 16px;
+              border: 2px solid var(--n300);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              font-size: 20px;
+              font-weight: 700;
+              cursor: pointer;
+            "
+          >
+            {{ personalSecondaryLabel }}
+          </div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+  <!-- P2. ОТКРЫТЫЕ СМЕНЫ (начальник смены) -->
+  <sc-if value="{{ personalListOpen }}" hint-placeholder-val="{{ false }}">
+    <div
+      style="position: absolute; inset: 0; background: rgba(14, 21, 36, 0.5); z-index: 30"
+      onClick="{{ closePersonalList }}"
+    ></div>
+    <div
+      style="
+        position: absolute;
+        inset: 0;
+        z-index: 31;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      "
+    >
+      <div
+        class="personal-list modal-card"
+        role="dialog"
+        aria-label="Открытые смены"
+        style="
+          width: 760px;
+          flex: none;
+          pointer-events: auto;
+          background: #fff;
+          border-radius: 20px;
+          padding: 28px 32px;
+          box-shadow: 0 30px 80px rgba(14, 21, 36, 0.35);
+          animation: posFade 0.2s ease both;
+        "
+      >
+        <div style="display: flex; align-items: center; gap: 14px">
+          <div>
+            <div style="font-family: Montserrat, sans-serif; font-weight: 800; font-size: 30px">
+              Открытые смены
+            </div>
+            <div style="margin-top: 4px; font-size: 17px; color: var(--n600)">
+              Закройте смену того, кто ушёл и забыл её закончить
+            </div>
+          </div>
+          <div style="flex: 1"></div>
+          <div
+            onClick="{{ closePersonalList }}"
+            aria-label="Закрыть список"
+            style="
+              width: 56px;
+              height: 56px;
+              border-radius: 14px;
+              background: var(--n100);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              font-size: 24px;
+              cursor: pointer;
+            "
+          >
+            ✕
+          </div>
+        </div>
+        <sc-if value="{{ personalListEmpty }}" hint-placeholder-val="{{ false }}">
+          <div class="personal-empty" style="margin-top: 22px; font-size: 19px; color: var(--n600)">
+            Открытых смен нет
+          </div>
+        </sc-if>
+        <div style="margin-top: 18px; display: flex; flex-direction: column; gap: 10px">
+          <sc-for list="{{ personalRows }}" as="r" hint-placeholder-count="3">
+            <div
+              class="personal-row"
+              style="
+                display: flex;
+                align-items: center;
+                gap: 14px;
+                padding: 12px 16px;
+                border-radius: 14px;
+                background: var(--n100);
+              "
+            >
+              <div style="flex: 1; min-width: 0">
+                <div style="font-size: 20px; font-weight: 700">{{ r.name }}</div>
+                <div style="font-size: 15px; color: var(--n600)">{{ r.note }}</div>
+              </div>
+              <div
+                onClick="{{ r.close }}"
+                style="
+                  height: 56px;
+                  padding: 0 22px;
+                  border-radius: 12px;
+                  background: var(--red);
+                  color: #fff;
+                  display: flex;
+                  align-items: center;
+                  font-size: 18px;
+                  font-weight: 700;
+                  cursor: pointer;
+                "
+              >
+                Закрыть
+              </div>
+            </div>
+          </sc-for>
         </div>
       </div>
     </div>
