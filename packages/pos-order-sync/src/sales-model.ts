@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ManagerApprovalActionSchema,
   POS_PAYMENT_METHOD_POLICY,
+  PosAttendanceEventSchema,
   PosFiscalReceiptSchema,
   PosPaymentConfirmationSchema,
   PosPaymentMethodSchema,
@@ -48,7 +49,14 @@ const money = z
 const positiveMoney = money.refine((value) => /^[1-9]\d{0,18}$/.test(value), 'Must be positive');
 const reference = z.string().trim().min(1).max(40);
 
-export const PosSaleEventKindSchema = z.enum(['sale', 'void', 'refund', 'fiscal', 'shift_report']);
+export const PosSaleEventKindSchema = z.enum([
+  'sale',
+  'void',
+  'refund',
+  'fiscal',
+  'shift_report',
+  'attendance',
+]);
 export const PosSaleWireTenderSchema = z.strictObject({
   tender_id: uuid,
   method: PosPaymentMethodSchema,
@@ -121,6 +129,11 @@ export const PosSaleShiftReportPayloadSchema = z.strictObject({
   terminal_id: uuid,
   report: PosShiftReportSchema,
 });
+/**
+ * `attendance` («Явки с кассы», edge 036, cloud 098; contracts pos-attendance.ts): one open or
+ * close of a personal shift. Its branch_id repeats the envelope's.
+ */
+export const PosSaleAttendancePayloadSchema = PosAttendanceEventSchema;
 const envelope = { event_id: uuid, branch_id: uuid, sequence, occurred_at: datetime };
 export const PosSaleEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...envelope, kind: z.literal('sale'), payload: PosSaleSalePayloadSchema }),
@@ -131,6 +144,11 @@ export const PosSaleEventSchema = z.discriminatedUnion('kind', [
     ...envelope,
     kind: z.literal('shift_report'),
     payload: PosSaleShiftReportPayloadSchema,
+  }),
+  z.strictObject({
+    ...envelope,
+    kind: z.literal('attendance'),
+    payload: PosSaleAttendancePayloadSchema,
   }),
 ]);
 /** POST body; `{events: []}` is the support probe (any 200 = the cloud supports posSales). */
@@ -321,6 +339,10 @@ export function posSaleEventViolation(event: PosSaleEvent): string | null {
     }
     case 'shift_report':
       return shiftReportViolation(event);
+    case 'attendance':
+      return event.payload.branch_id.toLowerCase() === event.branch_id.toLowerCase()
+        ? null
+        : 'attendance_branch';
   }
 }
 

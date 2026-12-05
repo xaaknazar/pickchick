@@ -133,6 +133,8 @@ test('ErrorSchema lists every POS code of PosErrorCodeSchema and the KDS handove
     'DISCOUNT_AMOUNT_INVALID',
     'DISCOUNT_NOT_COMBINABLE',
     'DISCOUNT_WHOLE_ORDER',
+    // «Явки с кассы» (05.12, edge 036): no open personal shift of that person to close.
+    'PERSONAL_SHIFT_NOT_OPEN',
   ]);
   const listed = ErrorSchema.shape.code.options;
   for (const code of [...POS_CODES, ...KDS_CODES]) {

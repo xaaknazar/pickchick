@@ -963,6 +963,8 @@ test('the paid-sale allowlist is exactly the section 5.5 pos profile list', () =
       `pos/fiscal-receipts/${uuid}/webkassa/print`,
       'pos/kiosk-receipts',
       `pos/kiosk-receipts/${uuid}/print`,
+      'pos/personal-shift',
+      'pos/personal-shifts',
     ],
     write: [
       'staff/approvals',
@@ -971,8 +973,17 @@ test('the paid-sale allowlist is exactly the section 5.5 pos profile list', () =
       `pos/sales/${uuid}/refunds`,
       `pos/fiscal-receipts/${uuid}/record`,
       'pos/terminal-payments',
+      'pos/personal-shift/open',
+      'pos/personal-shift/close',
+      'pos/personal-shift/close-other',
     ],
   });
+  // «Явки с кассы» (edge 036): the personal shift routes and nothing near them.
+  assert.ok(EDGE_READ_PATH.test('/edge/v1/pos/personal-shift'));
+  assert.ok(EDGE_READ_PATH.test('/edge/v1/pos/personal-shifts'));
+  assert.ok(EDGE_WRITE_PATH.test('/edge/v1/pos/personal-shift/close-other'));
+  assert.ok(!EDGE_WRITE_PATH.test('/edge/v1/pos/personal-shift'));
+  assert.ok(!EDGE_READ_PATH.test('/edge/v1/pos/personal-shift/open'));
   // The gateway profile (CL-4) imports these two expressions instead of copying them.
   assert.ok(EDGE_READ_PATH.test('/edge/v1/pos/config'));
   assert.ok(EDGE_WRITE_PATH.test(`/edge/v1/pos/sales/${ID}/refunds`));

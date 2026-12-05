@@ -11,6 +11,7 @@ import {
 import type { ServiceConfig } from '@pickchick/platform';
 import { TerminalAccessController } from './terminal-access-controller.js';
 import { PosSalesController } from './pos-sales-controller.js';
+import { PersonalShiftsController } from './personal-shifts-controller.js';
 import { CloudLinkController } from './cloud-link-controller.js';
 import { StaffAuthController } from './staff-auth-controller.js';
 import { LocalOrdersController } from './orders-controller.js';
@@ -81,6 +82,7 @@ export async function createEdge(config: ServiceConfig = loadConfig('edge')) {
       LocalMenuController,
       LocalOrdersController,
       PosSalesController,
+      PersonalShiftsController,
       StaffAuthController,
       TerminalAccessController,
       FulfillmentController,

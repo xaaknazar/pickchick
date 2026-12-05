@@ -33,6 +33,9 @@ export const SALE_ROUTES = Object.freeze({
     `pos/fiscal-receipts/${UUID}/webkassa/print`,
     'pos/kiosk-receipts',
     `pos/kiosk-receipts/${UUID}/print`,
+    // 05.12: «Явки с кассы», the personal shift of the signed-in person (edge 036).
+    'pos/personal-shift',
+    'pos/personal-shifts',
   ]),
   write: Object.freeze([
     'staff/approvals',
@@ -41,6 +44,9 @@ export const SALE_ROUTES = Object.freeze({
     `pos/sales/${UUID}/refunds`,
     `pos/fiscal-receipts/${UUID}/record`,
     'pos/terminal-payments',
+    'pos/personal-shift/open',
+    'pos/personal-shift/close',
+    'pos/personal-shift/close-other',
   ]),
 });
 /** GET paths that may carry exactly one `?shift_id=<uuid>` filter (today's orders, receipts). */

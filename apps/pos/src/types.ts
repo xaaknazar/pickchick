@@ -1756,3 +1756,51 @@ export function shiftReport(value: unknown): ShiftReport {
     throw new Error('INVALID_RESPONSE');
   return report;
 }
+
+// ---- «Явки с кассы» (edge schema036, packages/contracts/src/pos-attendance.ts) ---------------
+
+/** The personal shift of a person (not the cash shift): opened with «Начать смену». */
+export type PersonalShift = {
+  personal_shift_id: string;
+  staff_id: string;
+  opened_at: string;
+  terminal_id: string;
+};
+/** One open personal shift of the branch, as the shift manager lists them. */
+export type OpenPersonalShift = PersonalShift & {
+  name: string;
+  role: 'cashier' | 'shift_manager' | 'kitchen';
+};
+function personalShift(value: unknown): PersonalShift {
+  const v = record(value);
+  return {
+    personal_shift_id: uuid(v.personal_shift_id),
+    staff_id: uuid(v.staff_id),
+    opened_at: date(v.opened_at),
+    terminal_id: uuid(v.terminal_id),
+  };
+}
+/** GET pos/personal-shift and POST pos/personal-shift/open: `{shift}`. */
+export function personalShiftState(value: unknown): PersonalShift | null {
+  const v = record(value);
+  return v.shift === null ? null : personalShift(v.shift);
+}
+/** GET pos/personal-shifts: the open personal shifts of the branch with names. */
+export function openPersonalShifts(value: unknown): OpenPersonalShift[] {
+  const v = record(value);
+  date(v.server_time);
+  return array(v.shifts, 500).map((row) => {
+    const r = record(row);
+    if (r.role !== 'cashier' && r.role !== 'shift_manager' && r.role !== 'kitchen')
+      throw new Error('INVALID_RESPONSE');
+    return { ...personalShift(r), name: text(r.name, 100), role: r.role };
+  });
+}
+/** POST pos/personal-shift/close and close-other: when the closed shift ended. */
+export function personalShiftClosed(value: unknown): {
+  personal_shift_id: string;
+  closed_at: string;
+} {
+  const closed = record(record(value).closed);
+  return { personal_shift_id: uuid(closed.personal_shift_id), closed_at: date(closed.closed_at) };
+}

@@ -24,6 +24,8 @@ import type {
   Selection,
   EdgeCloudLink,
   TerminalPayment,
+  PersonalShift,
+  OpenPersonalShift,
 } from './types.js';
 import {
   ApiError,
@@ -676,6 +678,19 @@ const blankOperations = () => ({
 export const RECEIPT_READS = 10;
 /** How often the header asks the edge about its cloud link (with the operations refresh). */
 export const CLOUD_LINK_POLL_MS = 10000;
+/** «Явки с кассы» (edge 036): what the desk knows about personal shifts in this session. */
+export type PersonalState = {
+  shift: PersonalShift | null;
+  known: boolean;
+  missing: boolean;
+  open: OpenPersonalShift[] | null;
+};
+const blankPersonal = (): PersonalState => ({
+  shift: null,
+  known: false,
+  missing: false,
+  open: null,
+});
 /** An edge that predates GET edge/v1/cloud-link (404) is asked again only after this pause. */
 const CLOUD_LINK_MISSING_MS = 10 * 60000;
 /** Sale methods are read again with the operations refresh at most this often. */
@@ -780,6 +795,12 @@ export class PosController {
     private now: () => number = () => Date.now(),
   ) {}
   private cloudLinkAt = -Infinity;
+  /**
+   * «Явки с кассы» (edge 036): the personal shift of the signed-in person (not the cash shift).
+   * `known`: the edge answered; `missing`: the edge has no personal shifts (404, before 036), so
+   * nothing about them is shown. `open`: the open shifts of the branch the shift manager read.
+   */
+  personal: PersonalState = blankPersonal();
   private cloudLinkMissingUntil = -Infinity;
   private posConfigAt = -Infinity;
   private posConfigMissingUntil = -Infinity;
@@ -1151,6 +1172,7 @@ export class PosController {
       throw new Error('STORAGE_UNAVAILABLE');
     }
     this.generation++;
+    this.personal = blankPersonal();
     this.credential = saved;
     this.journal = journal;
     this.state = {
@@ -1290,6 +1312,7 @@ export class PosController {
       return;
     }
     this.generation++;
+    this.personal = blankPersonal();
     this.credential = null;
     if (credential) void this.api('staff/logout', credential, { method: 'POST' }).catch(() => {});
     this.journal = null;
@@ -1549,6 +1572,97 @@ export class PosController {
     }
     // Unfinished terminal operations are read with the config (only with a linked terminal).
     if (this.saleMode) await this.readOpenTerminalPayments().catch(() => {});
+  }
+  /**
+   * GET pos/personal-shift after a sign-in and when the shift tab is shown. A 404 is an edge
+   * without personal shifts (036): nothing is offered. Any other failure leaves it unknown.
+   */
+  async readPersonalShift() {
+    const epoch = this.generation;
+    try {
+      const shift = parse.personalShiftState(await this.request('pos/personal-shift'));
+      if (epoch !== this.generation) return;
+      this.personal = { ...this.personal, shift, known: true, missing: false };
+    } catch (error) {
+      if (epoch !== this.generation) return;
+      if (error instanceof ApiError && error.status === 404)
+        this.personal = { ...blankPersonal(), missing: true };
+      else if (error instanceof ApiError && error.code === 'UNAUTHORIZED') this.fail(error);
+    }
+    this.emit();
+  }
+  /** «Начать смену»: an open personal shift comes back as it is (the edge is idempotent). */
+  async startPersonalShift() {
+    const epoch = this.generation;
+    const shift = parse.personalShiftState(
+      await this.request('pos/personal-shift/open', {
+        method: 'POST',
+        body: {},
+        key: this.newKey(),
+      }),
+    );
+    if (epoch !== this.generation) return null;
+    this.personal = { ...this.personal, shift, known: true, missing: false };
+    this.emit();
+    return shift;
+  }
+  /** «Закончить смену»: the own open shift. Already closed elsewhere: it is simply gone. */
+  async endPersonalShift() {
+    const epoch = this.generation,
+      open = this.personal.shift;
+    if (!open) return null;
+    let closed: { personal_shift_id: string; closed_at: string } | null = null;
+    try {
+      closed = parse.personalShiftClosed(
+        await this.request('pos/personal-shift/close', {
+          method: 'POST',
+          body: { personal_shift_id: open.personal_shift_id },
+          key: this.newKey(),
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'PERSONAL_SHIFT_NOT_OPEN')) throw error;
+    }
+    if (epoch !== this.generation) return null;
+    this.personal = { ...this.personal, shift: null, known: true };
+    this.emit();
+    return closed;
+  }
+  /** «Открытые смены» of the shift manager. */
+  async readOpenPersonalShifts() {
+    const epoch = this.generation;
+    const open = parse.openPersonalShifts(await this.request('pos/personal-shifts'));
+    if (epoch !== this.generation) return;
+    const own = this.state.actor
+      ? (open.find((s) => s.staff_id === this.state.actor!.staff_id) ?? null)
+      : this.personal.shift;
+    this.personal = {
+      ...this.personal,
+      open,
+      shift: own
+        ? {
+            personal_shift_id: own.personal_shift_id,
+            staff_id: own.staff_id,
+            opened_at: own.opened_at,
+            terminal_id: own.terminal_id,
+          }
+        : null,
+      known: true,
+    };
+    this.emit();
+  }
+  /** «Закрыть» in «Открытые смены»: a shift manager closes someone's forgotten shift. */
+  async closeOtherPersonalShift(personalShiftId: string) {
+    try {
+      await this.request('pos/personal-shift/close-other', {
+        method: 'POST',
+        body: { personal_shift_id: personalShiftId },
+        key: this.newKey(),
+      });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'PERSONAL_SHIFT_NOT_OPEN')) throw error;
+    }
+    await this.readOpenPersonalShifts();
   }
   /** Asked at most every CLOUD_LINK_POLL_MS; never blocks the operations view or selling. */
   async refreshCloudLink() {

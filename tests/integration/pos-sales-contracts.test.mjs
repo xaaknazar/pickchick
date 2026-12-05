@@ -539,7 +539,7 @@ test('payment method policy and Russian error texts follow contracts section 00'
     ...POS_PAYMENT_METHOD_POLICY.aggregator_glovo,
     channels: ['wolt'],
   });
-  assert.equal(PosErrorCodeSchema.options.length, 26);
+  assert.equal(PosErrorCodeSchema.options.length, 27);
   for (const code of PosErrorCodeSchema.options) {
     const text = posErrorTextRu(code);
     assert.match(text, /[А-Яа-яЁё]/);

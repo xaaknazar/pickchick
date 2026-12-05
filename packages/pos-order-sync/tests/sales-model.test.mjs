@@ -341,3 +341,47 @@ test('a Wolt sale follows the Glovo rules: own channel, own method, numbered tak
   const glovo = mutate('sale_glovo', (p) => (p.tenders[0].method = 'aggregator_wolt'));
   assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(glovo)), 'tender_method');
 });
+
+// «Явки с кассы» (edge 036, cloud 098; packages/contracts/src/pos-attendance.ts): one open or
+// close of a personal shift travels as kind 'attendance'; the 14 pinned vectors stay as they are.
+const attendance = (change = () => {}) => {
+  const event = copy(vectors.sale_cash_with_change.event);
+  const payload = {
+    attendance_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e60',
+    personal_shift_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e61',
+    branch_id: event.branch_id,
+    staff_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e62',
+    terminal_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e63',
+    direction: 'out',
+    occurred_at: '2026-12-05T13:00:00.000Z',
+    closed_by_staff_id: '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e64',
+  };
+  const result = { ...event, kind: 'attendance', payload };
+  change(payload, result);
+  return result;
+};
+
+test('an attendance mark is a posSales event of its own kind, in its own branch', () => {
+  const event = attendance();
+  assert.deepEqual(parsePosSaleEvent(event), event);
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(event)), null);
+  const opening = attendance((p) => {
+    p.direction = 'in';
+    delete p.closed_by_staff_id;
+  });
+  assert.deepEqual(parsePosSaleEvent(opening), opening);
+  for (const broken of [
+    // Only a close names who closed it.
+    attendance((p) => (p.direction = 'in')),
+    attendance((p) => (p.direction = 'late')),
+    attendance((p) => (p.extra = true)),
+    attendance((p) => (p.occurred_at = 'today')),
+    // A sale payload under the attendance kind and the other way round.
+    attendance((p, e) => (e.payload = vectors.sale_cash_with_change.event.payload)),
+    { ...copy(vectors.sale_cash_with_change.event), payload: attendance().payload },
+  ])
+    assert.throws(() => parsePosSaleEvent(broken), { code: 'INVALID_REQUEST' });
+  const elsewhere = attendance((p) => (p.branch_id = '6f1c3a52-6a7e-4c8f-9d1e-1a2b3c4d5e65'));
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(elsewhere)), 'attendance_branch');
+  assert.throws(() => parsePosSaleEvent(elsewhere), { code: 'INVALID_REQUEST' });
+});
