@@ -162,6 +162,10 @@ export function commandPermission(command: Data): string {
     // «Кассовые смены» (stage 4, 04.12.2026, cloud 095): accept a closed cash shift.
     case 'cash_shift_accept':
       return 'cash_shifts.accept';
+    // «ПИН для кассы» (stage 5, 05.12.2026, cloud 097): set, change or clear a POS PIN.
+    case 'staff_pin_set':
+    case 'staff_pin_clear':
+      return 'staff.pin';
     case 'revoke_device':
       return 'devices.write';
     case 'cancel_order':
@@ -337,6 +341,7 @@ export const RIGHTS_TEXT: Record<string, string> = {
     'Справочники кассы меняет управляющий точки. Для вашей роли они только для просмотра.',
   'cash_shifts.accept':
     'Принять кассовую смену может управляющий точки или старший смены с этим правом.',
+  'staff.pin': 'ПИН для кассы задаёт и сбрасывает только управляющий точки.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the
@@ -564,6 +569,50 @@ export class OperationsModel {
     }
     this.pending = pending;
     return this.recover();
+  }
+  /**
+   * «ПИН для кассы» (cloud 097): a command that carries a PIN is sent once and never written to
+   * the session storage of the recovery (execute keeps the exact request there before the first
+   * byte). A lost answer is not repeated: the person sets the PIN again, with a new request id.
+   */
+  async executeSecret(command: Data, reason: string) {
+    if (this.busy || this.pending) throw new ApiError('PENDING');
+    if (!permitted(this.data, commandPermission(command))) throw new ApiError('FORBIDDEN');
+    const generation = this.generation;
+    const branch = this.branch;
+    this.busy = true;
+    this.error = null;
+    this.lastResult = null;
+    this.changed();
+    let success = false;
+    try {
+      const answer = await this.api(`branches/${branch}/commands`, {
+        method: 'POST',
+        body: { request_id: crypto.randomUUID(), reason, command },
+      });
+      if (generation !== this.generation) return false;
+      this.lastResult = answer ?? null;
+      success = true;
+    } catch (e) {
+      if (generation !== this.generation) return false;
+      this.error = e;
+      if (e instanceof ApiError && [401, 403].includes(e.status)) this.data = null;
+    } finally {
+      if (generation === this.generation) {
+        this.busy = false;
+        this.changed();
+      }
+    }
+    if (success) await this.load(this.actor, this.branch);
+    return success;
+  }
+  /** «Состав кассы» (GET .../ops/staff-roster?delivery=status, cloud 097): every role. */
+  async staffRosterStatus(): Promise<unknown> {
+    const generation = this.generation;
+    const branch = this.branch;
+    const value = await this.api(`branches/${branch}/ops/staff-roster?delivery=status`);
+    if (generation !== this.generation) throw new ApiError('FORBIDDEN');
+    return value;
   }
   async recover() {
     if (!this.pending || this.busy) return false;

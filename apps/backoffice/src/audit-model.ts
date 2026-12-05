@@ -37,6 +37,9 @@ const EXACT: Record<string, [string, string]> = {
   register_settings_publish: ['Касса', 'Справочники кассы: новая версия для кассы'],
   // «Кассовые смены» (stage 4, 04.12.2026, cloud 095).
   cash_shift_accept: ['Касса', 'Приём кассовой смены'],
+  // «ПИН для кассы» (stage 5, 05.12.2026, cloud 097): never the PIN itself.
+  staff_pin_set: ['Сотрудники', 'ПИН для кассы задан или сменён'],
+  staff_pin_clear: ['Сотрудники', 'ПИН для кассы сброшен'],
   menu_link_save: ['Склад', 'Связь позиции меню со складом'],
   menu_links_approve: ['Склад', 'Утверждение связей меню со складом'],
   stock_settings: ['Склад', 'Режим списания по продажам'],

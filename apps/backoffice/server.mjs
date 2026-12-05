@@ -354,7 +354,8 @@ export const allowed = (method, path) => {
     method === 'GET' &&
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/staff-roster$`, 'i').test(pathname)
   )
-    return search === undefined;
+    // «Состав кассы» (05.12.2026, cloud 097): the roster file (no query) or delivery=status.
+    return search === undefined || search === 'delivery=status';
   // «Скорость кухни» (owner 27.11): exactly one Almaty day.
   if (
     method === 'GET' &&

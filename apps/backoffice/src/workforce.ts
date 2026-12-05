@@ -17,6 +17,21 @@ import {
   type StaffPositions,
 } from './staff-positions-model.js';
 import { almatyDateTime, cards, isoMonth, ui, yearOptions } from './ui-fixes.js';
+import {
+  STAFF_PIN_REASONS,
+  STAFF_PIN_SECTION,
+  STAFF_ROSTER_SECTION,
+  hasPin,
+  pinAllowed,
+  pinClearCommand,
+  pinDigits,
+  pinDone,
+  pinProblem,
+  pinSetCommand,
+  pinState,
+  rosterLine,
+  type StaffRosterStatus,
+} from './staff-pins-model.js';
 import { monthWindow, placedOn, stationStrip, type AssignmentRange } from './assignment-model.js';
 import {
   WorkforceModel,
@@ -44,6 +59,21 @@ export type PositionsHooks = {
   roster: () => Promise<Data>;
   /** Sends staff_positions_save; null on success, else the error in words. */
   savePositions: (command: Data, reason: string) => Promise<string | null>;
+};
+/**
+ * «Сотрудники и ПИН из кабинета» (stage 5, 05.12.2026, capabilities.staff_roster): what app.ts
+ * hands to the «Сотрудники» tab. `available` is false without the capability, and the tab is
+ * then exactly as before.
+ */
+export type PinsHooks = {
+  available: boolean;
+  /** The person may set and clear PINs (staff.pin). */
+  may: boolean;
+  rights: string | null;
+  /** GET .../ops/staff-roster?delivery=status, checked (staff-pins-model.ts). */
+  status: () => Promise<StaffRosterStatus>;
+  /** Sends staff_pin_set / staff_pin_clear without keeping it anywhere; null or the error. */
+  send: (command: Data, reason: string) => Promise<string | null>;
 };
 /** Audit F08: the kinds of workforce records in the history, in words. */
 const HISTORY_KINDS: Record<string, string> = {
@@ -117,13 +147,32 @@ export class WorkforceView {
   private positionsReason = '';
   private positionsError = '';
   private rosterNote = '';
+  /**
+   * «ПИН для кассы»: the roster status (undefined before the first load, null after a failed one),
+   * and the open PIN form. The PIN lives only here, never in `form.values`, a draft or storage.
+   */
+  private pinStatus: StaffRosterStatus | null | undefined = undefined;
+  private pinLoading = false;
+  private pinForm: { employee: string; pin: string; again: string; error: string } | null = null;
+  private pinNote = '';
+  private pinBusy = false;
   constructor(
     private model: WorkforceModel,
     private changed: () => void,
   ) {}
   get dirty() {
-    return this.form !== null || this.positionsForm !== null;
+    return this.form !== null || this.positionsForm !== null || this.pinForm !== null;
   }
+  /** «ПИН для кассы»: app.ts sets it; without capabilities.staff_roster nothing is shown. */
+  pins: () => PinsHooks = () => ({
+    available: false,
+    may: false,
+    rights: null,
+    status: async () => {
+      throw new Error('UNAVAILABLE');
+    },
+    send: async () => null,
+  });
   /** Lane bo-ui step 6: staff positions; app.ts sets it. */
   positions: () => PositionsHooks = () => ({
     list: null,
@@ -145,12 +194,237 @@ export class WorkforceView {
   assignments: () => ((start: string, end: string) => Promise<AssignmentRange>) | null = () => null;
   private placement: { month: string; range: AssignmentRange | null } | null = null;
   private placementLoading = '';
+  /** The roster status, loaded once and again after a PIN command or «Обновить». */
+  private rosterStatus(reload = false): StaffRosterStatus | null | undefined {
+    const hooks = this.pins();
+    if (!hooks.available) return null;
+    if ((this.pinStatus === undefined || reload) && !this.pinLoading) {
+      this.pinLoading = true;
+      void hooks.status().then(
+        (status) => {
+          this.pinLoading = false;
+          this.pinStatus = status;
+          this.changed();
+        },
+        () => {
+          this.pinLoading = false;
+          this.pinStatus = null;
+          this.changed();
+        },
+      );
+    }
+    return this.pinStatus;
+  }
+  /** «Состав кассы»: the version and what the cash desk did with it, with «Обновить». */
+  private rosterSection(root: HTMLElement) {
+    const status = this.rosterStatus();
+    const box = el('section', 'wf-roster-status');
+    box.dataset.testid = 'wf-roster-status';
+    box.append(el('h2', '', STAFF_ROSTER_SECTION));
+    box.append(
+      el(
+        'p',
+        status === null ? 'wf-alert' : 'muted',
+        status === undefined
+          ? 'Загружаем состав кассы...'
+          : status === null
+            ? 'Состав кассы не загрузился. Проверьте связь и нажмите «Обновить».'
+            : rosterLine(status),
+      ),
+    );
+    box.append(
+      button('Обновить', () => {
+        this.rosterStatus(true);
+        this.changed();
+      }),
+    );
+    root.append(box);
+  }
+  /** «ПИН для кассы» of a saved card: задан / не задан, «Задать», «Сменить», «Сбросить». */
+  private pinSection(root: HTMLElement, employee: string) {
+    const hooks = this.pins();
+    if (!hooks.available) return;
+    const card = this.model.data?.employees.find((e) => e.id === employee);
+    if (!card) return;
+    const status = this.rosterStatus();
+    const box = el('section', 'wf-editor wf-pin');
+    box.dataset.testid = 'wf-pin';
+    box.append(el('h2', '', STAFF_PIN_SECTION));
+    const state = el(
+      'p',
+      '',
+      status === undefined
+        ? 'ПИН: проверяем...'
+        : status === null
+          ? 'ПИН: не удалось проверить. Нажмите «Обновить» в составе кассы.'
+          : `ПИН: ${pinState(status, employee)}`,
+    );
+    state.dataset.testid = 'wf-pin-state';
+    box.append(state);
+    if (this.pinNote) {
+      const n = el('p', 'wf-notice', this.pinNote);
+      n.setAttribute('role', 'status');
+      box.append(n);
+    }
+    const payload = card.payload as unknown as Data;
+    const set = status ? hasPin(status, employee) : false;
+    if (!pinAllowed(payload)) {
+      box.append(
+        el(
+          'p',
+          'wf-note',
+          'ПИН задают работающему сотруднику с доступом к кассе (кассир или начальник смены). Сначала сохраните карточку с доступом к кассе.',
+        ),
+      );
+    }
+    if (!hooks.may) {
+      if (hooks.rights) box.append(el('p', 'wf-note', hooks.rights));
+      root.append(box);
+      return;
+    }
+    const form = this.pinForm?.employee === employee ? this.pinForm : null;
+    if (form) {
+      if (form.error) {
+        const e = el('p', 'wf-alert', form.error);
+        e.setAttribute('role', 'alert');
+        box.append(e);
+      }
+      const controls = grid();
+      const pinInput = (label: string, key: 'pin' | 'again', testId: string) => {
+        const wrap = el('label', 'field');
+        wrap.append(el('span', '', label));
+        const input = el('input');
+        input.type = 'password';
+        input.inputMode = 'numeric';
+        input.autocomplete = 'new-password';
+        input.maxLength = 4;
+        input.pattern = '[0-9]{4}';
+        input.value = form[key];
+        input.dataset.testid = testId;
+        input.setAttribute('aria-label', label);
+        input.addEventListener('input', () => {
+          const digits = pinDigits(input.value);
+          if (digits !== input.value) input.value = digits;
+          form[key] = digits;
+        });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            void this.savePin(employee, set);
+          }
+        });
+        wrap.append(input);
+        return wrap;
+      };
+      controls.append(
+        pinInput('Новый ПИН (4 цифры)', 'pin', 'wf-pin-new'),
+        pinInput('Повторите ПИН', 'again', 'wf-pin-again'),
+      );
+      box.append(controls);
+      const actions = el('div', 'wf-actions');
+      const save = button(
+        'Сохранить ПИН',
+        () => void this.savePin(employee, set),
+        'button primary',
+        'wf-pin-save',
+      );
+      save.disabled = this.pinBusy;
+      actions.append(
+        save,
+        button('Отмена', () => {
+          this.pinForm = null;
+          this.changed();
+        }),
+      );
+      box.append(actions);
+    } else {
+      const actions = el('div', 'wf-actions');
+      const open = button(
+        set ? 'Сменить' : 'Задать',
+        () => {
+          this.pinForm = { employee, pin: '', again: '', error: '' };
+          this.pinNote = '';
+          this.changed();
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLInputElement>('[data-testid="wf-pin-new"]')?.focus(),
+          );
+        },
+        'button',
+        'wf-pin-open',
+      );
+      open.disabled = this.pinBusy || !pinAllowed(payload) || status === undefined;
+      actions.append(open);
+      if (set) {
+        const clear = button(
+          'Сбросить',
+          () => {
+            if (!window.confirm('Сбросить ПИН? Сотрудник не сможет войти на кассу по ПИН.')) return;
+            void this.sendPin(pinClearCommand(employee), STAFF_PIN_REASONS.clear, 'clear');
+          },
+          'button',
+          'wf-pin-clear',
+        );
+        clear.disabled = this.pinBusy;
+        actions.append(clear);
+      }
+      box.append(actions);
+    }
+    box.append(
+      el(
+        'p',
+        'muted',
+        'ПИН виден только при вводе и нигде не хранится в открытом виде. Касса получит его сама.',
+      ),
+    );
+    root.append(box);
+  }
+  private async savePin(employee: string, change: boolean) {
+    const form = this.pinForm;
+    if (!form || this.pinBusy) return;
+    const problem = pinProblem(form.pin, form.again);
+    if (problem) {
+      form.error = problem;
+      this.changed();
+      return;
+    }
+    const command = pinSetCommand(employee, form.pin);
+    // The PIN leaves the form at once: a failed request means typing it again.
+    form.pin = '';
+    form.again = '';
+    await this.sendPin(
+      command,
+      change ? STAFF_PIN_REASONS.change : STAFF_PIN_REASONS.set,
+      change ? 'change' : 'set',
+    );
+  }
+  private async sendPin(command: Data, reason: string, kind: 'set' | 'change' | 'clear') {
+    this.pinBusy = true;
+    this.changed();
+    let failed: string | null;
+    try {
+      failed = await this.pins().send(command, reason);
+    } catch {
+      failed = 'ПИН не сохранён. Проверьте связь и повторите.';
+    }
+    this.pinBusy = false;
+    if (failed) {
+      if (this.pinForm) this.pinForm.error = failed;
+      else this.pinNote = failed;
+    } else {
+      this.pinForm = null;
+      this.pinNote = pinDone(kind);
+      this.rosterStatus(true);
+    }
+    this.changed();
+  }
   clear() {
     this.form = null;
     this.formError = '';
     this.positionsForm = null;
     this.positionsError = '';
     this.rosterNote = '';
+    this.pinForm = null;
+    this.pinNote = '';
     this.placement = null;
     this.placementLoading = '';
   }
@@ -673,6 +947,8 @@ export class WorkforceView {
         this.positionsEditor(root, list);
         return;
       }
+      // «Состав кассы» (cloud 097): only with capabilities.staff_roster.
+      if (this.pins().available) this.rosterSection(root);
       const people = data.employees.filter(
         (e) => !e.payload.deleted && (!this.employee || e.id === this.employee),
       );
@@ -697,7 +973,10 @@ export class WorkforceView {
                     ? positionLabel(list, p['position_code'])
                     : (e.payload.position ?? 'Не выбрана'),
                   extraText(list, p),
-                  accessLabel(p),
+                  // «ПИН для кассы» (cloud 097): whether the card has a PIN, never the PIN.
+                  this.pins().available && pinAllowed(p) && this.pinStatus
+                    ? `${accessLabel(p)}, ПИН ${pinState(this.pinStatus, e.id)}`
+                    : accessLabel(p),
                   accessText(list, p),
                   status(
                     e.payload.employment_status ?? (e.payload.active ? 'working' : 'inactive'),
@@ -1741,6 +2020,8 @@ export class WorkforceView {
       void this.submit();
     });
     root.append(box);
+    // «ПИН для кассы» (cloud 097): apart from the card form, so the PIN never joins its payload.
+    if (f.kind === 'employee' && f.id) this.pinSection(root, f.id);
   }
   private async submit() {
     const f = this.form!,
