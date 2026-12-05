@@ -35764,7 +35764,8 @@
                                         "type": "string",
                                         "enum": [
                                           "yandex_eda",
-                                          "glovo"
+                                          "glovo",
+                                          "wolt"
                                         ]
                                       },
                                       "externalNumber": {
@@ -36108,7 +36109,8 @@
                                         "type": "string",
                                         "enum": [
                                           "yandex_eda",
-                                          "glovo"
+                                          "glovo",
+                                          "wolt"
                                         ]
                                       },
                                       "externalNumber": {

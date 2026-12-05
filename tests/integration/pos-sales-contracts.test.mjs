@@ -512,7 +512,6 @@ test('payment method policy and Russian error texts follow contracts section 00'
     kaspi_terminal: true,
     aggregator_yandex_eda: false,
     aggregator_glovo: false,
-    aggregator_wolt: false,
     staff_meal: false,
     marketing: false,
     kaspi_manual: true,
