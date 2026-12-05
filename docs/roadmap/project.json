@@ -2943,6 +2943,10 @@
         {
           "label": "График, табель и почасовые начисления",
           "path": "docs/operations/workforce.md"
+        },
+        {
+          "label": "Журнал событий кассы и кабинета (облако 101, точка 037, код готов)",
+          "path": "docs/operations/backoffice-admin.md"
         }
       ],
       "acceptance": [
