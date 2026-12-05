@@ -105,6 +105,7 @@ import {
 import { FulfillmentTransportController } from './fulfillment-transport-controller.js';
 import { StationPlanTransportController } from './station-plan-controller.js';
 import { RegisterSettingsTransportController } from './register-settings-controller.js';
+import { StaffRosterTransportController } from './staff-roster-controller.js';
 import { PosOrderSyncController } from './pos-order-sync-controller.js';
 import {
   CLOUD_KITCHEN,
@@ -321,6 +322,7 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       DeviceAccessTransportController,
       StationPlanTransportController,
       RegisterSettingsTransportController,
+      StaffRosterTransportController,
       FulfillmentTransportController,
       PosOrderSyncController,
       ...(kitchenApi.enabled ? [CloudKitchenController] : []),
@@ -352,6 +354,10 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
         useFactory: (resources: Resources) =>
           new Workforce(resources.pool, config.workforceEnabled === true, {
             rolesEnabled: backofficeOptions(process.env).rolesEnabled === true,
+            // «Сотрудники и ПИН из кабинета» (cloud 097): only together with the positions.
+            staffRosterEnabled:
+              backofficeOptions(process.env).staffRosterEnabled === true &&
+              config.backofficeStaffPositionsEnabled === true,
           }),
       },
       {

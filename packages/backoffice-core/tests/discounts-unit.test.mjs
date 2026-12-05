@@ -354,8 +354,9 @@ test('commands: only through the P1 schema, manager only, behind BACKOFFICE_DISC
   // The permission: the manager only, listed only when asked for. It was the last P1 permission
   // until the calculator (28.11) appended stock_records.write after it and the nomenclature
   // editing (02.12) its three rights, then the stock documents (03.12) their two and the register
-  // settings (04.12) theirs and the acceptance of the cash shifts (04.12) its own.
-  assert.deepEqual(BACKOFFICE_P1_PERMISSIONS.slice(-9), [
+  // settings (04.12) theirs, the acceptance of the cash shifts (04.12) and the POS PINs (05.12)
+  // their own.
+  assert.deepEqual(BACKOFFICE_P1_PERMISSIONS.slice(-10), [
     'discounts.write',
     'stock_records.write',
     'nomenclature.write',
@@ -365,6 +366,7 @@ test('commands: only through the P1 schema, manager only, behind BACKOFFICE_DISC
     'store_docs.write_past',
     'register.settings',
     'cash_shifts.accept',
+    'staff.pin',
   ]);
   assert.deepEqual(
     Object.fromEntries(

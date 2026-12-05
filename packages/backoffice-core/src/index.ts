@@ -128,6 +128,20 @@ import {
 } from './stock-p1.js';
 import { RecipeP1 } from './consumption.js';
 import {
+  STAFF_PIN_COMMANDS,
+  STAFF_PIN_PERMISSION,
+  StaffPinRequest,
+  isStaffRosterStatusQuery,
+  readStaffRosterStatus,
+  staffPinCommand,
+  staffPinDigestInput,
+  staffPinVerifier,
+  staffRosterReady,
+  staffRosterWritable,
+  syncStaffRoster,
+  type StaffPinRequestInput,
+} from './pos-staff-roster.js';
+import {
   approveMenuLinks,
   assertManualConsume,
   autoconsumeAvailable,
@@ -194,6 +208,7 @@ export * from './stock-reports.js';
 export * from './staff-assignments.js';
 export * from './pos-day.js';
 export * from './cash-shifts.js';
+export * from './pos-staff-roster.js';
 export * from './edge-staff.js';
 export * from './stock-p1.js';
 export * from './consumption.js';
@@ -719,6 +734,10 @@ export class Backoffice {
       // accepting also needs the 095 write rights.
       const cashShiftsAccept =
         this.options.posDayEnabled === true && (await cashShiftsWritable(db));
+      // «Сотрудники и ПИН из кабинета» (05.12, cloud 097): with its flag and the positions, read
+      // with the 097 rights, PINs set with `write`.
+      const staffRoster = this.staffRosterOn() && (await staffRosterReady(db));
+      const staffPins = staffRoster && (await staffRosterWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
@@ -754,6 +773,7 @@ export class Backoffice {
                   ...(placeRules ? (['stock.settings'] as const) : []),
                   ...(registerSettingsEdit ? ([REGISTER_SETTINGS_PERMISSION] as const) : []),
                   ...(cashShiftsAccept ? ([CASH_SHIFTS_ACCEPT_PERMISSION] as const) : []),
+                  ...(staffPins ? ([STAFF_PIN_PERMISSION] as const) : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
                 // step 5: the staff assignment, while it is available.
@@ -930,6 +950,8 @@ export class Backoffice {
           ...(placeRules ? { store_place_rules: true } : {}),
           // 04.12: «Справочники кассы» (cloud 092): GET .../ops/nomenclature?register=settings.
           ...(registerSettings ? { register_settings: true } : {}),
+          // 05.12: «Сотрудники и ПИН из кабинета» (cloud 097): GET .../ops/staff-roster?delivery=status.
+          ...(staffRoster ? { staff_roster: true } : {}),
         },
       };
     });
@@ -1036,6 +1058,18 @@ export class Backoffice {
       if (view === 'manager-shifts' && this.options.managerShiftsEnabled === true) {
         if (!(await managerShiftsAvailable(db, this.options))) throw new ErrorCode('NOT_READY');
         return readManagerShifts(db, branch, input, new Date(), this.options);
+      }
+      // «Сотрудники и ПИН из кабинета» (05.12, cloud 097, pos-staff-roster.ts): `{delivery:
+      // 'status'}` rides the roster view (the gateway lists the views); every role reads it (only
+      // whether a PIN is set, never PIN material), while the cloud roster is on; otherwise exactly
+      // the 404 of an unknown view.
+      if (view === 'staff-roster' && isStaffRosterStatusQuery(input)) {
+        if (!this.staffRosterOn()) return fail('NOT_FOUND');
+        if (!(await staffRosterReady(db))) throw new ErrorCode('NOT_READY');
+        return readStaffRosterStatus(db, branch, input, {
+          canEdit: can(actor.effective, STAFF_PIN_PERMISSION) && (await staffRosterWritable(db)),
+          deliveryEnabled: true,
+        });
       }
       // The roster of the cashier edge (step 6): the manager only (staff.positions).
       if (view === 'staff-roster' && this.options.staffPositionsEnabled === true) {
@@ -1391,13 +1425,48 @@ export class Backoffice {
       return null;
     return parse(CashShiftRequest, input);
   }
+  /**
+   * «Сотрудники и ПИН из кабинета» (05.12, cloud 097): BACKOFFICE_STAFF_ROSTER_ENABLED, and only
+   * with the staff positions (the cashier access of a card is a position field).
+   */
+  private staffRosterOn() {
+    return this.options.staffRosterEnabled === true && this.options.staffPositionsEnabled === true;
+  }
+  /**
+   * staff_pin_set / staff_pin_clear (pos-staff-roster.ts): parsed by their own envelope while the
+   * cloud roster is on (they also need cloud 097 and its write rights, checked in the
+   * transaction). With the flag off they are unknown commands.
+   */
+  private staffPinRequest(input: unknown): StaffPinRequestInput | null {
+    if (!this.staffRosterOn()) return null;
+    const command =
+      input !== null && typeof input === 'object'
+        ? (input as { command?: unknown }).command
+        : undefined;
+    const type =
+      command !== null && typeof command === 'object'
+        ? (command as { type?: unknown }).type
+        : undefined;
+    if (!(STAFF_PIN_COMMANDS as readonly unknown[]).includes(type)) return null;
+    return parse(StaffPinRequest, input);
+  }
   async command(token: string, branch: string, input: unknown) {
+    const pinRequest = this.staffPinRequest(input);
+    // The scrypt work of a new PIN runs before the command transaction (no lock held), and only
+    // for an actor who may set PINs on this branch: a stranger never makes the server derive.
+    let hashed: { salt: string; verifier: string } | null = null;
+    if (pinRequest?.command.type === 'staff_pin_set') {
+      await transaction(this.pool, (db) => this.scope(db, token, branch, STAFF_PIN_PERMISSION));
+      hashed = await staffPinVerifier(pinRequest.command.pin);
+    }
     const req:
       | z.infer<typeof Request>
       | P1RequestInput
       | P2RequestInput
       | RegisterSettingsRequestInput
-      | CashShiftRequestInput =
+      | CashShiftRequestInput
+      | StaffPinRequestInput =
+      pinRequest ??
       this.registerRequest(input) ??
       this.cashShiftRequest(input) ??
       this.p1Request(input) ??
@@ -1417,12 +1486,14 @@ export class Backoffice {
         ? REGISTER_SETTINGS_PERMISSION
         : c0.type === 'cash_shift_accept'
           ? CASH_SHIFTS_ACCEPT_PERMISSION
-          : c0.type in P1_COMMAND_PERMISSIONS
-            ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
-            : commandPermission(
-                c0 as z.infer<typeof Request>['command'],
-                this.options.calculatorEnabled === true,
-              );
+          : c0.type === 'staff_pin_set' || c0.type === 'staff_pin_clear'
+            ? STAFF_PIN_PERMISSION
+            : c0.type in P1_COMMAND_PERMISSIONS
+              ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
+              : commandPermission(
+                  c0 as z.infer<typeof Request>['command'],
+                  this.options.calculatorEnabled === true,
+                );
     try {
       return await transaction(this.pool, async (db) => {
         const actor = await this.scope(db, token, branch, permission);
@@ -1431,7 +1502,8 @@ export class Backoffice {
         await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
           'bo:actor:' + actor.id + ':' + req.request_id,
         ]);
-        const hash = digest({ branch, ...req });
+        // A PIN never reaches bo_commands, not even as a digest input (staffPinDigestInput).
+        const hash = digest({ branch, ...(pinRequest ? staffPinDigestInput(pinRequest) : req) });
         const previous = (
           await db.query(
             'SELECT digest,result FROM bo_commands WHERE actor_id=$1 AND request_id=$2',
@@ -1536,6 +1608,8 @@ export class Backoffice {
           // The branch list of positions (positions.ts).
           result = await saveStaffPositions(db, branch, actor.id, c);
           entity = null;
+          // «Сотрудники и ПИН из кабинета» (cloud 097): a new roster version if the list changed it.
+          if (this.staffRosterOn()) await syncStaffRoster(db, branch, actor.id);
         } else if (
           c.type === 'nomenclature_item_save' ||
           c.type === 'nomenclature_item_state' ||
@@ -1631,6 +1705,16 @@ export class Backoffice {
             await cashierReportsReadable(db),
           );
           result = done.result;
+          entity = done.entity;
+        } else if (c.type === 'staff_pin_set' || c.type === 'staff_pin_clear') {
+          // «Сотрудники и ПИН из кабинета» (pos-staff-roster.ts, owner 05.12.2026): 097 with its
+          // write rights; the right staff.pin (the manager). The answer, the audit row and
+          // bo_commands say only whether a PIN is set, never the PIN or its hash.
+          if (!(await staffRosterReady(db)) || !(await staffRosterWritable(db)))
+            throw new ErrorCode('NOT_READY');
+          const done = await staffPinCommand(db, branch, actor.id, c, hashed);
+          result = done.result;
+          before = done.before;
           entity = done.entity;
         } else if (c.type === 'store_place_rules_save') {
           // «Склады списания по типам мест приготовления» (store-place-rules.ts, owner 04.12.2026):
@@ -1763,6 +1847,10 @@ export class Backoffice {
               'INSERT INTO bo_stock_balances(branch_id,ingredient_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
               [branch, c.id],
             );
+          // «Сотрудники и ПИН из кабинета» (cloud 097): a card whose name, cashier access or
+          // working status changed the roster makes a new roster version in this transaction.
+          if (c.kind === 'employee' && this.staffRosterOn())
+            await syncStaffRoster(db, branch, actor.id);
         } else if (c.type === 'publish') {
           const row = (
             await db.query<Row>(

@@ -65,6 +65,10 @@ import {
   RegisterSettingsPullResponseSchema,
   RegisterSettingsReceiptSchema,
   RegisterSettingsReceiptResultSchema,
+  StaffRosterPullRequestSchema,
+  StaffRosterPullResponseSchema,
+  StaffRosterReceiptSchema,
+  StaffRosterReceiptResultSchema,
   jsonSchema,
 } from '@pickchick/contracts';
 import {
@@ -1575,6 +1579,53 @@ for (const [path, operationId, input, result, description] of [
       description:
         description +
         ' Disabled by default (BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED), private transport only; not routed by the public gateway.',
+      security: [{ deviceBearer: [], deviceId: [] }],
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/' + input } } },
+      },
+      responses: {
+        200: response(result),
+        400: response('Error', 'Invalid request'),
+        401: response('Error', 'Invalid, expired or revoked device'),
+        404: response('Error', 'Disabled, or version outside the device branch'),
+        409: response('Error', 'Version, checksum or verdict conflict'),
+        413: response('Error', 'Request body exceeds HTTP limit'),
+        500: response('Error', 'Internal error'),
+      },
+    },
+  };
+
+// «Сотрудники и ПИН из кабинета» for the cashier edge (cloud 097, edge 035,
+// docs/operations/backoffice-staff.md).
+Object.assign(openapi.components.schemas, {
+  StaffRosterPullRequest: jsonSchema(StaffRosterPullRequestSchema),
+  StaffRosterPullResponse: jsonSchema(StaffRosterPullResponseSchema),
+  StaffRosterReceipt: jsonSchema(StaffRosterReceiptSchema),
+  StaffRosterReceiptResult: jsonSchema(StaffRosterReceiptResultSchema),
+});
+for (const [path, operationId, input, result, description] of [
+  [
+    'pull',
+    'pullStaffRoster',
+    'StaffRosterPullRequest',
+    'StaffRosterPullResponse',
+    'Records the staff roster version the authenticated edge serves, then returns the newest roster version of its branch when it is newer than that one and was not rejected (null otherwise). Repeated delivery is expected. The roster carries PIN lookup logins and scrypt verifiers, never a PIN.',
+  ],
+  [
+    'receipt',
+    'recordStaffRosterReceipt',
+    'StaffRosterReceipt',
+    'StaffRosterReceiptResult',
+    'Edge verdict after its durable local commit: applied, or rejected with a reason while the previous roster stays active. Version and checksum must match; an identical repeat returns the same answer, a different verdict for the same version conflicts.',
+  ],
+])
+  openapi.paths['/internal/v1/edge/staff-roster/' + path] = {
+    post: {
+      operationId,
+      description:
+        description +
+        ' Disabled by default (BACKOFFICE_STAFF_ROSTER_ENABLED with BACKOFFICE_STAFF_POSITIONS_ENABLED), private transport only; not routed by the public gateway.',
       security: [{ deviceBearer: [], deviceId: [] }],
       requestBody: {
         required: true,

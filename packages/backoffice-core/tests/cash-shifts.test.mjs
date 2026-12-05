@@ -134,9 +134,10 @@ test('cash_shift_accept: envelope, comment 3-300 without control characters, rea
     assert.equal(BackofficeErrorReasonSchema.safeParse(reason).success, true, reason);
 });
 
-test('right cash_shifts.accept: the manager and the shift manager, the last P1 permission', () => {
+test('right cash_shifts.accept: the manager and the shift manager, after the other P1 permissions', () => {
   assert.equal(CASH_SHIFTS_ACCEPT_PERMISSION, 'cash_shifts.accept');
-  assert.equal(BACKOFFICE_P1_PERMISSIONS.at(-1), 'cash_shifts.accept');
+  // The last P1 permission until the POS PINs (05.12) appended staff.pin.
+  assert.equal(BACKOFFICE_P1_PERMISSIONS.at(-2), 'cash_shifts.accept');
   assert.ok(P1_ROLE_PERMISSIONS.shift_manager.includes('cash_shifts.accept'));
   for (const [role, yes] of [
     ['manager', true],

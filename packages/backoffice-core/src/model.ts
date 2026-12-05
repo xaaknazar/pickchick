@@ -122,6 +122,15 @@ export const BackofficeErrorReasonSchema = z.enum([
   'CASH_SHIFT_NOT_CLOSED',
   'CASH_SHIFT_ACCEPTED',
   'CASH_SHIFT_COMMENT_REQUIRED',
+  // «Сотрудники и ПИН из кабинета» (pos-staff-roster.ts, cloud 097, owner 05.12.2026): the PIN is
+  // already the PIN of another employee of the branch; the card has no access to the cash desk
+  // (no cashier or shift manager access, not working or removed); more people with access to the
+  // cash desk than a roster version holds (200); a roster change while the API role may read the
+  // rosters but not write a new version (grants `on`, not `write`).
+  'STAFF_PIN_TAKEN',
+  'STAFF_PIN_NO_ACCESS',
+  'STAFF_ROSTER_LIMIT',
+  'STAFF_ROSTER_READ_ONLY',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {

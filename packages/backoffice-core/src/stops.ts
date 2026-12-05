@@ -62,6 +62,14 @@ export interface BackofficeOptions {
    */
   registerSettingsDeliveryEnabled?: boolean;
   /**
+   * BACKOFFICE_STAFF_ROSTER_ENABLED («Сотрудники и ПИН из кабинета», cloud 097): POS PINs are set
+   * in the back office, every roster change makes a new roster version and the edge
+   * pull/receipt routes of the roster answer (pos-staff-roster.ts). Default off; works only with
+   * BACKOFFICE_STAFF_POSITIONS_ENABLED (the cards' cashier access) and needs the grants `write` of
+   * staff-roster-owner.mjs.
+   */
+  staffRosterEnabled?: boolean;
+  /**
    * BACKOFFICE_ROLES_ENABLED (cutover CC-5): shift manager and accountant designations of
    * cloud074 apply (roles.ts). Default off: manager/analyst exactly as before.
    */
@@ -123,6 +131,7 @@ export function backofficeOptions(
     tipTopPayRefundsEnabled: flag(env, 'BACKOFFICE_TIPTOPPAY_REFUNDS_ENABLED'),
     stationPlanDeliveryEnabled: flag(env, 'BACKOFFICE_STATION_PLAN_DELIVERY_ENABLED'),
     registerSettingsDeliveryEnabled: flag(env, 'BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED'),
+    staffRosterEnabled: flag(env, 'BACKOFFICE_STAFF_ROSTER_ENABLED'),
     rolesEnabled: flag(env, 'BACKOFFICE_ROLES_ENABLED'),
     stockV2Enabled: flag(env, 'BACKOFFICE_STOCK_V2_ENABLED'),
     salesReportEnabled: flag(env, 'BACKOFFICE_SALES_REPORT_ENABLED'),

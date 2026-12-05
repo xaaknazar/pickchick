@@ -5,6 +5,7 @@ import { catalogHash } from '@pickchick/catalog-admin';
 import { digest } from '@pickchick/commerce-core';
 import { BackofficeError, parse } from './model.js';
 import { requirePermission, resolveBackofficeRole } from './roles.js';
+import { syncStaffRoster } from './pos-staff-roster.js';
 import {
   WorkforceRequest,
   WorkforceSchemas,
@@ -33,7 +34,15 @@ export class Workforce {
      * BACKOFFICE_ROLES_ENABLED (cutover CC-5): a shift manager sees no rates and payroll, so the
      * whole time sheet answers ROLE_FORBIDDEN; an accountant reads it like an analyst.
      */
-    private options: { rolesEnabled?: boolean } = {},
+    private options: {
+      rolesEnabled?: boolean;
+      /**
+       * «Сотрудники и ПИН из кабинета» (cloud 097): BACKOFFICE_STAFF_ROSTER_ENABLED together with
+       * BACKOFFICE_STAFF_POSITIONS_ENABLED. A removed card leaves the roster of the cash desk in a
+       * new roster version (pos-staff-roster.ts syncStaffRoster), in the same transaction.
+       */
+      staffRosterEnabled?: boolean;
+    } = {},
   ) {}
   private async scope(db: DatabaseClient, token: string, branch: string, write = false) {
     if (!this.enabled) return fail('SERVICE_UNAVAILABLE');
@@ -242,6 +251,8 @@ export class Workforce {
           [branch, c.id, JSON.stringify(removed)],
         );
         result = { id: c.id, revision: c.expected_revision + 1, deleted: true };
+        if (employee && this.options.staffRosterEnabled === true)
+          await syncStaffRoster(db, branch, actor.id);
       } else if (c.type === 'save') {
         const payload = parse(
           WorkforceSchemas[c.kind] as z.ZodType<Record<string, unknown>>,
