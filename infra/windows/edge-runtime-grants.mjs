@@ -11,6 +11,7 @@ import {
   CASH_SHIFT_WITHDRAWAL_MIGRATION,
   cashShiftWithdrawalRuntimeGrantSql,
 } from './cash-shift-withdrawal-grants.mjs';
+import { STAFF_ROSTER_MIGRATION, staffRosterRuntimeGrantSql } from './staff-roster-grants.mjs';
 
 const posRead = [
   'schema_migrations',
@@ -415,6 +416,17 @@ export async function applyEdgeRuntimeGrants(pool, role, options = {}) {
     if (withdrawal.applied !== withdrawal.column)
       throw new Error('Cash shift withdrawal migration objects differ');
     if (withdrawal.applied) await client.query(cashShiftWithdrawalRuntimeGrantSql(role, schema));
+    // Edge schema035 (staff roster): SELECT of the cloud PIN lookup key for PIN login
+    // (staff-roster-grants.mjs). Before 035 nothing is granted.
+    const roster = (
+      await client.query(
+        `SELECT EXISTS(SELECT 1 FROM ${namespace}.schema_migrations WHERE scope='edge' AND version=$1) AS applied,
+       to_regclass($2) IS NOT NULL AS keys`,
+        [STAFF_ROSTER_MIGRATION, `${namespace}.staff_roster_pin_keys`],
+      )
+    ).rows[0];
+    if (roster.applied !== roster.keys) throw new Error('Staff roster migration objects differ');
+    if (roster.applied) await client.query(staffRosterRuntimeGrantSql(role, schema));
 
     const create = await client.query("SELECT has_schema_privilege($1,$2,'CREATE') AS permitted", [
       role,

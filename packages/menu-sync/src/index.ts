@@ -13,3 +13,4 @@ export * from './restore-fence.js';
 export * from './station-plan.js';
 export * from './channel-prices.js';
 export * from './register-settings.js';
+export * from './staff-roster.js';

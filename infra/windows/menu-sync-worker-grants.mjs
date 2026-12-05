@@ -10,6 +10,12 @@ import {
   REGISTER_SETTINGS_MIGRATION,
   REGISTER_SETTINGS_WORKER_PRIVILEGES,
 } from './register-settings-grants.mjs';
+import {
+  STAFF_ROSTER_APPLY_FUNCTION,
+  STAFF_ROSTER_MIGRATION,
+  STAFF_ROSTER_WORKER_PRIVILEGES,
+  staffRosterExecuteGrantSql,
+} from './staff-roster-grants.mjs';
 
 export const MENU_SYNC_ROLE = 'pickchick_menu_sync';
 
@@ -57,17 +63,35 @@ export const REGISTER_SETTINGS_SCHEMA = REGISTER_SETTINGS_MIGRATION;
 export const REGISTER_SETTINGS_PRIVILEGES = REGISTER_SETTINGS_WORKER_PRIVILEGES;
 
 /**
- * Reviewed privilege set of the role; with stationPlans after edge schema024 and with
- * registerSettings after edge schema031.
+ * Edge schema035 staff roster, applied by the same worker (packages/menu-sync staff-roster.ts;
+ * staff-roster-grants.mjs): two read tables, UPDATE(reported_at) of a receipt and EXECUTE on the
+ * owner-rights apply function, the only function this role may run. Opt-in like the others.
  */
-export function menuSyncPrivileges({ stationPlans = false, registerSettings = false } = {}) {
-  if (typeof stationPlans !== 'boolean' || typeof registerSettings !== 'boolean')
+export const STAFF_ROSTER_SCHEMA = STAFF_ROSTER_MIGRATION;
+export const STAFF_ROSTER_PRIVILEGES = STAFF_ROSTER_WORKER_PRIVILEGES;
+export { STAFF_ROSTER_APPLY_FUNCTION };
+
+/**
+ * Reviewed table privilege set of the role; with stationPlans after edge schema024, with
+ * registerSettings after edge schema031 and with staffRoster after edge schema035.
+ */
+export function menuSyncPrivileges({
+  stationPlans = false,
+  registerSettings = false,
+  staffRoster = false,
+} = {}) {
+  if (
+    typeof stationPlans !== 'boolean' ||
+    typeof registerSettings !== 'boolean' ||
+    typeof staffRoster !== 'boolean'
+  )
     throw new Error('Invalid menu sync grant option');
-  if (!stationPlans && !registerSettings) return MENU_SYNC_PRIVILEGES;
+  if (!stationPlans && !registerSettings && !staffRoster) return MENU_SYNC_PRIVILEGES;
   return Object.freeze({
     ...MENU_SYNC_PRIVILEGES,
     ...(stationPlans ? STATION_PLAN_PRIVILEGES : {}),
     ...(registerSettings ? REGISTER_SETTINGS_PRIVILEGES : {}),
+    ...(staffRoster ? STAFF_ROSTER_PRIVILEGES : {}),
   });
 }
 
@@ -84,13 +108,26 @@ function identifier(value) {
 export function menuSyncWorkerGrants(
   role = MENU_SYNC_ROLE,
   schema = 'public',
-  { stationPlans = false, registerSettings = false } = {},
+  { stationPlans = false, registerSettings = false, staffRoster = false } = {},
 ) {
   const target = identifier(role),
     namespace = identifier(schema);
   return [
     `GRANT USAGE ON SCHEMA ${namespace} TO ${target};`,
-    ...grantLines(menuSyncPrivileges({ stationPlans, registerSettings }), target, namespace),
+    ...grantLines(
+      menuSyncPrivileges({ stationPlans, registerSettings, staffRoster }),
+      target,
+      namespace,
+    ),
+    ...(staffRoster ? [staffRosterExecuteGrantSql(role, schema)] : []),
+  ].join('\n');
+}
+
+/** Only the schema035 additions (tables and EXECUTE), for the guarded 034 -> 035 upgrade. */
+export function staffRosterWorkerGrants(role = MENU_SYNC_ROLE, schema = 'public') {
+  return [
+    ...grantLines(STAFF_ROSTER_PRIVILEGES, identifier(role), identifier(schema)),
+    staffRosterExecuteGrantSql(role, schema),
   ].join('\n');
 }
 
@@ -114,7 +151,10 @@ function grantLines(privilegeMap, target, namespace) {
       .join(', ');
   return [
     `GRANT SELECT ON ${tables((p) => p.select)} TO ${target};`,
-    `GRANT INSERT ON ${tables((p) => p.insert)} TO ${target};`,
+    // The schema035 additions insert nothing themselves (the apply function does).
+    ...(entries.some(([, privileges]) => privileges.insert)
+      ? [`GRANT INSERT ON ${tables((p) => p.insert)} TO ${target};`]
+      : []),
     ...entries
       .filter(([, privileges]) => privileges.update.length)
       .map(
@@ -151,6 +191,8 @@ export async function revokeMenuSyncPrivileges(client, role = MENU_SYNC_ROLE, sc
       );
     }
   }
+  // EXECUTE of the schema035 apply function (and any other explicit function grant).
+  await client.query(`REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ${namespace} FROM ${target}`);
   await client.query(`REVOKE ALL ON SCHEMA ${namespace} FROM ${target}`);
 }
 
@@ -167,11 +209,17 @@ export async function assertMenuSyncPrivileges(
   // databases keep the PostgreSQL defaults, so isolated tests opt out of that one check.
   // stationPlans: the role also holds the schema024 station plan privileges (and nothing else).
   // registerSettings: also the schema031 register settings privileges.
-  { databaseDefaultsRevoked = true, stationPlans = false, registerSettings = false } = {},
+  // staffRoster: also the schema035 staff roster privileges and EXECUTE on its apply function.
+  {
+    databaseDefaultsRevoked = true,
+    stationPlans = false,
+    registerSettings = false,
+    staffRoster = false,
+  } = {},
 ) {
   identifier(role);
   identifier(schema);
-  const privileges = menuSyncPrivileges({ stationPlans, registerSettings });
+  const privileges = menuSyncPrivileges({ stationPlans, registerSettings, staffRoster });
   const relations = (
     await client.query(
       `SELECT c.oid,c.relname,
@@ -233,5 +281,16 @@ export async function assertMenuSyncPrivileges(
     )
   ).rows[0];
   if (Object.values(extra).some(Boolean)) throw new Error('Menu sync role exceeds reviewed rights');
+  // The staff roster apply function (schema035): EXECUTE exactly with staffRoster (035 revokes
+  // PUBLIC, so only an explicit grant reaches it).
+  const apply = (
+    await client.query(
+      `SELECT COALESCE(has_function_privilege($1,to_regprocedure($2),'EXECUTE'),false) AS execute,
+        to_regprocedure($2) IS NOT NULL AS present`,
+      [role, `${identifier(schema)}.${STAFF_ROSTER_APPLY_FUNCTION}`],
+    )
+  ).rows[0];
+  if ((staffRoster && !apply.present) || apply.execute !== staffRoster)
+    throw new Error('Menu sync staff roster function rights differ');
   return { role, schema, tables: Object.keys(privileges).length, verified: true };
 }
