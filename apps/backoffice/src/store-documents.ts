@@ -1,6 +1,7 @@
 import { element as el, button, field, select } from './dom.js';
 import { ApiError, message } from './api.js';
 import { cards, labelledCards } from './ui-fixes.js';
+import { salesCsvText } from './sales-report-model.js';
 import { dialog } from './nomenclature-editor.js';
 import { dmy, type NomenclatureList } from './nomenclature-model.js';
 import {
@@ -17,10 +18,12 @@ import {
   almatyMoment,
   amountText,
   balanceRows,
+  balancesCsvRows,
   blankLine,
   commandReason,
   defaultStore,
   documentActions,
+  documentPrintModel,
   documentTitle,
   documentsQuery,
   draftOf,
@@ -79,6 +82,7 @@ import {
   type Store,
   type StoreDocument,
   type StoreDocumentType,
+  type StorePrintSheet,
   type WriteoffAccount,
 } from './store-documents-model.js';
 import {
@@ -155,6 +159,54 @@ const errorText = (error: unknown) =>
     : message(error);
 const isConflict = (error: unknown) =>
   error instanceof ApiError && error.code === 'CONFLICT' && !error.reason;
+
+function downloadCsv(name: string, rows: string[][]) {
+  const url = URL.createObjectURL(
+    new Blob([salesCsvText(rows)], { type: 'text/csv;charset=utf-8' }),
+  );
+  const a = el('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function printStoreSheet(sheet: StorePrintSheet) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'sd-print-root';
+  root.append(el('h1', '', sheet.title));
+  for (const [k, v] of sheet.facts) root.append(el('p', '', `${k}: ${v}`));
+  const t = el('table', 'costing-sheet');
+  const thead = el('thead');
+  const headRow = el('tr');
+  for (const h of sheet.head) headRow.append(el('th', '', h));
+  thead.append(headRow);
+  const tbody = el('tbody');
+  for (const cells of sheet.rows) {
+    const tr = el('tr');
+    for (const c of cells) tr.append(el('td', '', c));
+    tbody.append(tr);
+  }
+  if (sheet.footer.length) {
+    const tr = el('tr');
+    for (const c of sheet.footer) tr.append(el('th', '', c));
+    tbody.append(tr);
+  }
+  t.append(thead, tbody);
+  root.append(t, el('p', '', sheet.signatures));
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 60000);
+}
 
 function table(head: string[], rows: (string | Node)[][], testId: string, empty: string) {
   const wrap = el('div', 'inventory-table'),
@@ -979,6 +1031,22 @@ export class StoreDocumentsPage {
     item('Сумма', moneyText(shown.sum_minor));
     if (shown.negative) item('В минусе', String(shown.negative), true);
     body.append(total);
+    if (shown.rows.length) {
+      const exportBar = el('div', 'inventory-report-actions');
+      exportBar.append(
+        button(
+          'Скачать CSV',
+          () =>
+            downloadCsv(
+              `ostatki-${b.at.slice(0, 10)}.csv`,
+              balancesCsvRows(store?.name ?? 'Склад', b.at, shown.rows),
+            ),
+          'button subtle',
+          'sd-balances-csv',
+        ),
+      );
+      body.append(exportBar);
+    }
     body.append(
       table(
         ['Название', 'Артикул', 'Остаток', 'Ед. изм.', 'Средняя себестоимость', 'Сумма'],
@@ -1008,6 +1076,18 @@ export class StoreDocumentsPage {
   private renderEditor(page: HTMLElement, e: Editor) {
     const bar = el('div', 'inventory-toolbar');
     bar.append(button('← К документам', () => this.close(), 'button', 'sd-back'));
+    if (e.draft && this.stores) {
+      const currentDraft = e.draft;
+      const currentStores = this.stores;
+      bar.append(
+        button(
+          'Печать',
+          () => printStoreSheet(documentPrintModel(currentDraft, e.doc, currentStores)),
+          'button subtle',
+          'sd-print',
+        ),
+      );
+    }
     page.append(bar);
     if (e.error && !e.draft) {
       page.append(alert(e.error));

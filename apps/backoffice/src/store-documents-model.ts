@@ -1101,3 +1101,174 @@ export function placeRulesErrorText(e: {
     return 'Склады списания только что изменили в другом окне. Загрузите их заново и повторите.';
   return null;
 }
+
+function csvMoney(minor: string | null): string {
+  if (minor === null) return '';
+  const n = BigInt(minor);
+  const a = n < 0n ? -n : n;
+  return `${n < 0n ? '-' : ''}${a / 100n},${(a % 100n).toString().padStart(2, '0')}`;
+}
+
+/** CSV rows of filtered 090 store balances (same «;» UTF-8 BOM format as nomenclatureCsv). */
+export function balancesCsvRows(
+  storeName: string,
+  at: string,
+  rows: readonly BalanceRow[],
+): string[][] {
+  return [
+    [
+      'Склад',
+      'Дата и время',
+      'Артикул',
+      'Название',
+      'Тип',
+      'Остаток',
+      'Ед. изм.',
+      'Средняя себестоимость, ₸',
+      'Сумма, ₸',
+    ],
+    ...rows.map((r) => [
+      storeName,
+      momentText(at),
+      r.num,
+      r.name || 'позиция удалена',
+      r.type,
+      r.amount.replace('.', ','),
+      r.unit,
+      csvMoney(r.avg_cost_minor),
+      csvMoney(r.sum_minor),
+    ]),
+  ];
+}
+
+export type StorePrintSheet = {
+  title: string;
+  facts: [string, string][];
+  head: string[];
+  rows: string[][];
+  footer: string[];
+  signatures: string;
+};
+
+/** Printable form of any 090/091 store document (draft, posted, or automatic). */
+export function documentPrintModel(
+  d: DocumentDraft,
+  doc: StoreDocument | null,
+  stores: readonly Store[],
+): StorePrintSheet {
+  const t = d.document_type;
+  const title = doc ? documentTitle(doc) : `${DOCUMENT_TYPE_LABELS[t]} (черновик)`;
+  const facts: [string, string][] = [
+    ['Состояние', doc ? STATE_LABELS[doc.status] : 'Черновик (не сохранён)'],
+    ['Дата и время', momentText(d.date_at)],
+    [
+      'Склад',
+      storeText(stores, {
+        store_id: d.store_id,
+        store_to_id: t === 'internal_transfer' ? d.store_to_id || null : null,
+      }),
+    ],
+  ];
+  const counterLabel = COUNTERAGENT_LABELS[t];
+  if (counterLabel && d.counteragent.trim()) facts.push([counterLabel, d.counteragent.trim()]);
+  if (t === 'writeoff' && isAccount(d.account))
+    facts.push(['Счёт списания', ACCOUNT_LABELS[d.account]]);
+  if (d.comment.trim()) facts.push(['Комментарий', d.comment.trim()]);
+
+  let head: string[];
+  let rows: string[][];
+  let totalMinor: bigint | null = null;
+
+  if (t === 'inventory') {
+    head = ['№', 'Артикул', 'Позиция', 'Ед.', 'Расчётный', 'Факт', 'Разница', 'Сумма, ₸'];
+    let sum = 0n;
+    let hasSum = false;
+    rows = d.lines.map((l, idx) => {
+      const diff = inventoryDifference(l.amount, l.book_amount);
+      if (l.cost_minor !== null) {
+        sum += BigInt(l.cost_minor);
+        hasSum = true;
+      }
+      return [
+        String(idx + 1),
+        l.num || '-',
+        l.name || 'позиция',
+        l.unit || '-',
+        l.book_amount === null ? '-' : amountText(l.book_amount),
+        l.amount || '0',
+        diff === null ? '-' : amountText(diff),
+        l.cost_minor === null ? '-' : moneyText(l.cost_minor),
+      ];
+    });
+    if (hasSum) totalMinor = sum;
+  } else if (t === 'processing') {
+    head = ['№', 'Направление', 'Артикул', 'Позиция', 'Ед.', 'Количество', 'Себестоимость, ₸'];
+    let sum = 0n;
+    let hasSum = false;
+    rows = d.lines.map((l, idx) => {
+      if (l.direction === 'out' && l.cost_minor !== null) {
+        sum += BigInt(l.cost_minor);
+        hasSum = true;
+      }
+      return [
+        String(idx + 1),
+        l.direction ? DIRECTION_LABELS[l.direction] : '-',
+        l.num || '-',
+        l.name || 'позиция',
+        l.unit || '-',
+        l.amount || '0',
+        l.cost_minor === null ? '-' : moneyText(l.cost_minor),
+      ];
+    });
+    if (hasSum) totalMinor = sum;
+  } else if (t === 'incoming_invoice' || t === 'outgoing_invoice') {
+    head = ['№', 'Артикул', 'Позиция', 'Ед.', 'Количество', 'Сумма, ₸'];
+    const draftTotal = draftSum(d);
+    if (draftTotal !== null) totalMinor = BigInt(draftTotal);
+    rows = d.lines.map((l, idx) => {
+      const rawSum = tengeInput(l.sum) ?? l.cost_minor;
+      const cellSum = rawSum !== null ? moneyText(rawSum) : '-';
+      return [
+        String(idx + 1),
+        l.num || '-',
+        l.name || 'позиция',
+        l.unit || '-',
+        l.amount || '0',
+        cellSum,
+      ];
+    });
+  } else {
+    head = ['№', 'Артикул', 'Позиция', 'Ед.', 'Количество', 'Себестоимость, ₸'];
+    let sum = 0n;
+    let hasSum = false;
+    rows = d.lines.map((l, idx) => {
+      if (l.cost_minor !== null) {
+        sum += BigInt(l.cost_minor);
+        hasSum = true;
+      }
+      return [
+        String(idx + 1),
+        l.num || '-',
+        l.name || 'позиция',
+        l.unit || '-',
+        l.amount || '0',
+        l.cost_minor === null ? '-' : moneyText(l.cost_minor),
+      ];
+    });
+    if (hasSum) totalMinor = sum;
+  }
+
+  const totalText = totalMinor === null ? '-' : moneyText(totalMinor.toString());
+  const footer = head.map((_, idx) => {
+    if (idx === 1) return 'Итого';
+    if (idx === head.length - 1) return totalText;
+    return '';
+  });
+  let signatures = 'Ответственный: ____________________   Подпись: ____________________';
+  if (t === 'inventory') {
+    signatures = 'Комиссия: ____________________   Утвердил: ____________________';
+  } else if (t === 'internal_transfer') {
+    signatures = 'Сдал: ____________________   Принял: ____________________';
+  }
+  return { title, facts, head, rows, footer, signatures };
+}
