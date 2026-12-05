@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import type { DatabaseClient } from '@pickchick/database';
 import { parse, periodWindow } from './model.js';
+import {
+  businessDaySql,
+  businessDayStart,
+  businessDayStartText,
+  businessDayWindow,
+} from './branch-settings-store.js';
 
 /**
  * Sales report (cutover CC-7; contracts 5.7, R6; design-backoffice 2 «Отчёты»).
@@ -33,6 +39,12 @@ import { parse, periodWindow } from './model.js';
  *   before the period ended, voided_checks, amount_minor = the sum over every revenue sale of the
  *   period (so the list adds up to totals.discount_minor). coverage.discounts says whether the
  *   discounts of the sales are readable (cloud 094 and its grants); without it the list is empty.
+ * - «Настройки точки» (cloud 102): with a start of the business day S after midnight (up to
+ *   06:00) a day is the business day `(Almaty time - S)::date`: a cashier sale by its sold_at, a
+ *   void, a refund and a cloud payment by their own time, and the period is [start_date + S,
+ *   end_date + 1 day + S). The hours stay clock hours. With S = 00:00 (no settings, or 102 not
+ *   readable) every query is exactly the one of before (the cashier sale by its business_date)
+ *   and the answer has no `business_day_start`.
  * Money is whole tiyn in strings; arithmetic is BigInt.
  */
 
@@ -129,6 +141,19 @@ export async function salesReportPosReadable(db: Db): Promise<boolean> {
   return r.rows[0]?.ok === true;
 }
 
+/**
+ * A query of the report for the start of the business day `shift` (minutes): with 0 the query as
+ * it is; otherwise the cashier sale's business_date is the business day of its sold_at, and every
+ * Almaty date of a time is its business day (branch-settings-store.ts businessDaySql).
+ */
+export function salesReportDaySql(sql: string, shift: number): string {
+  if (shift === 0) return sql;
+  return sql
+    .replaceAll('s.business_date', `(${businessDaySql('s.sold_at', shift)})`)
+    .replace(/\(([a-z]\.[a-z_]+) AT TIME ZONE 'Asia\/Almaty'\)::date/g, (_, ts: string) =>
+      businessDaySql(ts, shift),
+    );
+}
 const big = (v: unknown) => BigInt(String(v ?? '0'));
 /** sum / count rounded half up; '0' when there is nothing to divide. */
 export function averageMinor(sum: bigint, count: number): string {
@@ -151,13 +176,15 @@ const channelExpression = `CASE WHEN s.sales_channel='hall' THEN 'hall_'||s.serv
  */
 export async function readSalesReport(db: Db, branch: string, input: unknown, now: Date) {
   const q = parse(SalesReportQuery, input);
-  const { start, end } = periodWindow(
-    { period: 'custom', start_date: q.start_date, end_date: q.end_date },
-    now,
-  );
+  // «Настройки точки» (cloud 102): the start of the business day; 0 keeps every query as it was.
+  const shift = await businessDayStart(db, branch);
+  const { start, end } =
+    shift === 0
+      ? periodWindow({ period: 'custom', start_date: q.start_date, end_date: q.end_date }, now)
+      : businessDayWindow(q.start_date, q.end_date, shift);
   const pos = await salesReportPosReadable(db);
   const rows = async <T = Record<string, unknown>>(sql: string, args: unknown[]) =>
-    (await db.query(sql, args)).rows as T[];
+    (await db.query(salesReportDaySql(sql, shift), args)).rows as T[];
   // Parameter sets: $1 branch with $2/$3 either the Almaty dates (cashier business_date) or
   // the same window as instants [start, end) for everything stamped with a time; `asOfEnd`
   // adds $4 = end for the state of a sale when the period ended (cloud073: voided_at is set
@@ -627,6 +654,7 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
     period_start: start.toISOString(),
     period_end: end.toISOString(),
     as_of: now.toISOString(),
+    ...(shift === 0 ? {} : { business_day_start: businessDayStartText(shift) }),
     coverage: { pos, cloud: true, pos_received_at: posReceivedAt, discounts: discountsReadable },
     totals: {
       checks,

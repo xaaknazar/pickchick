@@ -5,6 +5,7 @@ import {
   REGISTER_BUILTIN_REASON_CODES,
   REGISTER_SETTINGS_SCHEMA_VERSION,
   REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS,
+  REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT,
   REGISTER_SETTINGS_SCHEMA_VERSION_WOLT,
   REGISTER_WOLT_PAYMENT_METHOD,
   RegisterSettingsPullRequestSchema,
@@ -12,7 +13,9 @@ import {
   RegisterSettingsSchema,
   RegisterSettingsV2Schema,
   RegisterSettingsV3Schema,
+  RegisterSettingsV4Schema,
   type PosPaymentMethod,
+  type RegisterReceipt,
   type RegisterCashType,
   type RegisterDiscount,
   type RegisterPaymentType,
@@ -28,6 +31,7 @@ import {
 } from '@pickchick/menu-sync';
 import { BackofficeError as ErrorCode } from './model.js';
 import { registerDiscounts } from './discounts.js';
+import { branchReceipt } from './branch-settings-store.js';
 
 /**
  * «Справочники кассы» (stage 4 «Касса и зал», owner 04.12.2026; cloud 092,
@@ -69,6 +73,16 @@ import { registerDiscounts } from './discounts.js';
  * before 034 never receives aggregator_wolt or the channel wolt, which it would refuse
  * INVALID_SETTINGS (it parses the eight methods of 092 and the three channels strictly). The
  * receipt names any of the three checksums. Without 096 everything is exactly as in 094.
+ *
+ * «Настройки точки» (cloud 102, docs/operations/backoffice-admin.md «Срез 3»): with 102 a new
+ * version is schema 4 when the point has a receipt block that says something (address, thanks or
+ * the bottom line; branch-settings-store.ts branchReceipt): schema 3 plus `receipt`. Without one
+ * it is schema 3 exactly as before. [1, 2, 3, 4] (edge 038) gets the stored version and checksum;
+ * [1, 2, 3] (034-037) the schema 3 form (registerSettingsV3Form: without `receipt`,
+ * schema_version 3) and its SHA-256; [1, 2] and no `accepts` the schema 2 and schema 1 forms of
+ * that, as before. So an edge before 038 never receives `receipt`, which it would refuse. The
+ * receipt names any of the four checksums. Saving texts on «Настройки точки» publishes a new
+ * version with the lists and the discounts of the newest one (publishRegisterSettingsReceipt).
  */
 type Db = Pick<DatabaseClient, 'query'>;
 
@@ -212,11 +226,14 @@ export async function registerSettings094(db: Db): Promise<boolean> {
   return r.rows[0]?.ok === true;
 }
 
-/** cloud 096 is installed: versions may be schema 3 (aggregator_wolt). */
+/**
+ * cloud 096 is installed: versions may be schema 3 (aggregator_wolt). Cloud 102 replaces the CHECK
+ * of 096 by its wider one (schema 4), which implies 096.
+ */
 export async function registerSettings096(db: Db): Promise<boolean> {
   const r = await db.query<{ ok: boolean }>(
     `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('bo_register_settings')
-       AND conname='bo_register_settings_schema_096_check') ok`,
+       AND conname IN ('bo_register_settings_schema_096_check','bo_register_settings_schema_102_check')) ok`,
   );
   return r.rows[0]?.ok === true;
 }
@@ -238,11 +255,28 @@ const withoutWoltDiscountChannels = (discounts: unknown) =>
     : discounts;
 
 /**
- * The schema 1 form of a stored version (what an edge without `accepts` receives): a schema 1
- * version as it is; a schema 2 or 3 one without `discounts` (and without aggregator_wolt) and with
- * schema_version 1, every other key in its place.
+ * The schema 3 form of a stored version (what an edge with `accepts` [1, 2, 3] receives, 034-037):
+ * a schema 1, 2 or 3 version as it is; a schema 4 one without `receipt` and with schema_version 3,
+ * every other key in its place.
  */
-export function registerSettingsV1Form(payload: Record<string, unknown>): Record<string, unknown> {
+export function registerSettingsV3Form(payload: Record<string, unknown>): Record<string, unknown> {
+  if (payload['schema_version'] !== REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT) return payload;
+  return Object.fromEntries(
+    Object.entries(payload)
+      .filter(([key]) => key !== 'receipt')
+      .map(([key, value]) =>
+        key === 'schema_version' ? [key, REGISTER_SETTINGS_SCHEMA_VERSION_WOLT] : [key, value],
+      ),
+  );
+}
+
+/**
+ * The schema 1 form of a stored version (what an edge without `accepts` receives): a schema 1
+ * version as it is; a schema 2, 3 or 4 one without `discounts` (and without aggregator_wolt and
+ * `receipt`) and with schema_version 1, every other key in its place.
+ */
+export function registerSettingsV1Form(stored: Record<string, unknown>): Record<string, unknown> {
+  const payload = registerSettingsV3Form(stored);
   const schema = payload['schema_version'];
   if (
     schema !== REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS &&
@@ -264,11 +298,12 @@ export function registerSettingsV1Form(payload: Record<string, unknown>): Record
 
 /**
  * The schema 2 form of a stored version (what an edge with `accepts` [1, 2] receives, 032/033): a
- * schema 1 or 2 version as it is; a schema 3 one without aggregator_wolt, without the channel wolt
- * of its discounts (a discount of Wolt only is left out) and with schema_version 2, every other
- * key in its place.
+ * schema 1 or 2 version as it is; a schema 3 (or the schema 3 form of a schema 4) one without
+ * aggregator_wolt, without the channel wolt of its discounts (a discount of Wolt only is left out)
+ * and with schema_version 2, every other key in its place.
  */
-export function registerSettingsV2Form(payload: Record<string, unknown>): Record<string, unknown> {
+export function registerSettingsV2Form(stored: Record<string, unknown>): Record<string, unknown> {
+  const payload = registerSettingsV3Form(stored);
   if (payload['schema_version'] !== REGISTER_SETTINGS_SCHEMA_VERSION_WOLT) return payload;
   return Object.fromEntries(
     Object.entries(payload).map(([key, value]) =>
@@ -327,6 +362,7 @@ type Latest = {
     published_at: string;
     schema_version: number;
     discounts?: RegisterDiscount[];
+    receipt?: RegisterReceipt;
   };
   delivered_at: Date | null;
   result: 'applied' | 'rejected' | null;
@@ -335,7 +371,8 @@ type Latest = {
   /**
    * The edge answered for a reduced form of the version: the schema 1 form of a version that holds
    * discounts (an edge 031), or any older form of a schema 3 version (an edge before 034 never
-   * got aggregator_wolt). Publishing the same set again then makes a new version.
+   * got aggregator_wolt) or of a schema 4 one (an edge before 038 never got the receipt texts).
+   * Publishing the same set again then makes a new version.
    */
   answered_without_discounts: boolean;
 };
@@ -344,7 +381,7 @@ async function latestOf(db: Db, branch: string): Promise<Latest | undefined> {
     await db.query<Latest>(
       `SELECT s.id,s.version,s.payload,d.first_delivered_at delivered_at,r.result,r.reason,r.recorded_at,
          coalesce(r.checksum<>s.checksum AND (jsonb_array_length(s.payload->'discounts')>0
-           OR s.schema_version=3),false) answered_without_discounts
+           OR s.schema_version>=3),false) answered_without_discounts
        FROM bo_register_settings s
        LEFT JOIN bo_register_settings_deliveries d ON d.settings_id=s.id
        LEFT JOIN bo_register_settings_receipts r ON r.settings_id=s.id
@@ -427,13 +464,7 @@ export async function readRegisterSettings(
     )
   ).rows[0];
   // The form the edge took is the one whose checksum it answered with (pullRegisterSettings).
-  const appliedForm = appliedRow
-    ? appliedRow.checksum === appliedRow.stored
-      ? appliedRow.payload
-      : hashJson(registerSettingsV2Form(appliedRow.payload)) === appliedRow.checksum
-        ? registerSettingsV2Form(appliedRow.payload)
-        : registerSettingsV1Form(appliedRow.payload)
-    : null;
+  const appliedForm = appliedRow ? formAnswered(appliedRow.payload, appliedRow.checksum) : null;
   const appliedSchema = Number(appliedForm?.['schema_version'] ?? 1);
   const appliedDiscounts =
     appliedSchema >= REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS &&
@@ -473,6 +504,17 @@ export async function readRegisterSettings(
     delivery_enabled: access.deliveryEnabled,
     can_edit: access.canEdit,
   };
+}
+
+/**
+ * The form of a stored version an edge answered for, by the checksum of its receipt: the stored
+ * one, the schema 3 form, the schema 2 form, otherwise the schema 1 form.
+ */
+export function formAnswered(payload: Record<string, unknown>, checksum: string) {
+  if (hashJson(payload) === checksum) return payload;
+  for (const form of [registerSettingsV3Form(payload), registerSettingsV2Form(payload)])
+    if (hashJson(form) === checksum) return form;
+  return registerSettingsV1Form(payload);
 }
 
 /** At most this many rows per list in the envelope; the contract narrows it further. */
@@ -631,11 +673,15 @@ async function organizationOf(db: Db, branch: string) {
   return org;
 }
 
-/** What a version says, for "nothing changed": the lists and the discounts (none in schema 1). */
+/**
+ * What a version says, for "nothing changed": the lists, the discounts (none in schema 1) and the
+ * receipt block (only schema 4 has one).
+ */
 const contentOf = (
   lists: RegisterSettingsLists,
   discounts: readonly RegisterDiscount[] | undefined,
-) => canonicalJson({ ...listsOf(lists), discounts: discounts ?? [] });
+  receipt: RegisterReceipt | null | undefined,
+) => canonicalJson({ ...listsOf(lists), discounts: discounts ?? [], receipt: receipt ?? null });
 
 /** The shared write of a version (publishRegisterSettings, publishRegisterSettingsDiscounts). */
 async function writeVersion(
@@ -645,7 +691,8 @@ async function writeVersion(
   actor: string,
   now: Date,
   setLists: RegisterSettingsLists,
-  withDiscounts: boolean,
+  /** true: the live discounts; false: none; a list: exactly these (the newest version's). */
+  withDiscounts: boolean | readonly RegisterDiscount[],
 ) {
   let lists = setLists;
   // Without cloud 094 the version is schema 1, exactly as in 092; with 096 schema 3, with the
@@ -653,10 +700,14 @@ async function writeVersion(
   const wolt = await registerSettings096(db);
   if (wolt) lists = withWoltPaymentType(lists);
   const discounts = (await registerSettings094(db))
-    ? withDiscounts
-      ? await registerDiscounts(db, branch, { wolt })
-      : []
+    ? Array.isArray(withDiscounts)
+      ? [...withDiscounts]
+      : withDiscounts
+        ? await registerDiscounts(db, branch, { wolt })
+        : []
     : null;
+  // «Настройки точки» (cloud 102): the receipt block of the point makes it schema 4.
+  const receipt = wolt && discounts !== null ? await branchReceipt(db, branch) : null;
   const latest = await latestOf(db, branch);
   const edge = (
     await db.query<{
@@ -683,7 +734,8 @@ async function writeVersion(
     latest.result !== 'rejected' &&
     !edgeLostLatest &&
     !latest.answered_without_discounts &&
-    contentOf(latest.payload, latest.payload.discounts) === contentOf(lists, discounts ?? undefined)
+    contentOf(latest.payload, latest.payload.discounts, latest.payload.receipt) ===
+      contentOf(lists, discounts ?? undefined, receipt)
   )
     return {
       result: { version: latest.version, settings_id: latest.id, changed: false },
@@ -719,16 +771,29 @@ async function writeVersion(
       ],
     );
   } else {
-    const parsed = (wolt ? RegisterSettingsV3Schema : RegisterSettingsV2Schema).safeParse({
-      schema_version: wolt
-        ? REGISTER_SETTINGS_SCHEMA_VERSION_WOLT
-        : REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS,
+    const parsed = (
+      receipt
+        ? RegisterSettingsV4Schema
+        : wolt
+          ? RegisterSettingsV3Schema
+          : RegisterSettingsV2Schema
+    ).safeParse({
+      schema_version: receipt
+        ? REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT
+        : wolt
+          ? REGISTER_SETTINGS_SCHEMA_VERSION_WOLT
+          : REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS,
       ...identity,
       ...lists,
       discounts,
+      ...(receipt ? { receipt } : {}),
     });
     if (!parsed.success)
-      throw new ErrorCode('INVALID_REQUEST', 'REGISTER_SETTINGS_INVALID', 'discounts');
+      throw new ErrorCode(
+        'INVALID_REQUEST',
+        'REGISTER_SETTINGS_INVALID',
+        parsed.error.issues.some((i) => i.path[0] === 'receipt') ? 'receipt' : 'discounts',
+      );
     const settings = parsed.data;
     const v1 = RegisterSettingsSchema.parse(registerSettingsV1Form(settings));
     await db.query(
@@ -778,6 +843,65 @@ export async function publishRegisterSettingsDiscounts(
   const org = await organizationOf(db, branch);
   const now = (await db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!.now;
   return (await writeVersion(db, branch, org, actor, now, listsOf(latest.payload), true)).result;
+}
+
+/**
+ * «Настройки точки» (cloud 102): after the owner saved settings whose receipt block differs from
+ * the one of the newest version, in the same transaction, a new version with the lists and the
+ * discounts of the newest version and the receipt block now, published by `actor`. Nothing (null)
+ * without read rights on 092 or before the first version of the point (the texts then go with the
+ * first one). A role that may read but not publish versions (grants `on`) refuses the command:
+ * NOT_READY/REGISTER_SETTINGS_READ_ONLY, so the texts never change in the cloud while the cash desk
+ * keeps the old ones silently.
+ */
+export async function publishRegisterSettingsReceipt(
+  db: Db,
+  branch: string,
+  actor: string,
+): Promise<RegisterSettingsPublished | null> {
+  if (!(await registerSettingsReady(db))) return null;
+  await lockSettings(db, branch);
+  const latest = await latestOf(db, branch);
+  if (!latest) return null;
+  if (
+    canonicalJson(latest.payload.receipt ?? null) ===
+    canonicalJson((await branchReceipt(db, branch)) ?? null)
+  )
+    return null;
+  if (!(await registerSettingsWritable(db)))
+    throw new ErrorCode('NOT_READY', 'REGISTER_SETTINGS_READ_ONLY');
+  const org = await organizationOf(db, branch);
+  const now = (await db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!.now;
+  return (
+    await writeVersion(
+      db,
+      branch,
+      org,
+      actor,
+      now,
+      listsOf(latest.payload),
+      latest.payload.discounts ?? [],
+    )
+  ).result;
+}
+
+/**
+ * The newest version of the point and how far it got, for «Настройки точки»: its version, its
+ * receipt block, the delivery state, and whether the edge answered for a form without the receipt
+ * (an edge before 038). null without 092 rights or without a version.
+ */
+export async function registerSettingsReceiptState(db: Db, branch: string) {
+  if (!(await registerSettingsReady(db))) return null;
+  const latest = await latestOf(db, branch);
+  if (!latest) return null;
+  return {
+    version: latest.version,
+    receipt: latest.payload.receipt ?? null,
+    state: (latest.result ?? (latest.delivered_at ? 'delivered' : 'published')) as
+      'published' | 'delivered' | 'applied' | 'rejected',
+    without_receipt: latest.answered_without_discounts,
+    recorded_at: iso(latest.recorded_at),
+  };
 }
 
 /**
@@ -836,11 +960,20 @@ export async function pullRegisterSettings(pool: DatabasePool, auth: DeviceAuth,
          deliveries=least(d.deliveries+1,2147483647)`,
       [latest.id, branch, auth.deviceId],
     );
-    // 034 lists 3 in `accepts`, 032 lists 2 (it gets the schema 2 form: no Wolt), an edge without
-    // it (031) gets the schema 1 form.
+    // 038 lists 4 in `accepts`, 034-037 list 3 (the schema 3 form: no receipt), 032 lists 2 (the
+    // schema 2 form: no Wolt), an edge without it (031) gets the schema 1 form.
     const accepts = parsed.data.accepts ?? [];
-    if (accepts.includes(3))
+    if (accepts.includes(4))
       return { delivery: { settings: latest.payload, checksum: latest.checksum } };
+    if (accepts.includes(3)) {
+      const settings = registerSettingsV3Form(latest.payload);
+      return {
+        delivery: {
+          settings,
+          checksum: settings === latest.payload ? latest.checksum : hashJson(settings),
+        },
+      };
+    }
     if (accepts.includes(2)) {
       const settings = registerSettingsV2Form(latest.payload);
       return {
@@ -888,12 +1021,14 @@ export async function recordRegisterSettingsReceipt(
       )
     ).rows[0];
     if (!settings) throw new SyncError('NOT_FOUND');
-    // The edge answers for the form it received: the stored one (checksum), the schema 2 form of
-    // a schema 3 version (its SHA-256) or the schema 1 form (checksum_v1).
+    // The edge answers for the form it received: the stored one (checksum), the schema 3 form of
+    // a schema 4 version or the schema 2 form of a schema 3/4 version (their SHA-256) or the
+    // schema 1 form (checksum_v1).
     if (
       settings.version !== receipt.version ||
       (settings.checksum !== receipt.checksum &&
         settings.checksum_v1 !== receipt.checksum &&
+        hashJson(registerSettingsV3Form(settings.payload)) !== receipt.checksum &&
         hashJson(registerSettingsV2Form(settings.payload)) !== receipt.checksum)
     )
       throw new SyncError('CONFLICT');

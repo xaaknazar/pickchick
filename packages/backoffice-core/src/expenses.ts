@@ -28,6 +28,8 @@ import {
   type RevenueFact,
 } from './expenses-report.js';
 import { readStoreSalesCogsByDay, storeCogsReadable } from './store-costing.js';
+import { businessDayStarts } from './branch-settings-store.js';
+import { salesReportDaySql } from './sales-report.js';
 
 /**
  * «Расходы» of the back office (owner request 11.11.2026; docs/operations/backoffice-expenses.md).
@@ -1159,9 +1161,34 @@ const cogsReadable = async (db: Db) =>
  * minus voids and refunds by the day they were made (as the sales report counts them), plus the
  * cloud orders (app, kiosk) paid online, minus their refunds. Staff meals and marketing are never
  * revenue. Without the cashier tables there is only the cloud part.
+ *
+ * «Настройки точки» (cloud 102): each point by its own start of the business day S (the days are
+ * `(Almaty time - S)::date`, the period [start + S, end + 1 day + S)), exactly as the sales report
+ * (sales-report.ts salesReportDaySql). The points with S = 00:00 (all of them without 102) are
+ * read with exactly the queries of before.
  */
 export async function revenueByDay(db: Db, branches: string[], start: string, end: string) {
   const out = new Map<string, Map<string, Map<RevenueType, bigint>>>();
+  if (!branches.length) return out;
+  const groups = new Map<number, string[]>();
+  for (const [branch, shift] of await businessDayStarts(db, branches))
+    groups.set(shift, [...(groups.get(shift) ?? []), branch]);
+  for (const [shift, group] of groups) await revenueGroup(db, group, start, end, shift, out);
+  return out;
+}
+async function revenueGroup(
+  db: Db,
+  branches: string[],
+  start: string,
+  end: string,
+  shift: number,
+  out: Map<string, Map<string, Map<RevenueType, bigint>>>,
+) {
+  const sql = (text: string) => salesReportDaySql(text, shift);
+  const at = (day: string) =>
+    shift === 0
+      ? day + 'T00:00:00+05:00'
+      : new Date(Date.parse(day + 'T00:00:00+05:00') + shift * 60000).toISOString();
   const put = (l: string, day: string, type: RevenueType | null | undefined, v: bigint) => {
     if (!type) return;
     let days = out.get(l);
@@ -1170,24 +1197,23 @@ export async function revenueByDay(db: Db, branches: string[], start: string, en
     if (!types) days.set(day, (types = new Map()));
     types.set(type, (types.get(type) ?? 0n) + v);
   };
-  if (!branches.length) return out;
-  const window = [branches, start + 'T00:00:00+05:00', addDay(end) + 'T00:00:00+05:00'];
+  const window = [branches, at(start), at(addDay(end))];
   if (await posReadable(db)) {
     for (const r of (
       await db.query<{ branch_id: string; day: string; method: string; amount: string }>(
-        `SELECT s.branch_id,s.business_date::text AS day,t.method,sum(t.amount_minor)::text amount
+        sql(`SELECT s.branch_id,s.business_date::text AS day,t.method,sum(t.amount_minor)::text amount
          FROM cloud_pos_tenders t JOIN cloud_pos_sales s ON s.order_id=t.order_id AND s.branch_id=t.branch_id
-         WHERE s.branch_id=ANY($1::uuid[]) AND s.business_date BETWEEN $2::date AND $3::date AND s.revenue_kind='revenue' GROUP BY 1,2,3`,
+         WHERE s.branch_id=ANY($1::uuid[]) AND s.business_date BETWEEN $2::date AND $3::date AND s.revenue_kind='revenue' GROUP BY 1,2,3`),
         [branches, start, end],
       )
     ).rows)
       put(r.branch_id, r.day, POS_METHOD_REVENUE[r.method] ?? 'other', big(r.amount));
     for (const r of (
       await db.query<{ branch_id: string; day: string; method: string; amount: string }>(
-        `SELECT r.branch_id,(r.created_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,p.method,sum(p.amount_minor)::text amount
+        sql(`SELECT r.branch_id,(r.created_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,p.method,sum(p.amount_minor)::text amount
          FROM cloud_pos_refund_tenders p JOIN cloud_pos_refunds r ON r.refund_id=p.refund_id AND r.branch_id=p.branch_id
          JOIN cloud_pos_sales s ON s.order_id=r.order_id AND s.branch_id=r.branch_id
-         WHERE r.branch_id=ANY($1::uuid[]) AND r.created_at>=$2 AND r.created_at<$3 AND s.revenue_kind='revenue' GROUP BY 1,2,3`,
+         WHERE r.branch_id=ANY($1::uuid[]) AND r.created_at>=$2 AND r.created_at<$3 AND s.revenue_kind='revenue' GROUP BY 1,2,3`),
         window,
       )
     ).rows)
@@ -1196,24 +1222,23 @@ export async function revenueByDay(db: Db, branches: string[], start: string, en
   if (await readable(db, CLOUD_TABLES)) {
     for (const r of (
       await db.query<{ branch_id: string; day: string; amount: string }>(
-        `SELECT o.branch_id,(c.occurred_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,sum(c.amount_minor)::text amount
+        sql(`SELECT o.branch_id,(c.occurred_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,sum(c.amount_minor)::text amount
          FROM commerce_captures c JOIN commerce_orders o ON o.id=c.order_id
-         WHERE o.branch_id=ANY($1::uuid[]) AND o.snapshot->>'channel' IN ('mobile','kiosk') AND c.occurred_at>=$2 AND c.occurred_at<$3 GROUP BY 1,2`,
+         WHERE o.branch_id=ANY($1::uuid[]) AND o.snapshot->>'channel' IN ('mobile','kiosk') AND c.occurred_at>=$2 AND c.occurred_at<$3 GROUP BY 1,2`),
         window,
       )
     ).rows)
       put(r.branch_id, r.day, 'card', big(r.amount));
     for (const r of (
       await db.query<{ branch_id: string; day: string; amount: string }>(
-        `SELECT o.branch_id,(e.occurred_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,sum(e.amount_minor)::text amount
+        sql(`SELECT o.branch_id,(e.occurred_at AT TIME ZONE 'Asia/Almaty')::date::text AS day,sum(e.amount_minor)::text amount
          FROM commerce_refund_effects e JOIN commerce_orders o ON o.id=e.order_id
-         WHERE o.branch_id=ANY($1::uuid[]) AND o.snapshot->>'channel' IN ('mobile','kiosk') AND e.occurred_at>=$2 AND e.occurred_at<$3 GROUP BY 1,2`,
+         WHERE o.branch_id=ANY($1::uuid[]) AND o.snapshot->>'channel' IN ('mobile','kiosk') AND e.occurred_at>=$2 AND e.occurred_at<$3 GROUP BY 1,2`),
         window,
       )
     ).rows)
       put(r.branch_id, r.day, 'card', -big(r.amount));
   }
-  return out;
 }
 const addDay = (day: string) =>
   new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);

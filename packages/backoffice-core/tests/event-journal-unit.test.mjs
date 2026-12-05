@@ -79,7 +79,12 @@ test('101 updates exactly the three ready roles to the rights of the code, revis
   );
   for (const [id, rights] of updates) {
     const code = Object.keys(SYSTEM_ROLE_IDS).find((c) => SYSTEM_ROLE_IDS[c] === id);
-    assert.deepEqual(rights, systemRolePermissions(code), code);
+    // 102 («Настройки точки») adds admin.settings to the owner later (branch-settings-unit).
+    assert.deepEqual(
+      rights,
+      systemRolePermissions(code).filter((p) => p !== 'admin.settings'),
+      code,
+    );
   }
   // The guard of 100 is off for exactly this update.
   assert.equal((SQL.match(/DISABLE TRIGGER bo_roles_guard/g) ?? []).length, 1);

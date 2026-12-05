@@ -143,6 +143,10 @@ export const BackofficeErrorReasonSchema = z.enum([
   'ROLE_NAME_TAKEN',
   'ROLE_STALE',
   'SYSTEM_ROLE',
+  // «Настройки точки» (branch-settings.ts, cloud 102, owner 05.12.2026): a field is wrong (with
+  // `path`); the settings were saved by someone else meanwhile (expected_version is stale).
+  'BRANCH_SETTINGS_INVALID',
+  'BRANCH_SETTINGS_STALE',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {

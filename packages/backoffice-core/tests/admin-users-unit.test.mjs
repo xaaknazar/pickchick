@@ -74,17 +74,18 @@ test('ready roles: the rights of the code, «Владелец» = управля
     assert.equal(row.id, SYSTEM_ROLE_IDS[code]);
     assert.equal(row.name, SYSTEM_ROLE_NAMES[code]);
     assert.equal(row.base, code);
-    // 101 («Журнал событий») gives audit.read to the owner, the manager and the accountant by an
-    // update of the seed (event-journal-unit.test.mjs); the 100 seed is the code without it.
+    // 101 («Журнал событий») gives audit.read to the owner, the manager and the accountant and
+    // 102 («Настройки точки») admin.settings to the owner by an update of the seed
+    // (event-journal-unit, branch-settings-unit); the 100 seed is the code without them.
     assert.deepEqual(
       row.rights,
-      systemRolePermissions(code).filter((p) => p !== 'audit.read'),
+      systemRolePermissions(code).filter((p) => p !== 'audit.read' && p !== 'admin.settings'),
       code,
     );
   }
   assert.equal(OWNER_ROLE_ID, SYSTEM_ROLE_IDS.owner);
   const owner = systemRolePermissions('owner');
-  assert.deepEqual(owner, [...systemRolePermissions('manager'), 'admin.users']);
+  assert.deepEqual(owner, [...systemRolePermissions('manager'), 'admin.users', 'admin.settings']);
   for (const code of ['manager', 'shift_manager', 'accountant', 'analyst'])
     assert.ok(!systemRolePermissions(code).includes('admin.users'), code);
   // Every right of the matrices has a place on the «Роли» screen, exactly once.

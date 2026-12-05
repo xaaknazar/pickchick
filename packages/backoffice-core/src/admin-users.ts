@@ -11,6 +11,7 @@ import {
 } from '@pickchick/catalog-admin';
 import { BackofficeError, parse } from './model.js';
 import {
+  BACKOFFICE_ADMIN_PERMISSIONS,
   BACKOFFICE_ALL_PERMISSIONS,
   BACKOFFICE_P1_PERMISSIONS,
   BACKOFFICE_P2_PERMISSIONS,
@@ -178,6 +179,8 @@ export const PERMISSION_GROUPS: readonly {
       { code: 'admin.users', title: 'Пользователи и роли' },
       // Cloud 101: «Журнал событий» of the cash desk and the office (read only).
       { code: 'audit.read', title: 'Журнал событий' },
+      // Cloud 102: «Настройки точки», only the ready role «Владелец».
+      { code: 'admin.settings', title: 'Настройки точки' },
     ],
   },
 ]);
@@ -749,7 +752,8 @@ export class AdminUsers {
   ) {
     // Every role reads the reports; admin.users stays the owner's (a ready role).
     const rights = [...new Set(['reports.read', ...c.permissions])];
-    if (rights.includes(ADMIN_USERS_PERMISSION)) fail('FORBIDDEN', 'RIGHT_NOT_HELD');
+    if (rights.some((p) => (BACKOFFICE_ADMIN_PERMISSIONS as readonly string[]).includes(p)))
+      fail('FORBIDDEN', 'RIGHT_NOT_HELD');
     if (!rights.every((p) => can(issuer.role, p as BackofficeAnyPermission)))
       fail('FORBIDDEN', 'RIGHT_NOT_HELD');
     const ordered = BACKOFFICE_ALL_PERMISSIONS.filter((p) => rights.includes(p));

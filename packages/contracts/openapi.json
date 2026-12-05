@@ -2337,6 +2337,80 @@
                                 ],
                                 "additionalProperties": false
                               }
+                            },
+                            "receipt": {
+                              "type": "object",
+                              "properties": {
+                                "address_kk": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "address_ru": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "thanks_kk": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                },
+                                "thanks_ru": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                },
+                                "footer_kk": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                },
+                                "footer_ru": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                }
+                              },
+                              "required": [
+                                "address_kk",
+                                "address_ru",
+                                "thanks_kk",
+                                "thanks_ru",
+                                "footer_kk",
+                                "footer_ru"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -40790,7 +40864,7 @@
           },
           "accepts": {
             "minItems": 1,
-            "maxItems": 3,
+            "maxItems": 4,
             "type": "array",
             "items": {
               "anyOf": [
@@ -40805,6 +40879,10 @@
                 {
                   "type": "number",
                   "const": 3
+                },
+                {
+                  "type": "number",
+                  "const": 4
                 }
               ]
             }

@@ -96,6 +96,16 @@ export class BackofficeController {
   ) {
     return this.run(() => this.service.ops(this.token(auth), id, view, query ?? {}));
   }
+  /**
+   * «Администрирование» -> «Настройки точки» (cloud 102): admin.settings («Владелец»); the save is
+   * the command branch_settings_save of POST .../commands.
+   */
+  @Get('branches/:id/admin/settings') branchSettings(
+    @Param('id') id: string,
+    @Headers('authorization') auth?: string,
+  ) {
+    return this.run(() => this.service.branchSettings(this.token(auth), id));
+  }
   @Get('branches/:id/restore-reviews') restoreReviews(
     @Param('id') id: string,
     @Headers('authorization') auth?: string,
