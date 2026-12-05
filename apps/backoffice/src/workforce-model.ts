@@ -53,7 +53,12 @@ export type WorkforceSnapshot = {
     total_minor: string;
     issues: { employee_id: string; code: string; record_id: string }[];
   };
-  events: { id: string; employee_id: string; occurred_at: string; direction: string }[];
+  events: WorkEvent[];
+  /** «Явки с кассы» (cloud 098): this cloud stores cash desk marks. Absent before 098. */
+  pos_attendance?: boolean;
+  /** Marks of the month whose cash desk account is no employee card (cloud 098). */
+  pos_unknown_marks?: PosUnknownMark[];
+  pos_unknown_truncated?: boolean;
   audit: {
     id: string;
     action: string;
@@ -66,6 +71,177 @@ export type WorkforceSnapshot = {
   }[];
   audit_limit: number;
 };
+/** A workforce event (bo_workforce_events): an imported device mark or a cash desk mark. */
+export type WorkEvent = {
+  id: string;
+  employee_id: string;
+  occurred_at: string;
+  direction: string;
+  source?: string;
+  /** Source `pos` (cloud 098): attendance_id, personal_shift_id, staff_id, closed_by_staff_id. */
+  payload?: Record<string, unknown>;
+};
+export type PosUnknownMark = {
+  attendance_id: string;
+  staff_id: string;
+  direction: 'in' | 'out';
+  occurred_at: string;
+  personal_shift_id: string;
+  terminal_id: string;
+  closed_by_staff_id: string | null;
+};
+/** Source of the workforce events made from cash desk marks (backoffice-core workforce.ts). */
+export const POS_SOURCE = 'pos';
+export type MarkIssue = 'open' | 'missing_in' | 'repeated' | 'too_long' | 'unknown';
+/** One proposal of the time sheet from unresolved marks (attendanceProposals). */
+export type MarkProposal = {
+  key: string;
+  employee_id: string;
+  /** Working date (Asia/Almaty) of the first mark: the date of the time sheet entry. */
+  date: string;
+  /** `pos` for the cash desk, else the import source. */
+  source: string;
+  events: { id: string; direction: string; occurred_at: string; closed_by: boolean }[];
+  /** Paid intervals in whole seconds, ready for WorkTime; empty when there is an issue. */
+  intervals: { start: string; end: string }[];
+  issue: MarkIssue | null;
+  /** The close of a cash desk shift was made by a shift manager, not by the person. */
+  closed_by: boolean;
+  /** A time sheet entry of that person and date that is not voided (edit it, never a second). */
+  existing: string | null;
+};
+const DAY = 86400000;
+/** An instant in whole seconds (the time sheet takes no fractions). */
+const second = (value: string) =>
+  new Date(Math.floor(Date.parse(value) / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+/** Pairs in/out into intervals in order; the first problem found is the issue. */
+function pairMarks(events: MarkProposal['events']) {
+  const intervals: { start: string; end: string }[] = [];
+  let start: string | null = null,
+    issue: MarkIssue | null = null;
+  for (const e of events) {
+    if (e.direction === 'unknown') issue ??= 'unknown';
+    else if (e.direction === 'in' || e.direction === 'break_end') {
+      if (start) issue ??= 'repeated';
+      else start = e.occurred_at;
+    } else if (!start) issue ??= 'missing_in';
+    else {
+      const span = Date.parse(e.occurred_at) - Date.parse(start);
+      if (span <= 0 || span > DAY) issue ??= 'too_long';
+      else intervals.push({ start: second(start), end: second(e.occurred_at) });
+      start = null;
+    }
+  }
+  if (start) issue ??= 'open';
+  if (intervals.reduce((n, s) => n + Date.parse(s.end) - Date.parse(s.start), 0) > DAY)
+    issue ??= 'too_long';
+  return { intervals: issue ? [] : intervals, issue };
+}
+/**
+ * «Явки с кассы»: the marks of `month` not yet in an approved time sheet entry, as proposals for
+ * the manager to confirm or correct with a reason. A cash desk mark pairs with the other mark of
+ * its personal shift (payload.personal_shift_id); other marks pair in time order per person and
+ * working date. Only unambiguous pairs propose intervals; anything else is an issue the manager
+ * resolves by hand. Nothing is ever approved here.
+ */
+export function attendanceProposals(
+  events: readonly WorkEvent[],
+  records: readonly WorkRecord[],
+  month: string,
+): MarkProposal[] {
+  const time = records.filter((r) => r.kind === 'time' && !r.payload['deleted']);
+  const linked = new Set(
+    time
+      .filter((r) => r.payload['status'] === 'approved')
+      .flatMap((r) => (r.payload['source_event_ids'] as string[] | undefined) ?? []),
+  );
+  const groups = new Map<string, WorkEvent[]>();
+  for (const e of events) {
+    if (linked.has(e.id) || !Number.isFinite(Date.parse(e.occurred_at))) continue;
+    const source = e.source ?? '';
+    const shift = e.payload?.['personal_shift_id'];
+    const key =
+      source === POS_SOURCE && typeof shift === 'string'
+        ? `pos:${shift}`
+        : `${source}:${e.employee_id}:${localDateTime(e.occurred_at).slice(0, 10)}`;
+    groups.set(key, [...(groups.get(key) ?? []), e]);
+  }
+  const out: MarkProposal[] = [];
+  for (const [key, list] of groups) {
+    const sorted = [...list].sort(
+      (a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at) || a.id.localeCompare(b.id),
+    );
+    const first = sorted[0]!;
+    const date = localDateTime(first.occurred_at).slice(0, 10);
+    if (date.slice(0, 7) !== month.slice(0, 7)) continue;
+    const marks = sorted.map((e) => ({
+      id: e.id,
+      direction: e.direction,
+      occurred_at: e.occurred_at,
+      closed_by: typeof e.payload?.['closed_by_staff_id'] === 'string',
+    }));
+    const { intervals, issue } = pairMarks(marks);
+    const existing = time.find(
+      (r) =>
+        r.payload['employee_id'] === first.employee_id &&
+        r.payload['date'] === date &&
+        r.payload['status'] !== 'voided',
+    );
+    out.push({
+      key,
+      employee_id: first.employee_id,
+      date,
+      source: first.source ?? '',
+      events: marks,
+      intervals,
+      issue,
+      closed_by: marks.some((m) => m.closed_by),
+      existing: existing?.id ?? null,
+    });
+  }
+  return out.sort(
+    (a, b) =>
+      Date.parse(a.events[0]!.occurred_at) - Date.parse(b.events[0]!.occurred_at) ||
+      a.key.localeCompare(b.key),
+  );
+}
+/** What a mark is, in words. */
+export const MARK_DIRECTIONS: Record<string, string> = {
+  in: 'приход',
+  out: 'уход',
+  break_start: 'начало перерыва',
+  break_end: 'конец перерыва',
+  unknown: 'отметка',
+};
+export const MARK_ISSUES: Record<MarkIssue, string> = {
+  open: 'Нет ухода: смена на кассе ещё открыта',
+  missing_in: 'Нет прихода',
+  repeated: 'Повторный приход без ухода',
+  too_long: 'Интервал дольше суток',
+  unknown: 'Тип отметки не определён',
+};
+/** Where a mark came from: the cash desk (cloud 098) or an imported device. */
+export const markSource = (source: string) => (source === POS_SOURCE ? 'с кассы' : 'с устройства');
+/** Asia/Almaty time with seconds, «(+1 день)» when it is after `date`. */
+export function markTime(value: string, date: string) {
+  const local = new Date(Date.parse(value) + 5 * 3600000).toISOString();
+  return local.slice(11, 19) + (local.slice(0, 10) > date ? ' (+1 день)' : '');
+}
+/** «приход 09:00:12, уход 17:30:05, с кассы, закрыл менеджер смены». */
+export function markLine(p: MarkProposal) {
+  return [
+    ...p.events.map(
+      (e) => `${MARK_DIRECTIONS[e.direction] ?? 'отметка'} ${markTime(e.occurred_at, p.date)}`,
+    ),
+    markSource(p.source),
+    ...(p.closed_by ? ['закрыл менеджер смены'] : []),
+  ].join(', ');
+}
+/** The editor text of intervals («09:00-17:30», one per line), as the time editor reads it. */
+export const intervalsText = (intervals: readonly { start: string; end: string }[]) =>
+  intervals
+    .map((s) => `${localDateTime(s.start).slice(11)}-${localDateTime(s.end).slice(11)}`)
+    .join('\n');
 type Pending = {
   actor: string;
   branch: string;
