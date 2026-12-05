@@ -185,7 +185,9 @@ time. Database grants are re-proved by `Inspect` (it needs a fresh backup).
   this one: [remote-stops-upgrade.md](remote-stops-upgrade.md).
 - All LocalService services can read each other's env files, as for the other
   native workers; the database role is what limits this worker.
-- One edge per branch: the cloud ignores edge state from another device, so a
-  replacement edge needs an operator reset of `edge_menu_state` on the VPS.
+- One edge per branch: the cloud ignores edge state from another device. Since
+  cloud 093 the row of an edge is deleted when that edge is revoked (point
+  server replaced or device revoked), so the replacement edge's first pull
+  owns the row; no operator reset of `edge_menu_state` is needed any more.
 - `kitchen_route` changes in the back-office only route products that have no
   route yet; existing products keep their station.

@@ -69,7 +69,7 @@ test('reason envelope becomes a precise Russian message; malformed reasons are i
   const conflict = failure(409, envelope('CONFLICT', 'EDGE_MENU_STATE_UNKNOWN'));
   assert.equal(conflict.code, 'CONFLICT');
   assert.equal(conflict.reason, 'EDGE_MENU_STATE_UNKNOWN');
-  assert.match(message(conflict), /Касса ещё не сообщила свою версию меню/);
+  assert.match(message(conflict), /Сервер точки ещё не сообщил, какое меню у него стоит/);
   for (const [reason, text] of [
     ['CHANNEL_PRICES_NOT_SUPPORTED', /одну базовую цену/],
     ['UNAVAILABLE_LINKED_PRODUCT', /скрытую из меню/],

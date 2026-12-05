@@ -399,8 +399,19 @@ export async function readStopList(
     const state = edge.states?.get(entry.variant_id);
     const open = commands?.open.get(entry.variant_id);
     const last = commands?.resolved.get(entry.variant_id);
-    const lastVersion =
+    // The edge's own report wins. A verdict newer than the edge's last report fills the gap until
+    // the next heartbeat; an older verdict may come from a replaced point server (its versions
+    // are not the new server's: 04.12.2026 a stop of Finger Combo got «conflict» because the
+    // version of the old server's last command was sent to the new one), so it is ignored while
+    // the edge reports its stop states (a variant missing there was never stopped on it: 0).
+    const verdictVersion =
       last && ['applied', 'conflict'].includes(last.state) ? last.result_version : null;
+    const lastVersion =
+      verdictVersion !== null &&
+      (!edge.states ||
+        (last?.resolved_at && edge.observed_at && last.resolved_at > edge.observed_at))
+        ? verdictVersion
+        : null;
     return {
       catalog_ref: entry.catalog_ref,
       variant_id: entry.variant_id,
