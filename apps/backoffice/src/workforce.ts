@@ -34,6 +34,25 @@ import {
 } from './staff-pins-model.js';
 import { monthWindow, placedOn, stationStrip, type AssignmentRange } from './assignment-model.js';
 import {
+  MEAL_MATCH_LABELS,
+  MEAL_POLICY_LABELS,
+  MEAL_SKIP,
+  PAYMENT_KIND_LABELS,
+  PAYMENT_METHOD_LABELS,
+  PAY_TYPE_LABELS,
+  STATEMENT_NOTE,
+  mealChecksText,
+  mealMatchPayload,
+  mealPolicyText,
+  overpaid,
+  paymentPayload,
+  schemePayload,
+  schemeText,
+  statementCsv,
+  statementTotals,
+  voidedPayment,
+} from './workforce-pay-model.js';
+import {
   WorkforceModel,
   type WorkRecord,
   type EmployeeRecord,
@@ -92,6 +111,9 @@ const HISTORY_KINDS: Record<string, string> = {
   bonus: 'Премия',
   payroll: 'Ведомость',
   employee: 'Карточка сотрудника',
+  pay_scheme: 'Схема оплаты должности',
+  payment: 'Выплата',
+  meal_match: 'Питание персонала',
 };
 type Form = {
   kind: string;
@@ -120,6 +142,7 @@ const labels: Record<string, string> = {
   cancelled: 'Отменена',
   approved: 'Подтверждено',
   voided: 'Аннулировано',
+  active: 'Действует',
   worked: 'Работал',
   day_off: 'Выходной',
   absence: 'Неявка',
@@ -473,6 +496,24 @@ export class WorkforceView {
       this.model.data?.employees.find((e) => e.id === id)?.payload.name ?? 'Сотрудник недоступен'
     );
   }
+  /** The label of a position code (the list of «Должности точки», else the code). */
+  private positionName(code: unknown) {
+    const list = this.positions().list;
+    return list ? positionLabel(list, code) : typeof code === 'string' ? code : '-';
+  }
+  /** Positions a pay scheme can take: the list of the branch, else the codes on the cards. */
+  private schemePositions(current: string) {
+    const list = this.positions().list;
+    if (list)
+      return selectablePositions(list, [current]).map((p) => ({ value: p.code, label: p.label }));
+    const codes = new Set(
+      (this.model.data?.employees ?? [])
+        .map((e) => (e.payload as unknown as Data)['position_code'])
+        .filter((c): c is string => typeof c === 'string'),
+    );
+    if (current) codes.add(current);
+    return [...codes].sort().map((c) => ({ value: c, label: c }));
+  }
   private button(text: string, action: () => void, primary = false) {
     const b = button(text, action, primary ? 'button primary' : 'button');
     b.disabled = !this.model.writable;
@@ -523,7 +564,9 @@ export class WorkforceView {
           name:
             kind === 'employee'
               ? String(record.payload['name'])
-              : this.name((record.payload as Data)['employee_id']),
+              : kind === 'pay_scheme'
+                ? `Схема оплаты: ${this.positionName((record.payload as Data)['position_code'])}`
+                : this.name((record.payload as Data)['employee_id']),
           reason: '',
         },
       };
@@ -580,6 +623,8 @@ export class WorkforceView {
   }
   private matching(r: WorkRecord) {
     if (r.payload['deleted']) return false;
+    // A pay scheme belongs to a position, not to a person (cloud 099).
+    if (r.kind === 'pay_scheme') return true;
     if (this.employee && r.payload['employee_id'] !== this.employee) return false;
     const p = r.payload,
       date =
@@ -588,6 +633,7 @@ export class WorkforceView {
           : String(p['date'] ?? p['effective_date'] ?? p['month']);
     if (r.kind === 'rate') return true;
     if (r.kind === 'bonus' || r.kind === 'payroll') return date === this.model.month;
+    if (r.kind === 'payment') return date.slice(0, 7) === this.model.month.slice(0, 7);
     if (this.range === 'day') return date === this.day;
     if (this.range === 'week') {
       const offset = (new Date(this.day + 'T12:00:00Z').getUTCDay() + 6) % 7;
@@ -935,6 +981,8 @@ export class WorkforceView {
         this.button('Добавить сотрудника', () => this.edit('employee'), true),
         this.button('Добавить ставку', () => this.edit('rate')),
       );
+      if (data.pay_ready)
+        bar.append(this.button('Добавить схему оплаты', () => this.edit('pay_scheme')));
       // Lane bo-ui step 6: positions, cashier access and the roster of the cash desk.
       const hooks = this.positions();
       const list = hooks.list;
@@ -1048,6 +1096,7 @@ export class WorkforceView {
           'Ставки ещё не заданы. Без ставки начисление не подтверждается.',
         ),
       );
+      if (data.pay_ready) this.schemesSection(root, data);
       return;
     }
     if (this.tab === 'history') {
@@ -1117,10 +1166,26 @@ export class WorkforceView {
                     target: 'План KPI',
                     actual: 'Факт KPI',
                     evidence: 'Основание',
+                    // Cloud 099: pay schemes, payments, meal matches.
+                    position_code: 'Должность',
+                    type: 'Тип оплаты',
+                    norm_hours: 'Норма часов',
+                    meal_policy: 'Питание персонала',
+                    meal_limit_minor: 'Лимит питания',
+                    effective_from: 'Действует с',
+                    method: 'Способ',
+                    void_reason: 'Причина аннулирования',
+                    beneficiary: 'Кому',
                   };
                   if (!names[k]) continue;
+                  // An amount that is no bonus (a scheme or a payment) is a plain sum.
+                  if (k === 'amount_minor' && !('target' in payload)) names[k] = 'Сумма';
                   let text = String(v);
-                  if (k === 'employee_id') text = this.name(v);
+                  if (k === 'employee_id') text = v === null ? 'Не удерживать' : this.name(v);
+                  else if (k === 'position_code') text = this.positionName(v);
+                  else if (k === 'type') text = PAY_TYPE_LABELS[String(v)] ?? String(v);
+                  else if (k === 'meal_policy') text = MEAL_POLICY_LABELS[String(v)] ?? String(v);
+                  else if (k === 'method') text = PAYMENT_METHOD_LABELS[String(v)] ?? String(v);
                   else if (k.endsWith('_minor'))
                     text = v === null ? 'Автоматически' : money(String(v));
                   else if (k === 'paid_duration_ms') text = decimalHours(Number(v));
@@ -1164,6 +1229,11 @@ export class WorkforceView {
         ),
       );
       return;
+    }
+    if (data.pay_ready) {
+      this.statementSection(root, data);
+      this.paymentsSection(root, data);
+      this.mealsSection(root, data);
     }
     this.payrollTable(root);
     const breakdown = el('details', 'wf-calculation');
@@ -1209,7 +1279,17 @@ export class WorkforceView {
       const box = el('div', 'wf-alert');
       box.append(el('strong', '', 'Расчёт неполный - проверьте записи'));
       problems.forEach((i) =>
-        box.append(el('p', '', `${this.name(i.employee_id)}: ${issues[i.code] ?? i.code}`)),
+        box.append(
+          el(
+            'p',
+            '',
+            `${this.name(i.employee_id)}: ${
+              i.code === 'MISSING_RATE' && data.pay_ready
+                ? 'Не задана ставка или схема оплаты должности'
+                : (issues[i.code] ?? i.code)
+            }`,
+          ),
+        ),
       );
       if (unresolved) box.append(el('p', '', `Не разобрано отметок: ${unresolved}`));
       breakdown.append(box);
@@ -1263,6 +1343,281 @@ export class WorkforceView {
           ]),
         'Автоматические KPI не назначены. Можно добавить премию с подтверждённым основанием.',
       ),
+    );
+  }
+  /** «Оплата по должностям» (cloud 099): the pay schemes, in the place of the hourly rates. */
+  private schemesSection(root: HTMLElement, data: WorkforceSnapshot) {
+    const box = el('section', 'wf-pay-section');
+    box.dataset.testid = 'wf-schemes';
+    box.append(
+      el('h2', '', 'Оплата по должностям'),
+      el(
+        'p',
+        'muted',
+        'Схема действует с даты для всех сотрудников должности. Своя почасовая ставка сотрудника важнее схемы. Оклад начисляется по подтверждённым часам к норме месяца, не больше оклада.',
+      ),
+    );
+    const schemes = data.records
+      .filter((r) => r.kind === 'pay_scheme' && !r.payload['deleted'])
+      .sort(
+        (a, b) =>
+          this.positionName(a.payload['position_code']).localeCompare(
+            this.positionName(b.payload['position_code']),
+            'ru',
+          ) ||
+          String(b.payload['effective_from']).localeCompare(String(a.payload['effective_from'])),
+      );
+    box.append(
+      this.table(
+        ['Должность', 'Действует с', 'Оплата', 'Питание', 'Действия'],
+        schemes.map((r) => [
+          this.positionName(r.payload['position_code']),
+          dateText(String(r.payload['effective_from'])),
+          schemeText(r.payload),
+          mealPolicyText(r.payload),
+          this.recordActions('pay_scheme', r),
+        ]),
+        'Схемы оплаты не заданы. Сотрудник без своей ставки и без схемы должности попадёт в предупреждения.',
+      ),
+    );
+    root.append(box);
+  }
+  /** «Расчётная ведомость» (cloud 099): accrued, withheld, paid and to pay per person. */
+  private statementSection(root: HTMLElement, data: WorkforceSnapshot) {
+    const lines = (data.calculation.statement ?? [])
+      .filter((l) => !this.employee || l.employee_id === this.employee)
+      .sort((a, b) => this.name(a.employee_id).localeCompare(this.name(b.employee_id), 'ru'));
+    const box = el('section', 'wf-pay-section');
+    box.dataset.testid = 'wf-statement';
+    const title = el('h2', '', 'Расчётная ведомость');
+    const label = el('span', 'wf-review-label', STATEMENT_NOTE);
+    label.dataset.testid = 'wf-statement-review';
+    title.append(label);
+    box.append(
+      title,
+      el(
+        'p',
+        'muted',
+        'Начислено: по ставке или схеме должности, утверждённые премии и доплаты. Удержано: питание персонала и удержания ведомости. Выплачено: авансы и выплаты месяца. Налоги и обязательные доплаты не рассчитаны.',
+      ),
+    );
+    const totals = statementTotals(lines);
+    const summary = el('div', 'wf-summary');
+    for (const [name, amount] of [
+      ['Начислено', totals.accrued_minor],
+      ['Удержано', totals.withheld_minor],
+      ['Выплачено', totals.paid_minor],
+      ['К выплате', totals.to_pay_minor],
+    ] as const) {
+      const cell = el('div');
+      cell.append(
+        el('span', 'muted', name),
+        el('strong', BigInt(amount) < 0n ? 'wf-overpaid' : '', money(amount)),
+      );
+      summary.append(cell);
+    }
+    box.append(summary);
+    const rows = lines.map((l) => {
+      const withheld = el('div');
+      withheld.append(el('span', '', money(l.withheld_minor)));
+      if (l.meals_minor !== '0') {
+        const meals = el('small', 'muted', `питание ${money(l.meals_minor)}`);
+        meals.title = mealChecksText(l.meal_checks);
+        withheld.append(el('br'), meals);
+      }
+      const due = el('div');
+      due.append(el('strong', overpaid(l) ? 'wf-overpaid' : '', money(l.to_pay_minor)));
+      if (overpaid(l)) due.append(el('small', 'wf-overpaid', ' переплата'));
+      return [
+        this.name(l.employee_id),
+        money(l.accrued_minor),
+        withheld,
+        money(l.paid_minor) + (l.payments ? ` (${l.payments})` : ''),
+        due,
+        l.status ? status(l.status) : 'Нет строки ведомости',
+      ];
+    });
+    const table = this.table(
+      ['Сотрудник', 'Начислено', 'Удержано', 'Выплачено', 'К выплате', 'Статус'],
+      rows,
+      'За месяц нет начислений, удержаний и выплат.',
+    );
+    table.classList.add('wf-statement-table');
+    box.append(table);
+    box.append(
+      button('Скачать расчётную ведомость CSV', () =>
+        this.download(
+          'расчётная-ведомость',
+          statementCsv(this.model.month, lines, (id) => this.name(id)),
+        ),
+      ),
+    );
+    root.append(box);
+  }
+  /** «Выплаты» (cloud 099): advances and salary payments of the month; voided, never deleted. */
+  private paymentsSection(root: HTMLElement, data: WorkforceSnapshot) {
+    const box = el('section', 'wf-pay-section');
+    box.dataset.testid = 'wf-payments';
+    box.append(
+      el('h2', '', 'Выплаты'),
+      el(
+        'p',
+        'muted',
+        'Авансы и выплаты зарплаты месяца. Ошибочную выплату аннулируйте с причиной, она останется в списке. Выплата не создаёт расход и движение денег.',
+      ),
+    );
+    if (data.period.closed)
+      box.append(
+        el('p', 'wf-note', 'Табель месяца закрыт. Выплату можно внести после переоткрытия.'),
+      );
+    const add = this.button('Добавить выплату', () => this.edit('payment'));
+    if (data.period.closed) add.disabled = true;
+    box.append(add);
+    const payments = data.records
+      .filter((r) => r.kind === 'payment' && this.matching(r))
+      .sort(
+        (a, b) =>
+          String(a.payload['date']).localeCompare(String(b.payload['date'])) ||
+          a.id.localeCompare(b.id),
+      );
+    box.append(
+      this.table(
+        ['Дата', 'Сотрудник', 'Вид', 'Способ', 'Сумма', 'Примечание', 'Статус', 'Действия'],
+        payments.map((r) => {
+          const p = r.payload;
+          const voided = p['status'] === 'voided';
+          const actions = el('div', 'wf-row-actions');
+          if (!voided) {
+            const cancel = this.button('Аннулировать', () => this.edit('payment_void', r));
+            cancel.classList.add('wf-delete');
+            if (data.period.closed) cancel.disabled = true;
+            actions.append(cancel);
+          }
+          return [
+            dateText(String(p['date'])),
+            this.name(p['employee_id']),
+            PAYMENT_KIND_LABELS[String(p['kind'])] ?? '-',
+            PAYMENT_METHOD_LABELS[String(p['method'])] ?? '-',
+            el('span', voided ? 'wf-voided' : '', money(String(p['amount_minor']))),
+            String(p['note'] || '-'),
+            voided ? `Аннулирована: ${p['void_reason']}` : 'Действует',
+            actions,
+          ];
+        }),
+        'Выплат за месяц нет.',
+      ),
+    );
+    root.append(box);
+  }
+  /**
+   * «Питание персонала» (cloud 099): the staff meals of the month by «Кому», matched to a card by
+   * name or by hand, or «не удерживать». Without the read of the cash desk sales it says so.
+   */
+  private mealsSection(root: HTMLElement, data: WorkforceSnapshot) {
+    const box = el('section', 'wf-pay-section');
+    box.dataset.testid = 'wf-meals';
+    box.append(el('h2', '', 'Питание персонала'));
+    const meals = data.calculation.meals;
+    if (!data.meals_ready || !meals) {
+      box.append(
+        el(
+          'p',
+          'wf-note',
+          'Продажи кассы «Питание персонала» в облаке недоступны. Удержания за питание не считаются.',
+        ),
+      );
+      root.append(box);
+      return;
+    }
+    box.append(
+      el(
+        'p',
+        'muted',
+        'Продажи «Питание персонала» за месяц по полю «Кому», за вычетом возвратов. Совпадение с ФИО карточки сопоставляется само. Сколько удержать, задаёт правило питания в схеме должности.',
+      ),
+    );
+    const groups = meals.groups.filter((g) => !this.employee || g.employee_id === this.employee);
+    if (!this.employee && meals.unresolved) {
+      const alert = el(
+        'p',
+        'wf-alert',
+        `Не сопоставлено: ${meals.unresolved}. Выберите сотрудника или «Не удерживать».`,
+      );
+      alert.dataset.testid = 'wf-meals-unresolved';
+      box.append(alert);
+    }
+    const people = data.employees
+      .filter((e) => !e.payload.deleted && e.payload.active !== false)
+      .map((e) => ({ value: e.id, label: e.payload.name }));
+    const closed = data.period.closed;
+    box.append(
+      this.table(
+        ['Кому', 'Чеки', 'Сумма', 'Сопоставление', 'Сотрудник'],
+        groups.map((g) => {
+          const checks = el('span', '', String(g.checks.length));
+          checks.title = mealChecksText(g.checks);
+          const cell = el('div', 'wf-meal-match');
+          const current = g.match === 'skip' ? MEAL_SKIP : (g.employee_id ?? '');
+          const choice = select(
+            'Сотрудник',
+            current,
+            [
+              { value: '', label: 'Выберите сотрудника' },
+              ...people,
+              ...(g.employee_id && !people.some((p) => p.value === g.employee_id)
+                ? [{ value: g.employee_id, label: this.name(g.employee_id) }]
+                : []),
+              { value: MEAL_SKIP, label: 'Не удерживать' },
+            ],
+            (value) => void this.saveMealMatch(g.beneficiary, g.match_id, value),
+          );
+          const input = choice.querySelector('select')!;
+          input.setAttribute('aria-label', `Сотрудник для «${g.texts[0] ?? 'Не указано'}»`);
+          input.disabled = !this.model.writable || closed;
+          cell.append(choice);
+          if (g.match_id) {
+            const reset = this.button('Сбросить', () => void this.resetMealMatch(g.match_id!));
+            if (closed) reset.disabled = true;
+            cell.append(reset);
+          }
+          return [
+            g.texts.join(', ') || 'Не указано',
+            checks,
+            money(g.total_minor),
+            MEAL_MATCH_LABELS[g.match] ?? g.match,
+            cell,
+          ];
+        }),
+        'За месяц продаж «Питание персонала» нет.',
+      ),
+    );
+    root.append(box);
+  }
+  private async saveMealMatch(beneficiary: string, matchId: string | null, choice: string) {
+    try {
+      const payload = mealMatchPayload(this.model.month, beneficiary, choice);
+      const record = matchId ? this.model.data?.records.find((r) => r.id === matchId) : null;
+      await this.model.send(
+        {
+          type: 'save',
+          kind: 'meal_match',
+          id: record?.id ?? crypto.randomUUID(),
+          expected_revision: record?.revision ?? 0,
+          payload,
+        },
+        'Сопоставление питания персонала',
+      );
+    } catch (e) {
+      this.model.error = e instanceof Error ? e.message : 'Проверьте выбор.';
+      this.changed();
+    }
+  }
+  private async resetMealMatch(matchId: string) {
+    const record = this.model.data?.records.find((r) => r.id === matchId);
+    if (!record) return;
+    await this.model.send(
+      { type: 'delete', kind: 'meal_match', id: record.id, expected_revision: record.revision },
+      'Сброс сопоставления питания персонала',
     );
   }
   private monthGrid(
@@ -1534,12 +1889,29 @@ export class WorkforceView {
           ?.map((s) => `${localDateTime(s.start).slice(11)}-${localDateTime(s.end).slice(11)}`)
           .join('\n') ?? '';
     }
+    if (kind === 'pay_scheme') {
+      values['type'] ??= 'hourly';
+      values['meal_policy'] ??= 'free';
+      values['effective_from'] ??= today();
+      values['position_code'] ??= this.schemePositions('')[0]?.value ?? '';
+    }
+    if (kind === 'payment') {
+      const month = this.model.month.slice(0, 7);
+      const next = new Date(this.model.month + 'T12:00:00Z');
+      next.setUTCMonth(next.getUTCMonth() + 1);
+      const last = addDays(next.toISOString().slice(0, 10), -1);
+      values['date'] = today().slice(0, 7) === month || last > today() ? today() : last;
+      values['kind'] = 'advance';
+      values['method'] = 'cash';
+      values['note'] = '';
+    }
+    if (kind === 'payment_void') values['previous'] = JSON.stringify(p);
     if (kind === 'payroll') {
       values['base_override_minor'] =
         p['base_override_minor'] == null ? '' : String(Number(p['base_override_minor']) / 100);
       values['items'] = JSON.stringify(p['items'] ?? []);
     }
-    for (const k of ['hourly_minor', 'amount_minor'])
+    for (const k of ['hourly_minor', 'amount_minor', 'meal_limit_minor'])
       if (p[k] !== undefined) values[k] = String(Number(p[k]) / 100);
     this.form = {
       kind,
@@ -1871,6 +2243,100 @@ export class WorkforceView {
     box.append(actions);
     root.append(box);
   }
+  /** The fields of a pay scheme: position, type, amount, norm, meal rule, date. */
+  private schemeFields(controls: HTMLElement, f: Form) {
+    const v = f.values;
+    const position = select(
+      'Должность',
+      v['position_code'] ?? '',
+      [
+        { value: '', label: 'Выберите должность' },
+        ...this.schemePositions(v['position_code'] ?? ''),
+      ],
+      (value) => {
+        v['position_code'] = value;
+      },
+      'wf-scheme-position',
+    );
+    const positionSelect = position.querySelector('select')!;
+    positionSelect.setAttribute('aria-label', 'Должность');
+    positionSelect.disabled = Boolean(f.id);
+    const type = select(
+      'Тип оплаты',
+      v['type'] ?? 'hourly',
+      Object.entries(PAY_TYPE_LABELS).map(([value, label]) => ({ value, label })),
+      (value) => {
+        v['type'] = value;
+        this.changed();
+      },
+      'wf-scheme-type',
+    );
+    type.querySelector('select')!.setAttribute('aria-label', 'Тип оплаты');
+    controls.append(position, type);
+    controls.append(
+      field(
+        v['type'] === 'salary'
+          ? 'Оклад за месяц, ₸'
+          : v['type'] === 'shift'
+            ? 'За смену, ₸'
+            : 'За час, ₸',
+        v['amount_minor'] ?? '',
+        (value) => {
+          v['amount_minor'] = value;
+        },
+        { id: 'wf-scheme-amount', required: true, max: 20 },
+      ),
+    );
+    if (v['type'] === 'salary')
+      controls.append(
+        field(
+          'Норма часов в месяце',
+          v['norm_hours'] ?? '',
+          (value) => {
+            v['norm_hours'] = value;
+          },
+          {
+            id: 'wf-scheme-norm',
+            required: true,
+            max: 3,
+            hint: 'Оклад делится на норму: за меньшее число подтверждённых часов - пропорционально, переработка сама не начисляется.',
+          },
+        ),
+      );
+    const policy = select(
+      'Питание персонала',
+      v['meal_policy'] ?? 'free',
+      Object.entries(MEAL_POLICY_LABELS).map(([value, label]) => ({ value, label })),
+      (value) => {
+        v['meal_policy'] = value;
+        this.changed();
+      },
+      'wf-scheme-meal',
+    );
+    policy.querySelector('select')!.setAttribute('aria-label', 'Питание персонала');
+    controls.append(policy);
+    if (v['meal_policy'] === 'over_limit')
+      controls.append(
+        field(
+          'Лимит питания за смену, ₸',
+          v['meal_limit_minor'] ?? '',
+          (value) => {
+            v['meal_limit_minor'] = value;
+          },
+          { id: 'wf-scheme-limit', required: true, max: 20 },
+        ),
+      );
+    controls.append(
+      field(
+        'Действует с',
+        v['effective_from'] ?? '',
+        (value) => {
+          v['effective_from'] = value;
+        },
+        { id: 'wf-scheme-from', type: 'date', required: true, readonly: Boolean(f.id) },
+      ),
+    );
+  }
   private editor(root: HTMLElement) {
     const f = this.form!,
       v = f.values,
@@ -1883,6 +2349,9 @@ export class WorkforceView {
       bonus: 'Премия KPI',
       payroll: 'Начисление за месяц',
       employee: 'Карточка сотрудника',
+      pay_scheme: 'Схема оплаты должности',
+      payment: 'Выплата',
+      payment_void: 'Аннулировать выплату?',
       period: this.model.data!.period.closed ? 'Переоткрыть табель' : 'Закрыть табель',
     };
     box.append(el('h2', '', titles[f.kind]));
@@ -1923,7 +2392,7 @@ export class WorkforceView {
           `${v['name']}. Запись исчезнет из рабочих списков и расчётов. Автор, причина и прежние данные останутся в истории. ${v['target_kind'] === 'employee' ? 'Сначала удалите ошибочные графики, явки, ставки и премии этого сотрудника. Сотрудника с кассовыми сменами или отметками устройства можно только сделать неактивным.' : 'Закрытый табель сначала нужно переоткрыть.'}`,
         ),
       );
-    if (!['employee', 'period', 'delete'].includes(f.kind))
+    if (!['employee', 'period', 'delete', 'pay_scheme', 'payment_void'].includes(f.kind))
       controls.append(
         select(
           'Сотрудник',
@@ -1936,8 +2405,50 @@ export class WorkforceView {
           },
         ),
       );
-    if (f.id && !['employee', 'delete', 'period'].includes(f.kind))
+    if (f.id && !['employee', 'delete', 'period', 'pay_scheme', 'payment_void'].includes(f.kind))
       controls.querySelector('select')!.disabled = true;
+    if (f.kind === 'pay_scheme') this.schemeFields(controls, f);
+    if (f.kind === 'payment') {
+      input('date', 'Дата выплаты', 'date');
+      const kind = select(
+        'Вид выплаты',
+        v['kind'] ?? 'advance',
+        Object.entries(PAYMENT_KIND_LABELS).map(([value, label]) => ({ value, label })),
+        (value) => {
+          v['kind'] = value;
+        },
+      );
+      kind.querySelector('select')!.setAttribute('aria-label', 'Вид выплаты');
+      const method = select(
+        'Способ',
+        v['method'] ?? 'cash',
+        Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => ({ value, label })),
+        (value) => {
+          v['method'] = value;
+        },
+      );
+      method.querySelector('select')!.setAttribute('aria-label', 'Способ');
+      controls.append(kind, method);
+      input('amount_minor', 'Сумма, ₸');
+      input('note', 'Примечание', 'text', false);
+      controls.append(
+        el(
+          'p',
+          'wf-note',
+          'Выплата уменьшает сумму к выплате в расчётной ведомости месяца. Расход и движение денег не создаются.',
+        ),
+      );
+    }
+    if (f.kind === 'payment_void') {
+      const prev = JSON.parse(v['previous'] ?? '{}') as Data;
+      controls.append(
+        el(
+          'p',
+          'wf-note',
+          `${this.name(prev['employee_id'])}, ${dateText(String(prev['date'] ?? ''))}, ${PAYMENT_KIND_LABELS[String(prev['kind'])] ?? ''} ${money(String(prev['amount_minor'] ?? '0'))}. Выплата останется в списке как аннулированная и перестанет учитываться.`,
+        ),
+      );
+    }
     if (f.kind === 'plan') {
       input('start', 'Начало (Алматы)', 'datetime-local');
       input('end', 'Конец (Алматы)', 'datetime-local');
@@ -2117,13 +2628,26 @@ export class WorkforceView {
             : 'Закрытие фиксирует подтверждённый табель и базовый расчёт за месяц. Оно не создаёт выплату зарплаты.',
         ),
       );
-    input('reason', f.kind === 'delete' ? 'Причина удаления' : 'Причина добавления или изменения');
+    input(
+      'reason',
+      f.kind === 'delete'
+        ? 'Причина удаления'
+        : f.kind === 'payment_void'
+          ? 'Причина аннулирования'
+          : 'Причина добавления или изменения',
+    );
     box.append(controls);
     const actions = el('div', 'wf-actions'),
       save = el(
         'button',
-        f.kind === 'delete' ? 'button wf-delete-confirm' : 'button primary',
-        f.kind === 'delete' ? 'Удалить запись' : 'Сохранить',
+        f.kind === 'delete' || f.kind === 'payment_void'
+          ? 'button wf-delete-confirm'
+          : 'button primary',
+        f.kind === 'delete'
+          ? 'Удалить запись'
+          : f.kind === 'payment_void'
+            ? 'Аннулировать выплату'
+            : 'Сохранить',
       );
     save.type = 'submit';
     save.disabled = !this.model.writable;
@@ -2232,6 +2756,10 @@ export class WorkforceView {
           ...(previous?.payload['source'] ? { source: previous.payload['source'] } : {}),
         };
       }
+      if (f.kind === 'pay_scheme') payload = schemePayload(v);
+      if (f.kind === 'payment') payload = paymentPayload(v, today());
+      if (f.kind === 'payment_void')
+        payload = voidedPayment(JSON.parse(v['previous'] ?? '{}') as Data, v['reason'] ?? '');
       if (f.kind === 'employee') {
         const hooks = this.positions();
         payload = {
@@ -2262,7 +2790,9 @@ export class WorkforceView {
       else
         command = {
           type: f.kind === 'employee' ? 'employee' : 'save',
-          ...(f.kind === 'employee' ? {} : { kind: f.kind }),
+          ...(f.kind === 'employee'
+            ? {}
+            : { kind: f.kind === 'payment_void' ? 'payment' : f.kind }),
           id: f.id || crypto.randomUUID(),
           expected_revision: f.revision,
           payload,

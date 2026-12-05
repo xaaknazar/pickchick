@@ -1,9 +1,10 @@
 import { ApiError, type Request } from './api.js';
 import { today } from './finance-model.js';
+import type { StaffMeals, StatementLine } from './workforce-pay-model.js';
 export { today, money, minor, csv } from './finance-model.js';
 export type WorkRecord = {
   id: string;
-  kind: 'plan' | 'time' | 'rate' | 'bonus' | 'payroll';
+  kind: 'plan' | 'time' | 'rate' | 'bonus' | 'payroll' | 'pay_scheme' | 'payment' | 'meal_match';
   revision: number;
   payload: Record<string, unknown>;
 };
@@ -52,7 +53,15 @@ export type WorkforceSnapshot = {
     }[];
     total_minor: string;
     issues: { employee_id: string; code: string; record_id: string }[];
+    /** «Ведомость» (cloud 099): accrued, withheld, paid and to pay per person. */
+    statement?: StatementLine[];
+    /** Staff meals of the month (cloud 099), null when this cloud cannot read them. */
+    meals?: StaffMeals | null;
   };
+  /** Cloud 099: pay schemes of positions, payments and meal matches. Absent before 099. */
+  pay_ready?: boolean;
+  /** Cloud 099 and the read of cloud_pos_sales: the «Питание персонала» block. */
+  meals_ready?: boolean;
   events: WorkEvent[];
   /** «Явки с кассы» (cloud 098): this cloud stores cash desk marks. Absent before 098. */
   pos_attendance?: boolean;

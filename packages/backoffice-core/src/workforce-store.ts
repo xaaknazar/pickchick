@@ -14,7 +14,12 @@ import {
   WorkPlan,
   WorkPayroll,
   HourlyRate,
+  PayScheme,
+  WorkPayment,
+  MealMatch,
+  PAY_KINDS,
   calculateWorkforce,
+  type MealSale,
   localWorkDate,
   monthWindow,
   type WorkRecord,
@@ -76,6 +81,63 @@ async function posAttendance(
   };
 }
 
+/**
+ * «Персонал», slice 3 (cloud 099): whether this cloud stores pay schemes, payments and meal
+ * matches (the kind CHECK of 099, found by its name). Before 099 the time sheet is exactly as
+ * before and a command on these kinds answers NOT_READY.
+ */
+async function payReady(db: DatabaseClient) {
+  return (
+    (
+      await db.query<{ ready: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='bo_workforce_records'::regclass
+           AND conname='bo_workforce_records_kind_099_check') AS ready`,
+      )
+    ).rows[0]?.ready === true
+  );
+}
+/** Staff meal sales of a month read at most; more is NOT_READY (never a truncated withholding). */
+export const STAFF_MEALS_LIMIT = 5000;
+/**
+ * The paid staff meal sales of the month of the branch (cloud 073, «Питание персонала» with its
+ * «Кому» text), each with its refunds; null when this cloud has no 099 or the API role cannot read
+ * cloud_pos_sales and cloud_pos_refunds (the posSales receiver or the sales report gives it).
+ */
+async function staffMealSales(
+  db: DatabaseClient,
+  branch: string,
+  month: string,
+  ready: boolean,
+): Promise<MealSale[] | null> {
+  if (!ready) return null;
+  const readable =
+    (
+      await db.query<{ ok: boolean }>(
+        `SELECT CASE WHEN to_regclass('cloud_pos_sales') IS NULL OR to_regclass('cloud_pos_refunds') IS NULL
+           THEN false ELSE has_table_privilege('cloud_pos_sales','SELECT')
+             AND has_table_privilege('cloud_pos_refunds','SELECT') END AS ok`,
+      )
+    ).rows[0]?.ok === true;
+  if (!readable) return null;
+  const next = new Date(month + 'T00:00:00Z');
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const rows = (
+    await db.query<MealSale>(
+      `SELECT s.order_id,s.display_number,s.sold_at,s.business_date::text AS business_date,
+         s.beneficiary,s.total_minor::text AS total_minor,
+         coalesce((SELECT sum(r.amount_minor) FROM cloud_pos_refunds r
+           WHERE r.branch_id=s.branch_id AND r.order_id=s.order_id),0)::text AS refunded_minor
+       FROM cloud_pos_sales s
+       WHERE s.branch_id=$1 AND s.revenue_kind='staff_meal' AND s.state='paid'
+         AND s.business_date >= $2::date AND s.business_date < $3::date
+       ORDER BY s.sold_at,s.order_id LIMIT $4`,
+      [branch, month, next.toISOString().slice(0, 10), STAFF_MEALS_LIMIT + 1],
+    )
+  ).rows;
+  if (rows.length > STAFF_MEALS_LIMIT) return fail('NOT_READY');
+  return rows.map((r) => ({ ...r, sold_at: new Date(r.sold_at).toISOString() }));
+}
+
 /** Disabled until explicitly wired, migrated, provisioned and accepted. */
 export class Workforce {
   constructor(
@@ -129,6 +191,17 @@ export class Workforce {
     if (rows.length > 10000) return fail('NOT_READY'); // Never calculate truncated pay.
     return rows;
   }
+  /** Employee cards of the branch (payload: name, position_code, active, deleted). */
+  private async employees(db: DatabaseClient, branch: string) {
+    const employees = (
+      await db.query<{ id: string; revision: number; payload: Record<string, unknown> }>(
+        "SELECT id,revision,payload FROM bo_records WHERE branch_id=$1 AND kind='employee' ORDER BY payload->>'name',id LIMIT 1001",
+        [branch],
+      )
+    ).rows;
+    if (employees.length > 1000) return fail('NOT_READY');
+    return employees;
+  }
   private async snapshot(db: DatabaseClient, branch: string, month: string) {
     const records = await this.records(db, branch);
     const window = monthWindow(month);
@@ -139,13 +212,7 @@ export class Workforce {
       )
     ).rows;
     if (events.length > 5000) return fail('NOT_READY');
-    const employees = (
-      await db.query(
-        "SELECT id,revision,payload FROM bo_records WHERE branch_id=$1 AND kind='employee' ORDER BY payload->>'name',id LIMIT 1001",
-        [branch],
-      )
-    ).rows;
-    if (employees.length > 1000) return fail('NOT_READY');
+    const employees = await this.employees(db, branch);
     const linked = new Set(
       records
         .filter((r) => r.kind === 'time' && !(r.payload as Record<string, unknown>).deleted)
@@ -159,6 +226,8 @@ export class Workforce {
       return t >= window.start && t < window.end && !linked.has(e.id);
     });
     const pos = await posAttendance(db, branch, window);
+    const pay_ready = await payReady(db);
+    const meals = await staffMealSales(db, branch, month, pay_ready);
     const period = (
       await db.query(
         'SELECT closed,revision,snapshot FROM bo_workforce_periods WHERE branch_id=$1 AND month=$2',
@@ -179,8 +248,11 @@ export class Workforce {
       events,
       unresolved_events: unresolved.length,
       ...pos,
+      /** Cloud 099: pay schemes, payments and meal matches (staff meals only with `meals_ready`). */
+      pay_ready,
+      meals_ready: meals !== null,
       period,
-      calculation: calculateWorkforce(month, records),
+      calculation: calculateWorkforce(month, records, { employees, meals }),
       audit,
       audit_limit: 100,
       source_status: 'manual_import_only' as const,
@@ -224,7 +296,19 @@ export class Workforce {
         (!payload.valid_until || String(payload.valid_until) >= month)
       )
         fail('CONFLICT');
-      if ((kind === 'bonus' || kind === 'payroll') && payload.month === month) fail('CONFLICT');
+      if (
+        kind === 'pay_scheme' &&
+        String(payload.effective_from) <
+          new Date(monthWindow(month).end + 5 * 3600000).toISOString().slice(0, 10)
+      )
+        fail('CONFLICT');
+      if (
+        (kind === 'bonus' || kind === 'payroll' || kind === 'meal_match') &&
+        payload.month === month
+      )
+        fail('CONFLICT');
+      if (kind === 'payment' && String(payload.date).slice(0, 7) === month.slice(0, 7))
+        fail('CONFLICT');
       if (
         kind === 'plan' &&
         (localWorkDate(String(payload.start)).slice(0, 7) === month.slice(0, 7) ||
@@ -272,6 +356,8 @@ export class Workforce {
           'bo:branch:' + branch,
         ]);
         const employee = c.kind === 'employee';
+        if ((PAY_KINDS as readonly string[]).includes(c.kind) && !(await payReady(db)))
+          return fail('NOT_READY');
         const old = (
           await db.query<WorkRecord>(
             employee
@@ -312,7 +398,11 @@ export class Workforce {
           c.payload,
         );
         if (payload.deleted) return fail('INVALID_REQUEST');
-        await this.employee(db, branch, String(payload.employee_id));
+        if ((PAY_KINDS as readonly string[]).includes(c.kind) && !(await payReady(db)))
+          return fail('NOT_READY');
+        // A pay scheme belongs to a position, a meal match may be «не удерживать» (no person).
+        if (typeof payload.employee_id === 'string')
+          await this.employee(db, branch, payload.employee_id);
         const old = (
           await db.query<WorkRecord>(
             'SELECT id,kind,revision,payload FROM bo_workforce_records WHERE branch_id=$1 AND id=$2',
@@ -324,13 +414,36 @@ export class Workforce {
         if (old) {
           const previous = old.payload as Record<string, unknown>;
           if (previous.deleted) return fail('CONFLICT');
-          if (previous.employee_id !== payload.employee_id) fail('CONFLICT');
+          if (c.kind !== 'meal_match' && previous.employee_id !== payload.employee_id)
+            fail('CONFLICT');
+          // A pay scheme keeps its position and date; a meal match its month and text.
+          if (
+            c.kind === 'pay_scheme' &&
+            (previous.position_code !== payload.position_code ||
+              previous.effective_from !== payload.effective_from)
+          )
+            fail('CONFLICT');
+          if (
+            c.kind === 'meal_match' &&
+            (previous.month !== payload.month || previous.beneficiary !== payload.beneficiary)
+          )
+            fail('CONFLICT');
+          // A payment is only voided, with a reason, and stays voided.
+          if (
+            c.kind === 'payment' &&
+            (previous.status !== 'active' ||
+              payload.status !== 'voided' ||
+              digest({ ...previous, status: 'voided', void_reason: payload.void_reason }) !==
+                digest(payload))
+          )
+            fail('CONFLICT');
           // Correction is allowed only in open periods, with revision and audit.
           // Preserve the effective date; a future change is a separate rate.
           if (c.kind === 'rate' && previous.effective_date !== payload.effective_date)
             fail('CONFLICT');
           await this.unlocked(db, branch, previous, c.kind);
         }
+        if (c.kind === 'payment' && !old && payload.status !== 'active') fail('INVALID_REQUEST');
         await this.unlocked(db, branch, payload, c.kind);
         const records = await this.records(db, branch);
         const others = records.filter(
@@ -347,6 +460,35 @@ export class Workforce {
             )
           )
             fail('CONFLICT');
+        }
+        if (c.kind === 'pay_scheme') {
+          const scheme = parse(PayScheme, payload);
+          if (
+            others.some(
+              (r) =>
+                r.kind === 'pay_scheme' &&
+                (r.payload as Record<string, unknown>).position_code === scheme.position_code &&
+                (r.payload as Record<string, unknown>).effective_from === scheme.effective_from,
+            )
+          )
+            fail('CONFLICT');
+        }
+        if (c.kind === 'meal_match') {
+          const match = parse(MealMatch, payload);
+          if (
+            others.some(
+              (r) =>
+                r.kind === 'meal_match' &&
+                (r.payload as Record<string, unknown>).month === match.month &&
+                (r.payload as Record<string, unknown>).beneficiary === match.beneficiary,
+            )
+          )
+            fail('CONFLICT');
+        }
+        if (c.kind === 'payment') {
+          const payment = parse(WorkPayment, payload);
+          if (!old && Date.parse(payment.date + 'T00:00:00+05:00') > Date.now())
+            fail('INVALID_REQUEST');
         }
         if (
           c.kind === 'payroll' &&
@@ -370,10 +512,14 @@ export class Workforce {
         if (c.kind === 'payroll') {
           const payroll = parse(WorkPayroll, payload);
           if (payroll.status === 'approved' && payroll.base_override_minor === null) {
-            const calculation = calculateWorkforce(payroll.month, [
-              ...others,
-              { id: c.id, kind: 'payroll', revision: c.expected_revision + 1, payload },
-            ]);
+            const calculation = calculateWorkforce(
+              payroll.month,
+              [
+                ...others,
+                { id: c.id, kind: 'payroll', revision: c.expected_revision + 1, payload },
+              ],
+              { employees: await this.employees(db, branch) },
+            );
             if (calculation.issues.some((issue) => issue.employee_id === payroll.employee_id))
               fail('NOT_READY');
           }
@@ -477,7 +623,7 @@ export class Workforce {
         before = old ?? null;
         await db.query(
           'INSERT INTO bo_workforce_records(id,branch_id,kind,employee_id,revision,payload) VALUES($1,$2,$3,$4,1,$5) ON CONFLICT(branch_id,id) DO UPDATE SET revision=bo_workforce_records.revision+1,payload=excluded.payload,updated_at=clock_timestamp()',
-          [c.id, branch, c.kind, payload.employee_id, JSON.stringify(payload)],
+          [c.id, branch, c.kind, payload.employee_id ?? null, JSON.stringify(payload)],
         );
         result = { id: c.id, revision: c.expected_revision + 1 };
       } else if (c.type === 'import') {
@@ -535,7 +681,7 @@ export class Workforce {
             status: 'draft',
             base_override_minor: null,
             items: [],
-            note: 'Автоматическая база по подтверждённым часам и ставкам. Требуется проверка.',
+            note: 'Автоматическая база по подтверждённому табелю, ставкам и схемам должностей. Требуется проверка.',
           };
           await db.query(
             'INSERT INTO bo_workforce_records(id,branch_id,kind,employee_id,revision,payload) VALUES($1,$2,$3,$4,1,$5)',
@@ -543,7 +689,18 @@ export class Workforce {
           );
           created.push(id);
         }
-        result = { month: c.month, created };
+        // The statement (cloud 099) as it stood: accrued, withheld, paid and to pay per person.
+        result = {
+          month: c.month,
+          created,
+          statement: snap.calculation.statement.map((l) => ({
+            employee_id: l.employee_id,
+            accrued_minor: l.accrued_minor,
+            withheld_minor: l.withheld_minor,
+            paid_minor: l.paid_minor,
+            to_pay_minor: l.to_pay_minor,
+          })),
+        };
       } else {
         const snap = await this.snapshot(db, branch, c.month);
         if (snap.period.revision !== c.expected_revision || snap.period.closed === c.closed)

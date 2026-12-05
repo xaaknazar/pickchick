@@ -595,6 +595,8 @@ const assets = new Map([
     'expenses-model',
     'workforce',
     'workforce-model',
+    // «Персонал», срез 3 (cloud 099, used only while the time sheet says pay_ready).
+    'workforce-pay-model',
     'finance-report',
     'finance-charts',
     'sales-report',
