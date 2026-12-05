@@ -614,6 +614,8 @@ const assets = new Map([
     'manager-shift',
     'manager-shift-model',
     'staff-positions-model',
+    // «Сотрудники и ПИН из кабинета» (cloud 097, shown only with capabilities.staff_roster).
+    'staff-pins-model',
     // Lane bo-ui step 7 «Скидки» (shown only with capabilities.discounts).
     'discounts',
     'discounts-model',
