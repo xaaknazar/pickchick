@@ -212,6 +212,13 @@ export async function zReport(c, z) {
     fiscal: z.fiscal ?? { pending: 0, recorded: 0, not_required: 0 },
     orders: z.orders ?? { count: 0, voided_count: 0 },
     report_at: z.closed.toISOString(),
+    // Edge 033 («Итоговое изъятие»): the two optional keys come last, only when given.
+    ...(z.withdrawal === undefined
+      ? {}
+      : {
+          final_withdrawal_minor: z.withdrawal,
+          closing_balance_minor: (BigInt(z.counted) - BigInt(z.withdrawal)).toString(),
+        }),
   };
   await c.cloud.pool.query(
     `INSERT INTO cloud_pos_shift_reports(shift_id,branch_id,device_id,terminal_id,opened_at,closed_at,report,

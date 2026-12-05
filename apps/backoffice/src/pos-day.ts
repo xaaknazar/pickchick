@@ -1,5 +1,7 @@
 import { element as el, button, field, select } from './dom.js';
 import { ApiError } from './api.js';
+import type { CashShiftsView } from './cash-shifts.js';
+import { CASH_SHIFTS_TAB } from './cash-shifts-model.js';
 import {
   CONFIRMATION_LABELS,
   FISCAL_KIND_LABELS,
@@ -315,7 +317,12 @@ export function receiptDetails(
 export class PosDayView {
   private date = almatyDay();
   private terminal = '';
-  private tab: 'shifts' | 'receipts' | 'webkassa' = 'shifts';
+  private tab: 'shifts' | 'receipts' | 'webkassa' | 'cash-shifts' = 'shifts';
+  /**
+   * «Кассовые смены» (stage 4, owner 04.12.2026, as iiko «Активные смены»): set by
+   * OperationsView; its own period, desks and acceptance (cash-shifts.ts), not the day above.
+   */
+  cashShifts: CashShiftsView | null = null;
   private result: PosDay | null = null;
   private key = '';
   private error = '';
@@ -336,8 +343,36 @@ export class PosDayView {
     root.dataset.testid = 'pos-day';
     this.root = root;
     this.draw();
-    if (this.key !== this.want() && !this.busy) void this.fetch();
+    if (!this.cashTab() && this.key !== this.want() && !this.busy) void this.fetch();
     return root;
+  }
+  private cashTab() {
+    return this.tab === 'cash-shifts' && this.cashShifts !== null;
+  }
+  /** The tabs of «Касса»: the three of the day and «Кассовые смены» of a period. */
+  private tabs() {
+    const tabs = el('nav', 'pos-day-tabs');
+    tabs.setAttribute('aria-label', 'Разделы кассы');
+    for (const [key, name] of [
+      ['shifts', 'Смены и Z'],
+      ['receipts', 'Чеки'],
+      ['webkassa', 'Webkassa'],
+      ...(this.cashShifts ? ([['cash-shifts', CASH_SHIFTS_TAB]] as const) : []),
+    ] as const) {
+      const b = button(
+        name,
+        () => {
+          this.tab = key;
+          this.draw();
+          if (!this.cashTab() && this.key !== this.want() && !this.busy) void this.fetch();
+        },
+        'button' + (this.tab === key ? ' selected' : ''),
+        'pos-day-tab-' + key,
+      );
+      b.setAttribute('aria-pressed', String(this.tab === key));
+      tabs.append(b);
+    }
+    return tabs;
   }
   private want() {
     return `${this.branch}|${this.date}|${this.terminal}`;
@@ -373,6 +408,10 @@ export class PosDayView {
     const root = this.root;
     if (!root) return;
     root.replaceChildren();
+    if (this.cashTab() && this.cashShifts) {
+      root.append(this.tabs(), this.cashShifts.render());
+      return;
+    }
     const r = this.result;
     const controls = el('div', 'pos-day-controls');
     const date = field(
@@ -422,6 +461,8 @@ export class PosDayView {
           'pos-day-state',
         ),
       );
+      // «Кассовые смены» do not wait for the day.
+      if (this.cashShifts) root.append(this.tabs());
       return;
     }
     if (this.error) root.append(el('p', 'op-note', 'Ниже - последние полученные данные.'));
@@ -438,26 +479,7 @@ export class PosDayView {
         `${dayLabel(r.date)} · ${r.terminal_id ? terminalLabel(r, r.terminal_id) : 'все кассы'}`,
       ),
     );
-    const tabs = el('nav', 'pos-day-tabs');
-    tabs.setAttribute('aria-label', 'Разделы кассы');
-    for (const [key, name] of [
-      ['shifts', 'Смены и Z'],
-      ['receipts', 'Чеки'],
-      ['webkassa', 'Webkassa'],
-    ] as const) {
-      const b = button(
-        name,
-        () => {
-          this.tab = key;
-          this.draw();
-        },
-        'button' + (this.tab === key ? ' selected' : ''),
-        'pos-day-tab-' + key,
-      );
-      b.setAttribute('aria-pressed', String(this.tab === key));
-      tabs.append(b);
-    }
-    root.append(tabs);
+    root.append(this.tabs());
     const body = el('div', 'pos-day-body');
     if (this.tab === 'shifts') this.shifts(body, r);
     else if (this.tab === 'receipts') this.receipts(body, r);
@@ -1012,7 +1034,7 @@ export class PosHomeView {
         'p',
         'muted',
         this.sales
-          ? 'Все каналы: касса, Яндекс Еда, Glovo, приложение и киоск. День по времени Алматы.'
+          ? 'Все каналы: касса, Яндекс Еда, Glovo, Wolt, приложение и киоск. День по времени Алматы.'
           : 'Только касса: отчёт продаж по всем каналам на сервере выключен.',
       ),
     );

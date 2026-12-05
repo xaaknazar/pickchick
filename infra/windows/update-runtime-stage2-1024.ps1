@@ -160,10 +160,10 @@ function Wait-Stage2Backup([DateTime]$Since) {
 }
 
 $script:stage2Pins=@{
- 'menu-sync-worker-grants.mjs'='5adfc476aa0a6c20d5a24a090e84a42db8495ff68d3137c133f902dcb06fd412'
+ 'menu-sync-worker-grants.mjs'='c935427e6466c7a7fba4118eba07d626e232c88d1a228db271e8421993f5ed9f'
  'register-settings-grants.mjs'='cc0c937643b93f8a6c213401b3a2cd2cacf249c7c1b912e6784acee5a71cde1c'
- 'native-edge-backup-ledger.json'='29f5b97e5f9fe0004398cf2b95346b389e64745d902a75900c6013ffa5d1ec07'
- 'install-edge-backup.ps1'='f8fff4af58c534b8dc6ac06e480558f7dbb07b6b7768c2273629678b001e2c65'
+ 'native-edge-backup-ledger.json'='433a18649ee8b33f177e3947ddc6583bd7662f0096755c14a27143f5ae477e7e'
+ 'install-edge-backup.ps1'='a47244aa8f00d0ec3e6e7d6a7184bb456e61f11a97b4c5bc6f6214b6652a5bde'
  'station-plan-upgrade-db.mjs'='817cf7d71c7fdca7d311a5d31fb139826ee67ce2d9eff12686754235bf5e607c'
  'cloud-link-grant.mjs'='5b3038025cbf15d5e052aa72c56b77d6f6c08f15f6026609df1a066df0dcc108'
 }

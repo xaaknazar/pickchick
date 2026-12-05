@@ -62,6 +62,7 @@ import {
   supplyRequestsView,
 } from './supply-model.js';
 import { staffPositions } from './staff-positions-model.js';
+import { STAFF_PIN_PERMISSION, staffRosterStatus } from './staff-pins-model.js';
 import { AssignmentPage } from './assignment.js';
 import { ASSIGNMENT_SECTION, assignmentRangeView } from './assignment-model.js';
 import { FinanceModel } from './finance-model.js';
@@ -265,6 +266,24 @@ workforceView.positions = () => ({
     }
   },
 });
+// «Сотрудники и ПИН из кабинета» (stage 5, 05.12.2026): «ПИН для кассы» in the employee card and
+// «Состав кассы» on the «Сотрудники» tab, only with capabilities.staff_roster. A PIN command is
+// sent once and never kept in the session storage (executeSecret).
+workforceView.pins = () => ({
+  available:
+    ((operations.data?.capabilities ?? {}) as Record<string, unknown>)['staff_roster'] === true,
+  may: operations.data !== null && permitted(operations.data, STAFF_PIN_PERMISSION),
+  rights: rightsText(operations.data, STAFF_PIN_PERMISSION),
+  status: async () => staffRosterStatus(await operations.staffRosterStatus(), operations.branch),
+  send: async (command, reason) => {
+    try {
+      if (await operations.executeSecret(command, reason)) return null;
+      return message(operations.error);
+    } catch (e) {
+      return message(e);
+    }
+  },
+});
 // Lane bo-ui step 6 «Смена менеджера» on the «Смены» page, only with capabilities.manager_shifts.
 const managerShift = new ManagerShiftView({
   load: (date) => operations.managerShifts(date),
@@ -313,6 +332,12 @@ const registerPage = new RegisterSettingsPage({
 });
 const discountPage = new DiscountsPage({
   load: (id) => operations.discounts(id),
+  // «Скидки на кассе» (04.12): the «На кассе» lines from the register settings read.
+  tillAvailable: () => registerSettingsAvailable(operations.data),
+  till: async () => {
+    const out = await operations.opsView('nomenclature', registerSettingsQuery());
+    return registerSettingsView(out.value, out.branch);
+  },
   execute: async (command, reason) => {
     try {
       if (await operations.execute(command, reason)) return null;

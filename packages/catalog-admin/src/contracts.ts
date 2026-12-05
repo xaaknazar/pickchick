@@ -73,7 +73,7 @@ export const CatalogModifierSchema = z.strictObject({
  * CATALOG_AGGREGATOR_PRICES_ENABLED, delivered only to the cashier edge as
  * MenuItem.aggregator_prices_minor, and never to a storefront (stripStorefrontPayload).
  */
-export const CATALOG_AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo'] as const;
+export const CATALOG_AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo', 'wolt'] as const;
 export type CatalogAggregatorChannel = (typeof CATALOG_AGGREGATOR_CHANNELS)[number];
 export const isCatalogAggregatorChannel = (channel: string): channel is CatalogAggregatorChannel =>
   CATALOG_AGGREGATOR_CHANNELS.some((value) => value === channel);
@@ -91,6 +91,8 @@ export const CatalogProductSchema = z.strictObject({
       kiosk: Minor.optional(),
       yandex_eda: Minor.optional(),
       glovo: Minor.optional(),
+      // Wolt (docs/operations/backoffice-wolt.md): published like glovo, cashier edge 034 only.
+      wolt: Minor.optional(),
     })
     .optional(),
   image_asset_key: z.string().refine((v) => CATALOG_ASSET_KEYS.some((key) => key === v)),
@@ -213,7 +215,7 @@ export function catalogHasChannelPrices(payload: CatalogPayload): boolean {
 export interface CatalogPublishableOptions {
   /** Mobile overrides publish (the mobile storefront branch that is not the edge publication). */
   mobile?: boolean;
-  /** CATALOG_AGGREGATOR_PRICES_ENABLED on the edge publication branch: yandex_eda/glovo publish. */
+  /** CATALOG_AGGREGATOR_PRICES_ENABLED on the edge publication branch: yandex_eda/glovo/wolt publish. */
   aggregatorPrices?: boolean;
 }
 /**
@@ -257,7 +259,7 @@ export function stripStorefrontPayload(payload: CatalogPayload): CatalogPayload 
 }
 const hasAggregatorChannelPrices = (product: CatalogProduct) =>
   Object.keys(product.channel_prices_minor ?? {}).some(isCatalogAggregatorChannel);
-/** The product without its yandex_eda/glovo channel prices; the same object when it has none. */
+/** The product without its yandex_eda/glovo/wolt channel prices; the same object when it has none. */
 function withoutAggregatorChannelPrices(product: CatalogProduct): CatalogProduct {
   if (!hasAggregatorChannelPrices(product)) return product;
   const copy: Partial<CatalogProduct> = { ...product };

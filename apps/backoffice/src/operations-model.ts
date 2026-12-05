@@ -2,6 +2,12 @@ import { ApiError, type Request } from './api.js';
 import { salesReport, type SalesReport } from './sales-report-model.js';
 import type { KitchenSpeed } from './sales-report.js';
 import { posDay, type PosDay } from './pos-day-model.js';
+import {
+  cashShiftsQuery,
+  cashShiftsView,
+  type CashShiftsQuery,
+  type CashShiftsView,
+} from './cash-shifts-model.js';
 import { ordersSearch, ordersView, type OrdersParams, type OrdersView } from './orders-model.js';
 import {
   consumptionView,
@@ -153,6 +159,13 @@ export function commandPermission(command: Data): string {
     // «Справочники кассы» (stage 4, 04.12.2026): the whole set as a new version for the cash desk.
     case 'register_settings_publish':
       return 'register.settings';
+    // «Кассовые смены» (stage 4, 04.12.2026, cloud 095): accept a closed cash shift.
+    case 'cash_shift_accept':
+      return 'cash_shifts.accept';
+    // «ПИН для кассы» (stage 5, 05.12.2026, cloud 097): set, change or clear a POS PIN.
+    case 'staff_pin_set':
+    case 'staff_pin_clear':
+      return 'staff.pin';
     case 'revoke_device':
       return 'devices.write';
     case 'cancel_order':
@@ -326,6 +339,9 @@ export const RIGHTS_TEXT: Record<string, string> = {
     'Документ с датой до сегодняшнего дня создаёт и меняет только управляющий.',
   'register.settings':
     'Справочники кассы меняет управляющий точки. Для вашей роли они только для просмотра.',
+  'cash_shifts.accept':
+    'Принять кассовую смену может управляющий точки или старший смены с этим правом.',
+  'staff.pin': 'ПИН для кассы задаёт и сбрасывает только управляющий точки.',
 };
 /**
  * Why a button is not available to this person, in words (audit F03, F09), or null when the
@@ -554,6 +570,50 @@ export class OperationsModel {
     this.pending = pending;
     return this.recover();
   }
+  /**
+   * «ПИН для кассы» (cloud 097): a command that carries a PIN is sent once and never written to
+   * the session storage of the recovery (execute keeps the exact request there before the first
+   * byte). A lost answer is not repeated: the person sets the PIN again, with a new request id.
+   */
+  async executeSecret(command: Data, reason: string) {
+    if (this.busy || this.pending) throw new ApiError('PENDING');
+    if (!permitted(this.data, commandPermission(command))) throw new ApiError('FORBIDDEN');
+    const generation = this.generation;
+    const branch = this.branch;
+    this.busy = true;
+    this.error = null;
+    this.lastResult = null;
+    this.changed();
+    let success = false;
+    try {
+      const answer = await this.api(`branches/${branch}/commands`, {
+        method: 'POST',
+        body: { request_id: crypto.randomUUID(), reason, command },
+      });
+      if (generation !== this.generation) return false;
+      this.lastResult = answer ?? null;
+      success = true;
+    } catch (e) {
+      if (generation !== this.generation) return false;
+      this.error = e;
+      if (e instanceof ApiError && [401, 403].includes(e.status)) this.data = null;
+    } finally {
+      if (generation === this.generation) {
+        this.busy = false;
+        this.changed();
+      }
+    }
+    if (success) await this.load(this.actor, this.branch);
+    return success;
+  }
+  /** «Состав кассы» (GET .../ops/staff-roster?delivery=status, cloud 097): every role. */
+  async staffRosterStatus(): Promise<unknown> {
+    const generation = this.generation;
+    const branch = this.branch;
+    const value = await this.api(`branches/${branch}/ops/staff-roster?delivery=status`);
+    if (generation !== this.generation) throw new ApiError('FORBIDDEN');
+    return value;
+  }
   async recover() {
     if (!this.pending || this.busy) return false;
     const p = this.pending;
@@ -621,6 +681,22 @@ export class OperationsModel {
     const value = await this.api(`branches/${branch}/ops/pos-day?${query.toString()}`);
     if (generation !== this.generation) throw new ApiError('FORBIDDEN');
     return posDay(value, branch);
+  }
+  /**
+   * «Кассовые смены» of «Касса» (GET .../ops/cash-shifts, cloud 095): the shifts of a period by
+   * cash desk, optionally one desk and only the accepted ones.
+   */
+  async cashShifts(q: CashShiftsQuery): Promise<CashShiftsView> {
+    const generation = this.generation;
+    const branch = this.branch;
+    const query = new URLSearchParams(cashShiftsQuery(q));
+    const value = await this.api(`branches/${branch}/ops/cash-shifts?${query.toString()}`);
+    if (generation !== this.generation) throw new ApiError('FORBIDDEN');
+    try {
+      return cashShiftsView(value, branch);
+    } catch {
+      throw new ApiError('INVALID_RESPONSE');
+    }
   }
   /**
    * GET branches/:id of one Almaty day, not kept as the shown snapshot (audit F13: «Оплаты и
@@ -1264,6 +1340,7 @@ export function stationPlanSummary(status: StationPlanStatus): StationPlanSummar
 export const STOP_AGGREGATORS = [
   ['yandex_eda', 'Яндекс Еда'],
   ['glovo', 'Glovo'],
+  ['wolt', 'Wolt'],
 ] as const;
 export type StopAggregator = (typeof STOP_AGGREGATORS)[number][0];
 export type AggregatorStopReminder = {
@@ -1272,9 +1349,9 @@ export type AggregatorStopReminder = {
   aggregators: StopAggregator[];
 };
 /**
- * Stopped positions that are also sold on an aggregator (the product has its Yandex Eda / Glovo
- * price in the published catalog). The PickChick stop already blocks such an order on the cashier,
- * but the aggregator's own app keeps selling the dish until the manager stops it in its cabinet.
+ * Stopped positions that are also sold on an aggregator (the product has its Yandex Eda / Glovo /
+ * Wolt price in the published catalog). The PickChick stop already blocks such an order on the
+ * cashier, but the aggregator's own app keeps selling the dish until the manager stops it in its cabinet.
  * An option stop is listed under its product's aggregators. Pure; the order of the stop list stays.
  */
 export function aggregatorStopReminders(

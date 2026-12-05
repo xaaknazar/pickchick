@@ -1,4 +1,5 @@
 import {
+  POS_PAYMENT_METHOD_POLICY,
   PosPaymentMethodSchema,
   PosShiftReportSchema,
   SalesChannelSchema,
@@ -12,6 +13,29 @@ import type { StaffAuth } from './staff.js';
 import { lockBranch } from './commands.js';
 import { posSalesInstalled } from './approvals.js';
 import { OrderError } from './errors.js';
+
+/**
+ * @internal The methods and channels of the branch in contract order: every method with its
+ * pos_payment_methods row (026 seeds eight, 034 adds aggregator_wolt) and every channel one of
+ * those methods pays. Before 034 exactly the eight methods and hall, yandex_eda, glovo.
+ */
+export async function branchReportRows(client: DatabaseClient, branchId: string) {
+  const present = new Set(
+    (
+      await client.query<{ code: string }>(
+        'SELECT code FROM pos_payment_methods WHERE branch_id=$1',
+        [branchId],
+      )
+    ).rows.map((row) => row.code),
+  );
+  const methods = PosPaymentMethodSchema.options.filter((code) => present.has(code));
+  return {
+    methods,
+    channels: SalesChannelSchema.options.filter((channel) =>
+      methods.some((method) => POS_PAYMENT_METHOD_POLICY[method].channels.includes(channel)),
+    ),
+  };
+}
 
 /** @internal Cash of a sales shift (schema026 pos_shift_cash): sales net of change, refunds paid out. */
 export async function shiftCash(client: DatabaseClient, shiftId: string) {
@@ -44,10 +68,13 @@ export async function pendingShiftReceipts(
 /**
  * @internal ShiftReport of a sales shift (contracts 5.1), computed now. Per method: the tenders of
  * the shift's sales (`sales_minor`, `count` = payments) and the refund parts paid at this shift
- * (`refunds_minor`), all eight methods in contract order; per channel: the shift's sales, voided
+ * (`refunds_minor`), every method of the branch in contract order; per channel: the shift's sales, voided
  * ones included (their void is a refund of the shift that made it); receipts of the shift's sales
  * and refunds by state. expected = opening + in - out + cash_sales - cash_refunds;
- * terminal_discrepancy = terminal_reported - (kaspi_terminal sales - refunds).
+ * terminal_discrepancy = terminal_reported - (kaspi_terminal sales - refunds). A closed shift with
+ * a final withdrawal (schema033) adds final_withdrawal_minor and closing_balance_minor last.
+ * Wolt (schema034): aggregator_wolt and its channel are listed only where the method row exists,
+ * so a report of an edge before 034 keeps exactly the eight methods and three channels.
  */
 export async function buildShiftReport(
   client: DatabaseClient,
@@ -59,8 +86,9 @@ export async function buildShiftReport(
   const shift = (
     await client.query(
       `SELECT id,terminal_id,state,opened_at,closed_at,opening_cash_minor::text AS opening_cash_minor,
-       counted_cash_minor::text AS counted_cash_minor,discrepancy_minor::text AS discrepancy_minor
-       FROM local_cash_shifts WHERE id=$1 AND branch_id=$2`,
+       counted_cash_minor::text AS counted_cash_minor,discrepancy_minor::text AS discrepancy_minor,
+       to_jsonb(s)->>'final_withdrawal_minor' AS final_withdrawal_minor
+       FROM local_cash_shifts s WHERE id=$1 AND branch_id=$2`,
       [shiftId, branchId],
     )
   ).rows[0];
@@ -124,6 +152,7 @@ export async function buildShiftReport(
   ).rows[0]!;
   const time = (await client.query<{ time: Date }>('SELECT clock_timestamp() AS time')).rows[0]!
     .time;
+  const { methods, channels: offered } = await branchReportRows(client, branchId);
   const expected =
     BigInt(shift.opening_cash_minor) +
     BigInt(movements.cash_in) -
@@ -148,13 +177,13 @@ export async function buildShiftReport(
     expected_cash_minor: expected.toString(),
     counted_cash_minor: shift.counted_cash_minor,
     discrepancy_minor: shift.discrepancy_minor,
-    methods: PosPaymentMethodSchema.options.map((method) => ({
+    methods: methods.map((method) => ({
       method,
       sales_minor: sales.get(method)?.sales_minor ?? '0',
       refunds_minor: refunds.get(method) ?? '0',
       count: sales.get(method)?.count ?? 0,
     })),
-    channels: SalesChannelSchema.options.map((channel) => ({
+    channels: offered.map((channel) => ({
       sales_channel: channel,
       total_minor: channels.get(channel)?.total_minor ?? '0',
       count: channels.get(channel)?.count ?? 0,
@@ -169,6 +198,16 @@ export async function buildShiftReport(
     },
     orders,
     report_at: time.toISOString(),
+    // Schema033 «Итоговое изъятие» (read through to_jsonb, so also before 033): only a closed
+    // shift with a withdrawal has the two keys; every other report is exactly as before.
+    ...(shift.final_withdrawal_minor === null || shift.counted_cash_minor === null
+      ? {}
+      : {
+          final_withdrawal_minor: shift.final_withdrawal_minor,
+          closing_balance_minor: (
+            BigInt(shift.counted_cash_minor) - BigInt(shift.final_withdrawal_minor)
+          ).toString(),
+        }),
   });
 }
 

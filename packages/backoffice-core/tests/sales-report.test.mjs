@@ -63,32 +63,37 @@ const is = (code, reason) => (error) =>
 
 // ------------------------------------------------------------------------------ pure ----
 
-test('report enums: the eight cashier methods verbatim, the owner order, six channels', () => {
+test('report enums: the nine cashier methods verbatim (Wolt, cloud 096), the owner order, seven channels', () => {
   assert.deepEqual([...POS_PAYMENT_METHODS], contracts.PosPaymentMethodSchema.options);
   assert.deepEqual([...SALES_REPORT_METHODS].sort(), [...POS_PAYMENT_METHODS].sort());
-  assert.equal(SALES_REPORT_METHODS.length, 8);
+  assert.equal(SALES_REPORT_METHODS.length, 9);
   assert.deepEqual([...NO_REVENUE_METHODS], ['staff_meal', 'marketing']);
   assert.deepEqual(
     [...SALES_REPORT_CHANNELS],
-    ['hall_dine_in', 'hall_takeaway', 'yandex_eda', 'glovo', 'mobile', 'kiosk'],
+    ['hall_dine_in', 'hall_takeaway', 'yandex_eda', 'glovo', 'wolt', 'mobile', 'kiosk'],
   );
   assert.deepEqual(
-    SALES_REPORT_CHANNELS.slice(2, 4),
+    SALES_REPORT_CHANNELS.slice(2, 5),
     contracts.AggregatorChannelSchema.options,
     'aggregator channels keep their sales_channel code',
   );
 });
 
-test('cloud073 CHECK lists accept every method the report shows', async () => {
+test('cloud073 CHECK lists accept every method the report shows (Wolt with cloud 096)', async () => {
   const ddl = await readFile(join(MIGRATIONS, '073_cloud_pos_sales_sync.sql'), 'utf8');
+  const wolt = await readFile(join(MIGRATIONS, '096_cloud_wolt_channel.sql'), 'utf8');
+  const codes = (list) => list.split(',').map((v) => v.trim().replace(/^'|'$/g, ''));
   for (const table of ['cloud_pos_tenders', 'cloud_pos_refund_tenders']) {
     const block = ddl.slice(ddl.indexOf(`CREATE TABLE ${table}`));
     const list = /method text NOT NULL CHECK\(method IN \(([^)]*)\)\)/.exec(block)[1];
     assert.deepEqual(
-      list.split(',').map((v) => v.trim().replace(/^'|'$/g, '')),
-      [...POS_PAYMENT_METHODS],
+      codes(list),
+      POS_PAYMENT_METHODS.filter((m) => m !== 'aggregator_wolt'),
       table,
     );
+    const widened = wolt.slice(wolt.indexOf(`ALTER TABLE ${table} ADD CONSTRAINT`));
+    const list096 = /CHECK\(method IN \(([^)]*)\)\)/.exec(widened)[1];
+    assert.deepEqual(codes(list096).sort(), [...POS_PAYMENT_METHODS].sort(), `${table} 096`);
   }
 });
 
@@ -159,7 +164,9 @@ test('one day: channels, all eight methods, voids, refunds with approver, no rev
     assert.equal(r.period_end, '2026-11-19T19:00:00.000Z');
     assert.equal(r.coverage.pos, true);
     assert.equal(r.coverage.cloud, true);
-    assert.equal(r.coverage.discounts, false);
+    // «Скидки на кассе» (cloud 094): the discounts of the sales are readable; none were given.
+    assert.equal(r.coverage.discounts, true);
+    assert.deepEqual(r.discounts, []);
     assert.ok(r.coverage.pos_received_at);
     assert.deepEqual(
       r.channels.map((v) => [
@@ -178,6 +185,7 @@ test('one day: channels, all eight methods, voids, refunds with approver, no rev
         ['hall_takeaway', 'pos', 2, 0, '430000', '0', '50000', '380000', '215000'],
         ['yandex_eda', 'pos', 1, 0, '400000', '0', '0', '400000', '400000'],
         ['glovo', 'pos', 0, 1, '200000', '200000', '0', '0', '0'],
+        ['wolt', 'pos', 0, 0, '0', '0', '0', '0', '0'],
         ['mobile', 'cloud', 1, 0, '330000', '0', '30000', '300000', '330000'],
         ['kiosk', 'cloud', 1, 0, '210000', '0', '0', '210000', '210000'],
       ],
@@ -211,6 +219,7 @@ test('one day: channels, all eight methods, voids, refunds with approver, no rev
         ['kaspi_manual', 'pos', true, 1, '120000', '0', '0', '120000'],
         ['aggregator_yandex_eda', 'pos', true, 1, '400000', '0', '0', '400000'],
         ['aggregator_glovo', 'pos', true, 1, '200000', '200000', '0', '0'],
+        ['aggregator_wolt', 'pos', true, 0, '0', '0', '0', '0'],
         ['chocofood', 'pos', true, 1, '180000', '0', '0', '180000'],
         ['staff_meal', 'pos', false, 1, '90000', '0', '0', '90000'],
         ['marketing', 'pos', false, 1, '60000', '0', '0', '60000'],
@@ -654,8 +663,8 @@ test('new runtime on a cloud schema without 073: cloud channels only, then 073 a
         });
         assert.equal(after.coverage.pos, true);
         assert.equal(after.coverage.pos_received_at, null);
-        assert.equal(after.channels.length, 6);
-        assert.equal(after.methods.length, 9);
+        assert.equal(after.channels.length, 7);
+        assert.equal(after.methods.length, 10);
         assert.equal(after.totals.revenue_minor, '210000');
       },
       { cloudMigrationDirectory: directory },
@@ -699,6 +708,7 @@ test('end to end: the pinned cashier vectors through the posSales receiver agree
         ['hall_takeaway', 2, 0, '570050', '0', '100000', '470050'],
         ['yandex_eda', 1, 0, '510000', '0', '0', '510000'],
         ['glovo', 1, 0, '275000', '0', '0', '275000'],
+        ['wolt', 0, 0, '0', '0', '0', '0'],
       ],
     );
     assert.equal(r.totals.revenue_minor, '1454050');

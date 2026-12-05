@@ -129,7 +129,16 @@ test('sale invariants of contracts 2.2 and section 00 reject each broken rule', 
     ['sale_marketing', (p) => (p.reason = null), 'revenue_kind'],
     ['sale_marketing', (p) => (p.revenue_kind = 'revenue'), 'revenue_kind'],
     ['sale_cash_with_change', (p, e) => (e.branch_id = p.order_id), 'quote'],
-    ['sale_cash_with_change', (p) => (p.quote.total_minor = '350001'), 'quote'],
+    // A quote whose own total is wrong fails QuoteSchema itself (subtotal - discount = total,
+    // «Скидки на кассе»); the sale total must still equal the quote total.
+    ['sale_cash_with_change', (p) => (p.total_minor = '350001'), 'quote'],
+    // QuoteSchema itself (caa2b923) refuses subtotal - discount != total; a quote that is
+    // consistent but not the sale's total is the sale's violation.
+    [
+      'sale_cash_with_change',
+      (p) => (p.quote.total_minor = p.quote.subtotal_minor = '350001'),
+      'quote',
+    ],
     ['sale_cash_with_change', (p) => (p.quote.lines[0].quantity = 2), 'quote'],
   ];
   for (const [name, change, expected] of cases) {
@@ -159,6 +168,24 @@ test('refund, fiscal and Z report invariants; schema rejects unknown keys and ba
     ['shift_report_z', (p) => (p.report.terminal_discrepancy_minor = null), 'terminal'],
     ['shift_report_z', (p) => (p.report.kind = 'x'), 'identity'],
     ['shift_report_z', (p) => (p.report.shift_id = p.terminal_id), 'identity'],
+    // «Итоговое изъятие» (edge 033): both keys or neither, withdrawal <= counted, the rest stays.
+    ['shift_report_z', (p) => (p.report.final_withdrawal_minor = '815000'), 'cash'],
+    ['shift_report_z', (p) => (p.report.closing_balance_minor = '0'), 'cash'],
+    [
+      'shift_report_z',
+      (p) =>
+        Object.assign(p.report, { final_withdrawal_minor: '815001', closing_balance_minor: '0' }),
+      'cash',
+    ],
+    [
+      'shift_report_z',
+      (p) =>
+        Object.assign(p.report, {
+          final_withdrawal_minor: '800000',
+          closing_balance_minor: '15001',
+        }),
+      'cash',
+    ],
   ];
   for (const [name, change, expected] of cases) {
     const event = mutate(name, change);
@@ -246,4 +273,71 @@ test('batch: probe, order, one branch, size budget; result shape with prefix rej
       .success,
     false,
   );
+});
+
+test('a Z with the final withdrawal (edge 033) is accepted beside the Z without it', () => {
+  const plain = vectors.shift_report_z.event;
+  assert.equal(plain.payload.report.counted_cash_minor, '815000');
+  assert.equal('final_withdrawal_minor' in plain.payload.report, false);
+  assert.deepEqual(parsePosSaleEvent(plain), plain);
+  for (const [withdrawal, closing] of [
+    ['815000', '0'],
+    ['800050', '14950'],
+    ['0', '815000'],
+  ]) {
+    const event = mutate('shift_report_z', (p) =>
+      Object.assign(p.report, {
+        final_withdrawal_minor: withdrawal,
+        closing_balance_minor: closing,
+      }),
+    );
+    assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(event)), null, withdrawal);
+    const parsed = parsePosSaleEvent(event);
+    assert.deepEqual(parsed, event);
+    // The two keys come last, after every key of the Z without them.
+    assert.deepEqual(Object.keys(parsed.payload.report), [
+      ...Object.keys(plain.payload.report),
+      'final_withdrawal_minor',
+      'closing_balance_minor',
+    ]);
+  }
+  for (const bad of ['-1', '01', '1.5'])
+    assert.throws(
+      () =>
+        parsePosSaleEvent(
+          mutate('shift_report_z', (p) =>
+            Object.assign(p.report, { final_withdrawal_minor: bad, closing_balance_minor: '0' }),
+          ),
+        ),
+      { code: 'INVALID_REQUEST' },
+    );
+});
+
+// «Wolt на кассе» (contracts d536cc6b; docs/operations/backoffice-wolt.md): a Wolt sale is the
+// Glovo vector with the channel wolt and aggregator_wolt; the 14 pinned vectors stay as they are.
+const woltSale = (change = () => {}) =>
+  mutate('sale_glovo', (p, e) => {
+    p.sales_channel = 'wolt';
+    p.quote.sales_channel = 'wolt';
+    p.tenders[0].method = 'aggregator_wolt';
+    p.external_order_ref = 'WO-SYN-0001';
+    change(p, e);
+  });
+
+test('a Wolt sale follows the Glovo rules: own channel, own method, numbered takeaway', () => {
+  const event = woltSale();
+  assert.deepEqual(parsePosSaleEvent(event), event);
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(event)), null);
+  for (const [change, expected] of [
+    [(p) => (p.tenders[0].method = 'aggregator_glovo'), 'tender_method'],
+    [(p) => (p.external_order_ref = null), 'external_order_ref'],
+    [(p) => (p.quote.sales_channel = 'glovo'), 'quote'],
+  ]) {
+    const broken = woltSale(change);
+    assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(broken)), expected, `${change}`);
+    assert.throws(() => parsePosSaleEvent(broken), { code: 'INVALID_REQUEST' });
+  }
+  // aggregator_wolt pays nothing but Wolt.
+  const glovo = mutate('sale_glovo', (p) => (p.tenders[0].method = 'aggregator_wolt'));
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(glovo)), 'tender_method');
 });

@@ -136,12 +136,13 @@ try {
  [IO.File]::WriteAllText((Join-Path $dir 'head-ledger.ps1'),(($ledgerFunctions|ForEach-Object {$_.Extent.Text}) -join "`n"))
  . (Join-Path $dir 'head-ledger.ps1')
  $rows=[Text.Encoding]::UTF8.GetString($ledgerBytes)|ConvertFrom-Json
- Check (@($rows).Count -eq 31) 'The reviewed ledger has 31 rows (028, the Kaspi 029, the pairing 030 and the register settings 031 rows)'
+ Check (@($rows).Count -eq 35) 'The reviewed ledger has 35 rows (028, the Kaspi 029, the pairing 030, the register settings 031, the POS discounts 032, the final withdrawal 033, the Wolt 034 and the staff roster 035 rows)'
  function Copy-LedgerRows($Rows){return @($Rows|ForEach-Object {@{scope=$_.scope;version=$_.version;checksum=$_.checksum}})}
  Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..27]);Check $true 'The reviewed 028 candidate is accepted'
  Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..28])} 'A 029 candidate is not a 028 candidate'
  Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..29])} 'A 030 candidate is not a 028 candidate'
- Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows)} 'A 031 candidate is not a 028 candidate'
+ Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..30])} 'A 031 candidate is not a 028 candidate'
+ Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows)} 'A 032 candidate is not a 028 candidate'
  Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..24])} 'A 025 candidate is refused'
  Rejects {Assert-HeadMigrationSet (Copy-LedgerRows $rows[0..26])} 'A 027 candidate is refused'
  $changed=Copy-LedgerRows $rows[0..27];$changed[27].checksum='0'*64

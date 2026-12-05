@@ -281,6 +281,28 @@ export const allowed = (method, path) => {
       (terminal === null || new RegExp(`^${UUID}$`, 'i').test(terminal))
     );
   }
+  // «Кассовые смены» of «Касса» (stage 4, cloud 095): a window of Almaty days, optionally one
+  // cash desk and only the accepted shifts (accepted=only).
+  if (
+    method === 'GET' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/cash-shifts$`, 'i').test(pathname)
+  ) {
+    const q = new URLSearchParams(search ?? '');
+    const terminal = q.get('terminal_id');
+    const accepted = q.get('accepted');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].every((k) => ['from', 'to', 'terminal_id', 'accepted'].includes(k)) &&
+      q.getAll('from').length === 1 &&
+      q.getAll('to').length === 1 &&
+      q.getAll('terminal_id').length <= 1 &&
+      q.getAll('accepted').length <= 1 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') ?? '') &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') ?? '') &&
+      (terminal === null || new RegExp(`^${UUID}$`, 'i').test(terminal)) &&
+      (accepted === null || accepted === 'only')
+    );
+  }
   // Lane bo-ui (audit F10): the order registry of an Almaty date window, searched, sorted and
   // paged on the server (BACKOFFICE_POS_DAY_ENABLED).
   if (
@@ -332,7 +354,8 @@ export const allowed = (method, path) => {
     method === 'GET' &&
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/staff-roster$`, 'i').test(pathname)
   )
-    return search === undefined;
+    // «Состав кассы» (05.12.2026, cloud 097): the roster file (no query) or delivery=status.
+    return search === undefined || search === 'delivery=status';
   // «Скорость кухни» (owner 27.11): exactly one Almaty day.
   if (
     method === 'GET' &&
@@ -594,6 +617,7 @@ const assets = new Map([
     // Lane bo-ui step 7 «Скидки» (shown only with capabilities.discounts).
     'discounts',
     'discounts-model',
+    'discounts-till-model',
     // Lane bo-ui2 step 2 «Закупки» (shown only with capabilities.supply).
     'supply',
     'supply-model',
@@ -622,6 +646,9 @@ const assets = new Map([
     // «Справочники кассы» (stage 4, 04.12, shown only with register_settings).
     'register-settings',
     'register-settings-model',
+    // «Кассовые смены» of «Касса» (stage 4, 04.12, shown with capabilities.pos_day).
+    'cash-shifts',
+    'cash-shifts-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,
@@ -855,10 +882,11 @@ export function createBackofficeServer({
           // stock report lists up to 200 documents with all their lines; a sales report lists up
           // to 200 refunds and 200 staff meals with 92 days; a cashier day («Касса») up to 2200
           // receipts with their items, tenders, refunds and Webkassa receipts; the discounts up to
-          // 200 with their catalog scope and the catalog names.
+          // 200 with their catalog scope and the catalog names; the cash shifts of up to 31 days
+          // with their cards.
           const limit = /\/ops\/pos-day\?/.test(path)
             ? 8 * 1024 * 1024
-            : /\/(?:reconciliation|ops\/stock|ops\/sales)\?/.test(path) ||
+            : /\/(?:reconciliation|ops\/stock|ops\/sales|ops\/cash-shifts)\?/.test(path) ||
                 /\/ops\/discounts(?:\?|$)/.test(path)
               ? 4 * 1024 * 1024
               : 1024 * 1024;

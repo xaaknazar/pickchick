@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import {
   CatalogProjectionError,
   EDGE_MENU_FEATURES,
+  WOLT_CHANNEL_MIGRATION,
+  advertisedMenuFeatures,
   canonicalJson,
   channelItemPriceMinor,
   channelOptionPriceMinor,
@@ -18,6 +20,7 @@ import {
   withoutAggregatorPrices,
   withoutComboStopLinks,
   withoutEdgeOnlyFields,
+  withoutWoltPrices,
 } from '@pickchick/menu-sync';
 import {
   EdgeMenuFeatureSchema,
@@ -190,6 +193,7 @@ function withoutAggregatorKeys(catalog) {
     if (!product.channel_prices_minor) continue;
     delete product.channel_prices_minor.yandex_eda;
     delete product.channel_prices_minor.glovo;
+    delete product.channel_prices_minor.wolt;
     if (!Object.keys(product.channel_prices_minor).length) delete product.channel_prices_minor;
   }
   return copy;
@@ -227,14 +231,92 @@ const comboFieldsIn = (menu) =>
   /combo_component_variant_ids|linked_variant_id/.test(JSON.stringify(menu));
 const aggregatorFieldsIn = (menu) => /aggregator_prices_minor/.test(JSON.stringify(menu));
 
-test('the edge advertises both menu features; the cloud knows exactly these two', () => {
+test('the edge advertises both menu features (wolt_prices only with edge 034); the cloud knows the three', async () => {
   assert.deepEqual(EDGE_MENU_FEATURES, ['combo_stops', 'aggregator_prices']);
-  assert.deepEqual(EdgeMenuFeatureSchema.options, ['combo_stops', 'aggregator_prices']);
+  assert.deepEqual(EdgeMenuFeatureSchema.options, [
+    'combo_stops',
+    'aggregator_prices',
+    'wolt_prices',
+  ]);
   assert.deepEqual(edgeMenuFeatures(EDGE_MENU_FEATURES.join(',')), [
     'combo_stops',
     'aggregator_prices',
   ]);
   assert.deepEqual(edgeMenuFeatures('aggregator_prices,future_thing'), ['aggregator_prices']);
+  assert.deepEqual(edgeMenuFeatures('combo_stops,aggregator_prices,wolt_prices'), [
+    'combo_stops',
+    'aggregator_prices',
+    'wolt_prices',
+  ]);
+  // The edge ledger decides: exactly the 034 file name, scope edge.
+  assert.equal(WOLT_CHANNEL_MIGRATION, '034_edge_wolt_channel.sql');
+  const ledger = (rows) => ({
+    async query(sql, params) {
+      assert.match(sql, /FROM schema_migrations WHERE scope = 'edge' AND version = \$1/);
+      return { rowCount: rows.includes(params[0]) ? 1 : 0, rows: [] };
+    },
+  });
+  assert.deepEqual(
+    await advertisedMenuFeatures(ledger(['033_edge_cash_shift_final_withdrawal.sql'])),
+    ['combo_stops', 'aggregator_prices'],
+  );
+  assert.deepEqual(await advertisedMenuFeatures(ledger([WOLT_CHANNEL_MIGRATION])), [
+    'combo_stops',
+    'aggregator_prices',
+    'wolt_prices',
+  ]);
+});
+
+test('Wolt prices reach only an edge with wolt_prices; an edge before 034 gets the bytes it got before Wolt', () => {
+  const before = cutoverCatalog();
+  const catalog = cutoverCatalog();
+  const product = (id) => catalog.products.find((p) => p.id === id);
+  product('pick-combo').channel_prices_minor.wolt = '479000';
+  // Sold only in Wolt: an edge before 034 sees no aggregator price at all for it.
+  product('fingers').channel_prices_minor = { wolt: '199000' };
+  const all = ['combo_stops', 'aggregator_prices', 'wolt_prices'];
+  const full = project(catalog, all);
+  const item = (menu, slug) => menu.items.find((i) => i.source_id === slug);
+  assert.deepEqual(item(full, 'pick-combo').aggregator_prices_minor, {
+    yandex_eda: '459000',
+    glovo: '469000',
+    wolt: '479000',
+  });
+  assert.deepEqual(item(full, 'fingers').aggregator_prices_minor, { wolt: '199000' });
+  assert.equal(channelItemPriceMinor(item(full, 'fingers'), 'wolt'), '199000');
+  assert.equal(channelItemPriceMinor(item(full, 'burger'), 'wolt'), null);
+  const event = publishedEvent(full);
+  // The stored publication is the form of an edge with every feature.
+  assert.equal(menuDeliveryForm(event, all), event);
+  // Every form without wolt_prices is byte for byte the menu published before Wolt existed.
+  for (const features of featureSets) {
+    const form = menuDeliveryForm(event, features);
+    const old = project(before, features);
+    assert.equal(canonicalJson(form.payload.menu), canonicalJson(old), features.join(','));
+    assert.equal(form.payload.checksum, hashJson(old));
+    assert.equal(/wolt/.test(JSON.stringify(form.payload.menu)), false);
+    assert.equal(MenuPublishedSchema.safeParse(form).success, true);
+  }
+  // wolt_prices without aggregator_prices takes no aggregator price at all.
+  assert.equal(
+    aggregatorFieldsIn(menuDeliveryForm(event, ['combo_stops', 'wolt_prices']).payload.menu),
+    false,
+  );
+  // The ACK accepts the old forms and the Wolt ones.
+  const checksums = menuDeliveryChecksums(event);
+  assert.equal(checksums.has(event.payload.checksum), true);
+  for (const features of featureSets)
+    assert.equal(checksums.has(hashJson(project(before, features))), true);
+  // A menu without any Wolt price is the same object (byte-identical replies).
+  const plain = project(before, ['aggregator_prices']);
+  assert.equal(withoutWoltPrices(plain), plain);
+  const stripped = withoutWoltPrices(full);
+  assert.equal('aggregator_prices_minor' in item(stripped, 'fingers'), false);
+  assert.deepEqual(
+    item(full, 'fingers').aggregator_prices_minor,
+    { wolt: '199000' },
+    'no mutation',
+  );
 });
 
 test('delivery form for each of the 4 feature subsets is the menu published with those flags', () => {

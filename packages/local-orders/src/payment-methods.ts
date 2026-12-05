@@ -9,6 +9,7 @@ import type { PosConfig, PosFiscalPolicy, PosPaymentMethod } from '@pickchick/co
 import { activeKaspiDevice } from './terminal-payments.js';
 import { posRegisterSettings } from '@pickchick/menu-sync';
 import { runtimeRegisterSettings } from './register-settings.js';
+import { finalWithdrawalReady, lastClosingBalance } from './shifts.js';
 import { transaction } from '@pickchick/database';
 import type { DatabaseClient, DatabasePool } from '@pickchick/database';
 import { authenticateStaff, requirePermission } from './staff.js';
@@ -43,10 +44,12 @@ export async function loadPaymentMethods(client: DatabaseClient, branchId: strin
 const CLIENT_VERSION = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 
 /**
- * GET pos/config (contracts 5.1): the service mode, the eight methods with their operator state
- * and pinned policy, the channels (a channel is enabled while one of its methods is), the manual
+ * GET pos/config (contracts 5.1): the service mode, the methods of the branch with their operator
+ * state and pinned policy (eight; nine with aggregator_wolt from schema034), the channels of those
+ * methods (a channel is enabled while one of its methods is; wolt only from 034), the manual
  * Webkassa mode, the approval TTL, the desk number of this terminal (schema028, else null), the
- * Kaspi terminal link (schema029) and the applied register settings (schema031, else null).
+ * Kaspi terminal link (schema029), the applied register settings (schema031, else null) and,
+ * with schema033, the last closing balance of this desk (opening cash the POS offers).
  * Every fetch records this cash desk's last fetch (staff and optional client build), so the
  * operator enables pos_sale only after every desk runs the new POS. 404 on an edge without
  * schema026 (the POS then keeps its unpaid UI).
@@ -104,18 +107,34 @@ export async function readPosConfig(
         allow_in_mix,
         fiscal_policy,
       })),
-      channels: SalesChannelSchema.options.map((code) => ({
-        code,
-        enabled: [...enabled].some((method) =>
-          POS_PAYMENT_METHOD_POLICY[method].channels.includes(code),
-        ),
-      })),
+      // A channel is listed once one of its methods has a row (Wolt only from schema034), and
+      // enabled while one of them is.
+      channels: SalesChannelSchema.options
+        .filter((code) =>
+          methods.some((method) => POS_PAYMENT_METHOD_POLICY[method.code].channels.includes(code)),
+        )
+        .map((code) => ({
+          code,
+          enabled: [...enabled].some((method) =>
+            POS_PAYMENT_METHOD_POLICY[method].channels.includes(code),
+          ),
+        })),
       fiscal_mode: 'manual_webkassa',
       approval_ttl_seconds: POS_APPROVAL_TTL_SECONDS,
       server_time: time.toISOString(),
       desk_number: desk?.desk_number ?? null,
       kaspi_terminal_link: (await activeKaspiDevice(client, branchId, actor.terminal_id)) !== null,
       register_settings: settings ? posRegisterSettings(settings) : null,
+      // Schema033 «Итоговое изъятие»: the key exists only where a withdrawal can be stored.
+      ...((await finalWithdrawalReady(client))
+        ? {
+            last_closing_balance_minor: await lastClosingBalance(
+              client,
+              branchId,
+              actor.terminal_id,
+            ),
+          }
+        : {}),
     });
   });
 }

@@ -23,7 +23,10 @@ import {
   readActiveRegisterSettings,
   registerSettingsAuditReason,
   registerSettingsReadiness,
+  registerSettingsReport,
   syncRegisterSettingsOnce,
+  advertisedMenuFeatures,
+  WOLT_CHANNEL_MIGRATION,
 } from '@pickchick/menu-sync';
 import {
   approvalSubjectHash,
@@ -42,9 +45,9 @@ import { localUnpaidExecution, provisionFulfillment } from '@pickchick/edge-fulf
 import {
   ErrorSchema,
   PosConfigSchema,
-  PosPaymentMethodSchema,
   PosRegisterSettingsSchema,
   REGISTER_BUILTIN_REASON_CODES,
+  REGISTER_LEGACY_PAYMENT_METHODS,
   RegisterSettingsSchema,
 } from '@pickchick/contracts';
 import { hashToken } from '@pickchick/menu-sync';
@@ -56,7 +59,8 @@ import {
 import { request, running, withSyncDatabases } from '../helpers/sync.mjs';
 import { staffAuth, staffHeaders } from '../helpers/orders.mjs';
 
-const ALL = PosPaymentMethodSchema.options;
+// The eight methods of a settings schema 1/2 version (Wolt only in schema 3, edge 034).
+const ALL = REGISTER_LEGACY_PAYMENT_METHODS;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const NAMES = {
   cash: 'Наличные',
@@ -70,6 +74,19 @@ const NAMES = {
 };
 const SEEDED_POLICY = (code) =>
   ['cash', 'kaspi_terminal', 'kaspi_manual'].includes(code) ? 'manual_webkassa' : 'not_required';
+/** Runs `run` with a migration directory of the edge before 034 (the repo files 001-033). */
+async function before034(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'pickchick-edge-before-034-'));
+  try {
+    const source = join(root, 'db', 'edge', 'migrations');
+    for (const name of await readdir(source))
+      if (/^\d{3}_[a-z_]+\.sql$/.test(name) && name < '034')
+        await copyFile(join(source, name), join(dir, name));
+    return await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 const count = async (pool, table, where = 'true', values = []) =>
   Number((await pool.query(`SELECT count(*) FROM ${table} WHERE ${where}`, values)).rows[0].count);
 
@@ -227,7 +244,9 @@ test('apply: snapshot, active version, receipt and the 026 audit row of each cha
     };
     await reject(settings(c.branch, 2, { enabled: ['cash'] }), 'VERSION_NOT_NEWER');
     await reject(settings(c.branch, 1), 'VERSION_NOT_NEWER');
-    await reject(settings(c.branch, 3, { patch: { schema_version: 2 } }), 'SCHEMA_UNSUPPORTED');
+    await reject(settings(c.branch, 3, { patch: { schema_version: 4 } }), 'SCHEMA_UNSUPPORTED');
+    // Edge 032: schema 2 is understood, but it needs its discounts list.
+    await reject(settings(c.branch, 3, { patch: { schema_version: 2 } }), 'INVALID_SETTINGS');
     const noOther = settings(c.branch, 3);
     noOther.removal_reasons = noOther.removal_reasons.filter((r) => r.code !== 'other');
     await reject(noOther, 'INVALID_SETTINGS');
@@ -263,7 +282,7 @@ test('apply: snapshot, active version, receipt and the 026 audit row of each cha
       applyRegisterSettings(pool, c.branch, delivery({ ...v2, version: 5 })),
       code('CONFLICT'),
     );
-    assert.equal(await count(pool, 'register_settings_receipts'), 8);
+    assert.equal(await count(pool, 'register_settings_receipts'), 9);
 
     // The guards: snapshots are immutable, the active version only moves forward, a receipt is
     // reported once.
@@ -339,122 +358,158 @@ async function fakeCloud(handler) {
   };
 }
 
+// The pull of an edge 032/033 (accepts [1, 2]); edge 034 adds settings schema 3 (Wolt).
 test('sync over HTTP as the menu-sync role: 404 unavailable, pull, apply, receipt; a lost receipt is reported next cycle', () =>
-  withSyncDatabases(async (c) => {
-    const identity = await provisionDevice(c.cloud.pool, c.device);
-    const suffix = randomUUID().replaceAll('-', '').slice(0, 20);
-    const role = `rs_menu_${suffix}`,
-      password = randomBytes(32).toString('hex');
-    let restricted;
-    let offered = null,
-      receiptStatus = 200,
-      enabled = false;
-    const cloud = await fakeCloud(async ({ path, body }) => {
-      if (!enabled) return [404, { code: 'NOT_FOUND' }];
-      if (path === '/internal/v1/edge/register-settings/pull')
-        return [
-          200,
-          { delivery: body.active?.version >= (offered?.settings.version ?? 0) ? null : offered },
-        ];
-      if (path === '/internal/v1/edge/register-settings/receipt')
-        return receiptStatus === 200
-          ? [200, { settings_id: body.settings_id, recorded: true }]
-          : [receiptStatus, { code: 'SERVICE_UNAVAILABLE' }];
-      return [404, {}];
-    });
-    try {
-      await c.edge.admin.query(
-        `CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`,
-      );
-      // Without the 031 rights the step stays local and quiet.
-      await c.edge.pool.query(menuSyncWorkerGrants(role, c.edge.schema, { stationPlans: true }));
-      const url = new URL(c.edge.config.databaseUrl);
-      url.username = role;
-      url.password = password;
-      restricted = createPool(url.toString(), 2);
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'grants_missing',
-      });
-      assert.equal(cloud.calls.length, 0);
-      await c.edge.pool.query(
-        menuSyncWorkerGrants(role, c.edge.schema, { stationPlans: true, registerSettings: true }),
-      );
-      const client = await c.edge.pool.connect();
-      try {
-        assert.deepEqual(
-          await assertMenuSyncPrivileges(client, role, c.edge.schema, {
-            databaseDefaultsRevoked: false,
-            stationPlans: true,
-            registerSettings: true,
-          }),
-          { role, schema: c.edge.schema, tables: 20, verified: true },
-        );
-      } finally {
-        client.release();
-      }
-      // The cloud flag is off (404): unavailable, nothing stored.
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'unavailable',
-      });
-      enabled = true;
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'idle',
-      });
-      assert.deepEqual(cloud.calls.at(-1).body, { active: null });
-      assert.equal(cloud.calls.at(-1).headers['x-device-id'], c.device);
-      offered = delivery(settings(c.branch, 1, { enabled: ['cash'] }));
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'applied',
-        version: 1,
-      });
-      assert.deepEqual(cloud.calls.at(-1).body, {
-        settings_id: offered.settings.settings_id,
-        branch_id: c.branch,
-        version: 1,
-        checksum: offered.checksum,
-        result: 'applied',
-      });
-      assert.equal(
-        await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
-        0,
-      );
-      // The method switch went through the 026 guard as the worker role.
-      assert.equal((await methodRows(c.edge.pool, c.branch)).cash.enabled, true);
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'idle',
-      });
-      assert.deepEqual(cloud.calls.at(-1).body, {
-        active: { settings_id: offered.settings.settings_id, version: 1 },
-      });
-      // A receipt that did not reach the cloud stays durable and goes first next time.
-      offered = delivery(settings(c.branch, 2, { patch: { schema_version: 9 } }));
-      receiptStatus = 503;
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'rejected',
-        version: 2,
-        reason: 'SCHEMA_UNSUPPORTED',
-      });
-      assert.equal(
-        await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
-        1,
-      );
-      receiptStatus = 200;
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'reported',
-        version: 2,
-      });
-      assert.equal(cloud.calls.at(-1).body.reason, 'SCHEMA_UNSUPPORTED');
-      assert.equal(
-        await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
-        0,
-      );
-    } finally {
-      await restricted?.end();
-      await cloud.close();
-      await c.edge.admin.query(`DROP OWNED BY ${role}`).catch(() => {});
-      await c.edge.admin.query(`DROP ROLE IF EXISTS ${role}`);
-    }
-  }));
+  before034((edgeMigrationDirectory) =>
+    withSyncDatabases(
+      async (c) => {
+        const identity = await provisionDevice(c.cloud.pool, c.device);
+        const suffix = randomUUID().replaceAll('-', '').slice(0, 20);
+        const role = `rs_menu_${suffix}`,
+          password = randomBytes(32).toString('hex');
+        let restricted;
+        let offered = null,
+          receiptStatus = 200,
+          enabled = false;
+        const cloud = await fakeCloud(async ({ path, body }) => {
+          if (!enabled) return [404, { code: 'NOT_FOUND' }];
+          if (path === '/internal/v1/edge/register-settings/pull')
+            return [
+              200,
+              {
+                delivery: body.active?.version >= (offered?.settings.version ?? 0) ? null : offered,
+              },
+            ];
+          if (path === '/internal/v1/edge/register-settings/receipt')
+            return receiptStatus === 200
+              ? [200, { settings_id: body.settings_id, recorded: true }]
+              : [receiptStatus, { code: 'SERVICE_UNAVAILABLE' }];
+          return [404, {}];
+        });
+        try {
+          await c.edge.admin.query(
+            `CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`,
+          );
+          // Without the 031 rights the step stays local and quiet.
+          await c.edge.pool.query(
+            menuSyncWorkerGrants(role, c.edge.schema, { stationPlans: true }),
+          );
+          const url = new URL(c.edge.config.databaseUrl);
+          url.username = role;
+          url.password = password;
+          restricted = createPool(url.toString(), 2);
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'grants_missing',
+            },
+          );
+          assert.equal(cloud.calls.length, 0);
+          await c.edge.pool.query(
+            menuSyncWorkerGrants(role, c.edge.schema, {
+              stationPlans: true,
+              registerSettings: true,
+            }),
+          );
+          const client = await c.edge.pool.connect();
+          try {
+            assert.deepEqual(
+              await assertMenuSyncPrivileges(client, role, c.edge.schema, {
+                databaseDefaultsRevoked: false,
+                stationPlans: true,
+                registerSettings: true,
+              }),
+              { role, schema: c.edge.schema, tables: 20, verified: true },
+            );
+          } finally {
+            client.release();
+          }
+          // The cloud flag is off (404): unavailable, nothing stored.
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'unavailable',
+            },
+          );
+          enabled = true;
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'idle',
+            },
+          );
+          // Edge 032: the pull lists the settings schemas it applies.
+          assert.deepEqual(cloud.calls.at(-1).body, { active: null, accepts: [1, 2] });
+          assert.equal(cloud.calls.at(-1).headers['x-device-id'], c.device);
+          offered = delivery(settings(c.branch, 1, { enabled: ['cash'] }));
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'applied',
+              version: 1,
+            },
+          );
+          assert.deepEqual(cloud.calls.at(-1).body, {
+            settings_id: offered.settings.settings_id,
+            branch_id: c.branch,
+            version: 1,
+            checksum: offered.checksum,
+            result: 'applied',
+          });
+          assert.equal(
+            await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
+            0,
+          );
+          // The method switch went through the 026 guard as the worker role.
+          assert.equal((await methodRows(c.edge.pool, c.branch)).cash.enabled, true);
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'idle',
+            },
+          );
+          assert.deepEqual(cloud.calls.at(-1).body, {
+            active: { settings_id: offered.settings.settings_id, version: 1 },
+            accepts: [1, 2],
+          });
+          // A receipt that did not reach the cloud stays durable and goes first next time.
+          offered = delivery(settings(c.branch, 2, { patch: { schema_version: 9 } }));
+          receiptStatus = 503;
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'rejected',
+              version: 2,
+              reason: 'SCHEMA_UNSUPPORTED',
+            },
+          );
+          assert.equal(
+            await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
+            1,
+          );
+          receiptStatus = 200;
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'reported',
+              version: 2,
+            },
+          );
+          assert.equal(cloud.calls.at(-1).body.reason, 'SCHEMA_UNSUPPORTED');
+          assert.equal(
+            await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
+            0,
+          );
+        } finally {
+          await restricted?.end();
+          await cloud.close();
+          await c.edge.admin.query(`DROP OWNED BY ${role}`).catch(() => {});
+          await c.edge.admin.query(`DROP ROLE IF EXISTS ${role}`);
+        }
+      },
+      { edgeMigrationDirectory },
+    ),
+  ));
 
 test('an edge before 031 skips quietly: schema_missing, no request', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pickchick-edge-before-031-'));
@@ -483,6 +538,126 @@ test('an edge before 031 skips quietly: schema_missing, no request', async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+/** withSyncDatabases on the edge schema of every migration that sorts before `before`. */
+async function withEdgeBefore(before, run) {
+  const dir = await mkdtemp(join(tmpdir(), `pickchick-edge-before-${before}-`));
+  try {
+    const source = join(root, 'db', 'edge', 'migrations');
+    for (const name of await readdir(source))
+      if (/^\d{3}_[a-z0-9_]+\.sql$/.test(name) && name < before)
+        await copyFile(join(source, name), join(dir, name));
+    return await withSyncDatabases(run, { edgeMigrationDirectory: dir });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// «Wolt на кассе» (docs/operations/backoffice-wolt.md): an edge before 034 keeps the eight methods
+// of 092 and never takes a Wolt version; the 034 ledger row (the edge lane's migration, simulated
+// here by its row only on a schema before 034) is what makes the pull list schema 3 and the menu
+// pull wolt_prices.
+test('Wolt before edge 034: accepts [1, 2], schema 3 refused, eight names; the 034 row asks for 3 and falls back as 032', () =>
+  withEdgeBefore('034', async (c) => {
+    const pool = c.edge.pool;
+    assert.deepEqual(await registerSettingsReport(pool, c.branch), {
+      active: null,
+      accepts: [1, 2],
+    });
+    assert.deepEqual(await advertisedMenuFeatures(pool), ['combo_stops', 'aggregator_prices']);
+    const before = await methodRows(pool, c.branch);
+    assert.equal('aggregator_wolt' in before, false);
+    // A schema 3 version is refused SCHEMA_UNSUPPORTED; nothing of the edge changes.
+    const wolt = {
+      code: 'aggregator_wolt',
+      name: 'Wolt',
+      enabled: true,
+      fiscal_policy: 'not_required',
+      sort: 9,
+    };
+    const v3 = settings(c.branch, 1, { enabled: ['cash'] });
+    v3.schema_version = 3;
+    v3.payment_types = [...v3.payment_types, wolt];
+    v3.discounts = [];
+    assert.equal(
+      (await applyRegisterSettings(pool, c.branch, delivery(v3))).reason,
+      'SCHEMA_UNSUPPORTED',
+    );
+    // A schema 1 version that carries aggregator_wolt is not a valid version.
+    const bad = settings(c.branch, 2, { enabled: ['cash'] });
+    bad.payment_types = [...bad.payment_types, wolt];
+    assert.equal(
+      (await applyRegisterSettings(pool, c.branch, delivery(bad))).reason,
+      'INVALID_SETTINGS',
+    );
+    assert.deepEqual(await methodRows(pool, c.branch), before);
+    // The eight methods of a schema 1/2 version name exactly eight methods for the POS.
+    const v = settings(c.branch, 3, { enabled: ['cash'] });
+    assert.equal((await applyRegisterSettings(pool, c.branch, delivery(v))).result, 'applied');
+    const pos = PosRegisterSettingsSchema.parse(posRegisterSettings(v));
+    assert.deepEqual(Object.keys(pos.payment_names).sort(), [...ALL].sort());
+    // With the 034 row the pull lists schema 3 and the menu pull wolt_prices.
+    await pool.query("INSERT INTO schema_migrations(version,checksum,scope) VALUES($1,$2,'edge')", [
+      WOLT_CHANNEL_MIGRATION,
+      'f'.repeat(64),
+    ]);
+    try {
+      assert.deepEqual(await registerSettingsReport(pool, c.branch), {
+        active: { settings_id: v.settings_id, version: 3 },
+        accepts: [1, 2, 3],
+      });
+      assert.deepEqual(await advertisedMenuFeatures(pool), [
+        'combo_stops',
+        'aggregator_prices',
+        'wolt_prices',
+      ]);
+      // A cloud before 096 refuses accepts 3 (400): the edge asks again as 032, then as 031.
+      const identity = await provisionDevice(c.cloud.pool, c.device);
+      let strict = 2;
+      const cloud = await fakeCloud(async (call) => {
+        if (call.path.endsWith('/receipt'))
+          return [200, { settings_id: call.body.settings_id, recorded: true }];
+        const accepts = call.body.accepts ?? [1];
+        return Math.max(...accepts) > strict
+          ? [400, { code: 'INVALID_REQUEST' }]
+          : [200, { delivery: null }];
+      });
+      try {
+        // The receipts not reported yet go first (two rejected versions and the applied one).
+        for (const version of [1, 2, 3])
+          assert.deepEqual(await syncRegisterSettingsOnce(pool, c.branch, cloud.url, identity), {
+            state: 'reported',
+            version,
+          });
+        const pulls = () => cloud.calls.filter((call) => call.path.endsWith('/pull'));
+        assert.deepEqual(await syncRegisterSettingsOnce(pool, c.branch, cloud.url, identity), {
+          state: 'idle',
+        });
+        const active = { settings_id: v.settings_id, version: 3 };
+        assert.deepEqual(
+          pulls().map((call) => call.body),
+          [
+            { active, accepts: [1, 2, 3] },
+            { active, accepts: [1, 2] },
+          ],
+        );
+        strict = 1;
+        assert.deepEqual(await syncRegisterSettingsOnce(pool, c.branch, cloud.url, identity), {
+          state: 'idle',
+        });
+        assert.deepEqual(
+          pulls()
+            .slice(2)
+            .map((call) => call.body),
+          [{ active, accepts: [1, 2, 3] }, { active, accepts: [1, 2] }, { active }],
+        );
+      } finally {
+        await cloud.close();
+      }
+    } finally {
+      await pool.query('DELETE FROM schema_migrations WHERE version=$1', [WOLT_CHANNEL_MIGRATION]);
+    }
+  }));
 
 // ---- Edge runtime: GET pos/config, the reason gate and the cash in/out types -------------------
 
@@ -643,10 +818,12 @@ test('without a version: register_settings null, the six built-in reasons only, 
     });
     const config = await readPosConfig(pool, c.branch, staffAuth(cashier));
     assert.equal(config.register_settings, null);
-    assert.deepEqual(Object.keys(config).slice(-3), [
+    // Schema033 appends the desk's last closing balance after the register settings.
+    assert.deepEqual(Object.keys(config).slice(-4), [
       'desk_number',
       'kaspi_terminal_link',
       'register_settings',
+      'last_closing_balance_minor',
     ]);
     assert.deepEqual(PosConfigSchema.parse(config), config);
   }));

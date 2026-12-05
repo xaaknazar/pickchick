@@ -11,12 +11,18 @@ import type {
   PosPaymentMethod,
   PosServiceMode,
   Quote as ContractQuote,
+  AppliedDiscount,
+  PosDiscount,
+  PosDiscountChoice,
   SalesChannel,
   StaffCredential,
   StaffSession,
 } from '@pickchick/contracts';
 export type {
   AggregatorChannel,
+  AppliedDiscount,
+  PosDiscount,
+  PosDiscountChoice,
   EdgeCloudLink,
   Cart,
   MenuCategory,
@@ -52,8 +58,9 @@ export type CashShift = Omit<
   payment_processing_available: boolean;
 };
 /** Cutover enums (contracts section 2.1), repeated as values: the browser loads no zod. */
-export const SALES_CHANNELS = ['hall', 'yandex_eda', 'glovo'] as const;
-export const AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo'] as const;
+// Wolt (edge 034): offered only when pos/config lists its channel and method enabled.
+export const SALES_CHANNELS = ['hall', 'yandex_eda', 'glovo', 'wolt'] as const;
+export const AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo', 'wolt'] as const;
 export const POS_SERVICE_MODES = ['payment_required', 'unpaid_service', 'pos_sale'] as const;
 export const PAYMENT_METHODS = [
   'cash',
@@ -64,6 +71,7 @@ export const PAYMENT_METHODS = [
   'marketing',
   'kaspi_manual',
   'chocofood',
+  'aggregator_wolt',
 ] as const;
 /** Section 00 item 1: a mixed payment has exactly two parts of these, at most one in cash. */
 export const MIXABLE_METHODS = ['cash', 'kaspi_terminal', 'kaspi_manual'] as const;
@@ -71,13 +79,18 @@ const CONFIRMATIONS = ['drawer', 'cashier_attested', 'aggregator_attested', 'man
 /** ExternalOrderRefSchema (contracts section 2.1): typed from the aggregator tablet. */
 export const EXTERNAL_ORDER_REF = /^[A-Za-z0-9-]{3,40}$/;
 export const aggregatorMethod = (channel: AggregatorChannel) =>
-  channel === 'yandex_eda' ? ('aggregator_yandex_eda' as const) : ('aggregator_glovo' as const);
+  channel === 'yandex_eda'
+    ? ('aggregator_yandex_eda' as const)
+    : channel === 'glovo'
+      ? ('aggregator_glovo' as const)
+      : ('aggregator_wolt' as const);
 export const isAggregator = (channel: unknown): channel is AggregatorChannel =>
   (AGGREGATOR_CHANNELS as readonly unknown[]).includes(channel);
 export const CHANNEL_NAMES: Record<SalesChannel, string> = {
   hall: 'Зал',
   yandex_eda: 'Яндекс Еда',
   glovo: 'Glovo',
+  wolt: 'Wolt',
 };
 export type FulfillmentState = NonNullable<LocalOrder['fulfillment']>['state'];
 export type Item = MenuSnapshot['items'][number];
@@ -519,12 +532,36 @@ export function cart(value: unknown): Cart {
     items,
   };
 }
+/** Whole tenge in tiyn above zero: a discount amount (contracts pos-discounts.ts). */
+function discountMoney(value: unknown): string {
+  const amount = minor(value);
+  if (amount === '0' || !amount.endsWith('00')) throw new Error('INVALID_RESPONSE');
+  return amount;
+}
+export const DISCOUNT_KINDS = ['percent', 'amount', 'open_amount'] as const;
+/** At most this many discounts on one order (POS_DISCOUNTS_PER_ORDER of the contracts). */
+export const DISCOUNTS_PER_ORDER = 5;
+/** A discount the edge applied to a quote (AppliedDiscountSchema). */
+function appliedDiscount(value: unknown): AppliedDiscount {
+  const d = record(value);
+  return {
+    discount_id: uuid(d.discount_id),
+    revision: integer(d.revision),
+    name: text(d.name, 80),
+    receipt_name: d.receipt_name === null ? null : text(d.receipt_name, 40),
+    kind: oneOf(d.kind, DISCOUNT_KINDS),
+    amount_minor: discountMoney(d.amount_minor),
+  };
+}
+/**
+ * «Скидки на кассе» (edge 032): a quote carries the discounts the edge applied. Without them the
+ * quote is exactly today's one (discount_minor '0', no discounts, no line discount_minor).
+ */
 export function quote(value: unknown): Quote {
   const q = record(value);
   if (
     q.channel !== 'pos' ||
     q.currency !== 'KZT' ||
-    q.discount_minor !== '0' ||
     !['dine_in', 'takeaway'].includes(String(q.service_mode)) ||
     !Array.isArray(q.lines) ||
     !q.lines.length ||
@@ -537,7 +574,11 @@ export function quote(value: unknown): Quote {
       unit = minor(l.unit_price_minor),
       total = minor(l.total_minor);
     if (BigInt(unit) * BigInt(quantity) !== BigInt(total)) throw new Error('INVALID_RESPONSE');
+    const discount = l.discount_minor === undefined ? undefined : discountMoney(l.discount_minor);
+    if (discount !== undefined && BigInt(discount) > BigInt(total))
+      throw new Error('INVALID_RESPONSE');
     return {
+      ...(discount === undefined ? {} : { discount_minor: discount }),
       product_id: uuid(l.product_id),
       variant_id: uuid(l.variant_id),
       name: names(l.name),
@@ -564,11 +605,24 @@ export function quote(value: unknown): Quote {
           }),
     };
   });
-  const total = minor(q.total_minor);
+  const subtotal = minor(q.subtotal_minor),
+    discount = minor(q.discount_minor),
+    total = minor(q.total_minor);
+  const discounts =
+    q.discounts === undefined
+      ? undefined
+      : array(q.discounts, DISCOUNTS_PER_ORDER).map(appliedDiscount);
+  const sum = (values: readonly string[]) => values.reduce((a, v) => a + BigInt(v), 0n);
   if (
     new Set(lines.map(lineKey)).size !== lines.length ||
-    lines.reduce((sum, l) => sum + BigInt(l.total_minor), 0n) !== BigInt(total) ||
-    q.subtotal_minor !== total
+    sum(lines.map((l) => l.total_minor)) !== BigInt(subtotal) ||
+    BigInt(subtotal) - BigInt(discount) !== BigInt(total) ||
+    sum(lines.map((l) => l.discount_minor ?? '0')) !== BigInt(discount) ||
+    (discounts === undefined) !== (discount === '0') ||
+    (discounts !== undefined &&
+      (!discounts.length ||
+        new Set(discounts.map((d) => d.discount_id)).size !== discounts.length ||
+        sum(discounts.map((d) => d.amount_minor)) !== BigInt(discount)))
   )
     throw new Error('INVALID_RESPONSE');
   // Only an aggregator quote names its channel, and an aggregator order is always takeaway.
@@ -591,9 +645,10 @@ export function quote(value: unknown): Quote {
     channel: 'pos',
     lines,
     currency: 'KZT',
-    subtotal_minor: total,
-    discount_minor: '0',
+    subtotal_minor: subtotal,
+    discount_minor: discount,
     total_minor: total,
+    ...(discounts === undefined ? {} : { discounts }),
     created_at: date(q.created_at),
     expires_at: date(q.expires_at),
   };
@@ -639,7 +694,7 @@ export function order(value: unknown): LocalOrder {
   if (
     snapshot.quote_id !== o.quote_id ||
     snapshot.branch_id !== o.branch_id ||
-    (!sale && snapshot.sales_channel !== undefined)
+    (!sale && (snapshot.sales_channel !== undefined || snapshot.discounts !== undefined))
   )
     throw new Error('INVALID_RESPONSE');
   return {
@@ -840,6 +895,13 @@ export type PosConfig = {
    * the desk then keeps its built-in names, the six reasons and the preset cash buttons.
    */
   register_settings: PosRegisterSettings | null;
+  /**
+   * «Итоговое изъятие» (edge 033): the cash left in this desk at the close of its last shift
+   * (closing balance, else counted cash), or null before its first close. Present only on an edge
+   * that takes a final withdrawal: the key itself tells the desk to offer the step at close and
+   * to pre-fill «Сумма в кассе на начало». An older edge omits it.
+   */
+  last_closing_balance_minor?: string | null;
 };
 export type PosRegisterSettings = {
   version: number;
@@ -847,6 +909,11 @@ export type PosRegisterSettings = {
   payment_order: PosPaymentMethod[];
   removal_reasons: { code: string; name: string; writeoff: boolean }[];
   cash_types: { code: string; name: string; direction: 'in' | 'out' }[];
+  /**
+   * «Скидки на кассе» (edge 032): the live discounts of a schema-2 version. Absent on a 031 edge,
+   * for a schema-1 version, or when the list is malformed: the desk then offers no «Скидка».
+   */
+  discounts?: PosDiscount[];
 };
 export const TERMINAL_STATES = [
   'created',
@@ -977,6 +1044,12 @@ export function posConfig(value: unknown): PosConfig {
     desk_number: deskNumber(c.desk_number),
     kaspi_terminal_link: c.kaspi_terminal_link === true,
     register_settings: registerSettings(c.register_settings),
+    ...('last_closing_balance_minor' in c
+      ? {
+          last_closing_balance_minor:
+            c.last_closing_balance_minor === null ? null : minor(c.last_closing_balance_minor),
+        }
+      : {}),
   };
 }
 /** RegisterCashTypeCodeSchema / PosRemovalReasonCodeSchema (contracts register-settings.ts). */
@@ -1028,17 +1101,109 @@ export function registerSettings(value: unknown): PosRegisterSettings | null {
       new Set(cash_types.map((x) => x.code)).size !== cash_types.length
     )
       throw new Error('INVALID_RESPONSE');
+    const discounts = r.discounts === undefined ? undefined : posDiscounts(r.discounts);
     return {
       version: integer(r.version),
       payment_names,
       payment_order,
       removal_reasons,
       cash_types,
+      ...(discounts?.length ? { discounts } : {}),
     };
   } catch {
     return null;
   }
 }
+const CLOCK = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+const CLOCK_END = /^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/;
+const DISCOUNT_TENGE = /^[1-9][0-9]{0,14}00$/;
+/** PosDiscountSchema of pos/config; a malformed list is no list (never a refused config). */
+export function posDiscounts(value: unknown): PosDiscount[] | undefined {
+  try {
+    const list = array(value, 50).map((v): PosDiscount => {
+      const d = record(v),
+        s = record(d.schedule);
+      const tenge = (x: unknown) => {
+        if (x === null) return null;
+        if (typeof x !== 'string' || !DISCOUNT_TENGE.test(x)) throw new Error('INVALID_RESPONSE');
+        return x;
+      };
+      const kind = oneOf(d.kind, DISCOUNT_KINDS);
+      const percent = d.percent_bp === null ? null : integer(d.percent_bp, 1, 10000);
+      const value_minor = tenge(d.value_minor);
+      if (
+        (kind === 'percent') !== (percent !== null) ||
+        (kind === 'amount') !== (value_minor !== null)
+      )
+        throw new Error('INVALID_RESPONSE');
+      const at = (x: unknown) => (x === null ? null : date(x));
+      const weekdays = array(s.weekdays, 7).map((w) => integer(w, 1, 7));
+      const hours = array(s.hours, 4).map((h) => {
+        const w = record(h);
+        if (
+          typeof w.from !== 'string' ||
+          typeof w.to !== 'string' ||
+          !CLOCK.test(w.from) ||
+          !CLOCK_END.test(w.to) ||
+          w.from >= w.to
+        )
+          throw new Error('INVALID_RESPONSE');
+        return { from: w.from, to: w.to };
+      });
+      const channels = array(d.channels, SALES_CHANNELS.length).map((c) =>
+        oneOf(c, SALES_CHANNELS),
+      );
+      if (!weekdays.length || !channels.length) throw new Error('INVALID_RESPONSE');
+      return {
+        id: uuid(d.id),
+        name: text(d.name, 80),
+        receipt_name: d.receipt_name === null ? null : text(d.receipt_name, 40),
+        kind,
+        percent_bp: percent,
+        value_minor,
+        min_order_minor: tenge(d.min_order_minor),
+        partial: flag(d.partial),
+        channels,
+        schedule: { start_at: at(s.start_at), end_at: at(s.end_at), weekdays, hours },
+        requires_manager_pin: flag(d.requires_manager_pin),
+        combinable: flag(d.combinable),
+      };
+    });
+    if (new Set(list.map((d) => d.id.toLowerCase())).size !== list.length)
+      throw new Error('INVALID_RESPONSE');
+    return list;
+  } catch {
+    return undefined;
+  }
+}
+const ALMATY_OFFSET_MS = 5 * 60 * 60 * 1000;
+/**
+ * discountActiveAt of the contracts (pos-discounts.ts), repeated here because the cashier page
+ * loads no contracts code: [start_at, end_at), an ISO weekday and, with windows, one of them, in
+ * Almaty time (UTC+5). The POS only lists what applies now; the edge decides.
+ */
+export function discountActiveAt(schedule: PosDiscount['schedule'], at: Date): boolean {
+  const t = at.getTime();
+  if (schedule.start_at && t < Date.parse(schedule.start_at)) return false;
+  if (schedule.end_at && t >= Date.parse(schedule.end_at)) return false;
+  const local = new Date(t + ALMATY_OFFSET_MS);
+  const weekday = ((local.getUTCDay() + 6) % 7) + 1;
+  if (!schedule.weekdays.includes(weekday)) return false;
+  if (schedule.hours.length === 0) return true;
+  const hhmm = `${String(local.getUTCHours()).padStart(2, '0')}:${String(local.getUTCMinutes()).padStart(2, '0')}`;
+  return schedule.hours.some((h) => hhmm >= h.from && hhmm < h.to);
+}
+/** «12 %» / «2 000 ₸» / «сумма кассира» for the discount list. */
+export function discountValueLabel(d: Pick<PosDiscount, 'kind' | 'percent_bp' | 'value_minor'>) {
+  if (d.kind === 'percent') {
+    return String((d.percent_bp ?? 0) / 100).replace('.', ',') + ' %';
+  }
+  if (d.kind === 'amount') return money(d.value_minor ?? '0');
+  return 'сумма кассира';
+}
+/** The name a discount has on the order ticket and the guest's screen. */
+export const discountReceiptName = (d: Pick<AppliedDiscount, 'name' | 'receipt_name'>) =>
+  d.receipt_name ?? d.name;
 export function terminalPayment(value: unknown): TerminalPayment {
   const t = record(value);
   const optional = (v: unknown) => (v === null || v === undefined ? null : text(v, 300));
@@ -1240,13 +1405,14 @@ export const REFUND_REASON_NAMES: Record<RefundReason, string> = {
   cashier_error: 'Ошибка кассира',
   other: 'Другое',
 };
-/** Built-in names of the eight payment methods (contracts section 00). */
+/** Built-in names of the payment methods (contracts section 00; Wolt from edge 034). */
 export const PAYMENT_METHOD_NAMES: Record<PosPaymentMethod, string> = {
   cash: 'Наличные',
   kaspi_terminal: 'Kaspi терминал',
   kaspi_manual: 'Kaspi вручную',
   aggregator_yandex_eda: 'Яндекс Еда',
   aggregator_glovo: 'Glovo',
+  aggregator_wolt: 'Wolt',
   chocofood: 'ChocoFood',
   staff_meal: 'Питание сотрудника',
   marketing: 'Маркетинг',
@@ -1486,6 +1652,10 @@ export type ShiftReport = {
   fiscal: { pending: number; recorded: number; not_required: number };
   orders: { count: number; voided_count: number };
   report_at: string;
+  /** «Итоговое изъятие» (edge 033): only on a closed sales shift whose cashier took it. */
+  final_withdrawal_minor?: string;
+  /** «Остаток на конец смены» = counted - withdrawal; present with the withdrawal only. */
+  closing_balance_minor?: string;
 };
 /** Kaspi terminal money of a report: what the desk recorded, to compare with the terminal. */
 export const terminalNetMinor = (report: Pick<ShiftReport, 'methods'>) =>
@@ -1500,7 +1670,7 @@ export function shiftReport(value: unknown): ShiftReport {
   const r = record(value);
   const count = (v: unknown) => integer(v, 0, Number.MAX_SAFE_INTEGER);
   const nullable = <T>(v: unknown, parse: (x: unknown) => T) => (v === null ? null : parse(v));
-  const methods = array(r.methods, 8).map((x) => {
+  const methods = array(r.methods, PAYMENT_METHODS.length).map((x) => {
     const m = record(x);
     return {
       method: oneOf(m.method, PAYMENT_METHODS),
@@ -1509,7 +1679,7 @@ export function shiftReport(value: unknown): ShiftReport {
       count: count(m.count),
     };
   });
-  const channels = array(r.channels, 3).map((x) => {
+  const channels = array(r.channels, SALES_CHANNELS.length).map((x) => {
     const c = record(x);
     return {
       sales_channel: oneOf(c.sales_channel, SALES_CHANNELS),
@@ -1545,6 +1715,12 @@ export function shiftReport(value: unknown): ShiftReport {
     },
     orders: { count: count(o.count), voided_count: count(o.voided_count) },
     report_at: date(r.report_at),
+    ...(r.final_withdrawal_minor !== undefined || r.closing_balance_minor !== undefined
+      ? {
+          final_withdrawal_minor: minor(r.final_withdrawal_minor),
+          closing_balance_minor: minor(r.closing_balance_minor),
+        }
+      : {}),
   };
   const big = BigInt;
   const closed = report.state === 'closed';
@@ -1570,7 +1746,12 @@ export function shiftReport(value: unknown): ShiftReport {
           big(report.terminal_reported_minor) - terminalNetMinor(report)) ||
     new Set(methods.map((m) => m.method)).size !== methods.length ||
     new Set(channels.map((c) => c.sales_channel)).size !== channels.length ||
-    report.orders.voided_count > report.orders.count
+    report.orders.voided_count > report.orders.count ||
+    (report.final_withdrawal_minor !== undefined &&
+      (report.counted_cash_minor === null ||
+        big(report.final_withdrawal_minor) > big(report.counted_cash_minor) ||
+        big(report.closing_balance_minor!) !==
+          big(report.counted_cash_minor) - big(report.final_withdrawal_minor)))
   )
     throw new Error('INVALID_RESPONSE');
   return report;

@@ -38,8 +38,9 @@ test('summary counts what each aggregator sells', () => {
     product('b', { glovo: '1' }),
     product('c', { mobile: '1' }),
     product('d'),
+    product('e', { wolt: '1' }),
   ]);
-  assert.deepEqual(s, { total: 4, yandex_eda: 1, glovo: 2, none: 2 });
+  assert.deepEqual(s, { total: 5, yandex_eda: 1, glovo: 2, wolt: 1, none: 2 });
 });
 
 test('copy Yandex to Glovo fills only empty Glovo prices', () => {
@@ -64,11 +65,13 @@ test('filter by aggregator and search by name or article', () => {
     product('burger', { yandex_eda: '1' }),
     product('duo', { glovo: '1' }),
     product('water'),
+    product('pita', { wolt: '1' }),
   ];
   const ids = (q, f) => filterExternal(list, q, f).map((p) => p.id);
-  assert.deepEqual(ids('', 'all'), ['burger', 'duo', 'water']);
+  assert.deepEqual(ids('', 'all'), ['burger', 'duo', 'water', 'pita']);
   assert.deepEqual(ids('', 'yandex_eda'), ['burger']);
   assert.deepEqual(ids('', 'glovo'), ['duo']);
+  assert.deepEqual(ids('', 'wolt'), ['pita']);
   assert.deepEqual(ids('', 'none'), ['water']);
   assert.deepEqual(ids('DUO', 'all'), ['duo']);
   assert.deepEqual(ids('блюдо w', 'all'), ['water']);

@@ -97,6 +97,8 @@ const PAYMENT_METHODS = [
   'marketing',
   'kaspi_manual',
   'chocofood',
+  // Wolt (edge 034).
+  'aggregator_wolt',
 ];
 const REFUND_REASONS = [
   'guest_changed_mind',
@@ -204,7 +206,7 @@ function terminalHold(value) {
   id(q.quote_id);
   positive(q.total_minor);
   const d = exact(h.sale_draft, ['channel', 'serviceModeChosen', 'externalOrderRef', 'reviewed']);
-  if (!['hall', 'yandex_eda', 'glovo'].includes(d.channel)) fail();
+  if (!['hall', 'yandex_eda', 'glovo', 'wolt'].includes(d.channel)) fail();
   if (typeof d.serviceModeChosen !== 'boolean') fail();
   if (typeof d.externalOrderRef !== 'string' || d.externalOrderRef.length > 40) fail();
   if (d.reviewed !== null) {
@@ -324,10 +326,18 @@ export function validateJournal(key, raw, scope) {
       if (parts.length !== 3 || parts[0] !== 'cash-shifts' || parts[2] !== 'close') fail();
       id(parts[1]);
       // Today's close has exactly these three keys; closing a sales shift may add the Kaspi
-      // terminal total and the shift_close_pending_fiscal approval (contracts section 5.1).
+      // terminal total and the shift_close_pending_fiscal approval (contracts section 5.1), and
+      // on an edge with schema033 the final withdrawal («Итоговое изъятие», 0..counted).
       only(
         p.body,
-        ['expected_version', 'counted_cash_minor', 'reason', 'terminal_reported_minor', 'approval'],
+        [
+          'expected_version',
+          'counted_cash_minor',
+          'reason',
+          'terminal_reported_minor',
+          'approval',
+          'final_withdrawal_minor',
+        ],
         ['expected_version', 'counted_cash_minor', 'reason'],
       );
       integer(p.body.expected_version);
@@ -335,6 +345,10 @@ export function validateJournal(key, raw, scope) {
       text(p.body.reason);
       if (!p.body.reason.trim()) fail();
       if (p.body.terminal_reported_minor !== undefined) money(p.body.terminal_reported_minor);
+      if (p.body.final_withdrawal_minor !== undefined) {
+        money(p.body.final_withdrawal_minor);
+        if (BigInt(p.body.final_withdrawal_minor) > BigInt(p.body.counted_cash_minor)) fail();
+      }
       if (p.body.approval !== undefined) proof(p.body.approval);
     } else if (p.kind === 'sale') saleBody(p.path, p.body);
     else if (p.kind === 'void') {

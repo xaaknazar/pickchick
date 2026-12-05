@@ -49,6 +49,10 @@ import { setDeskNumber } from '../../scripts/pos-sales-setup.mjs';
 import { kaspiPosMigration } from '../../infra/windows/kaspi-pos-upgrade-db.mjs';
 import { posPairingMigration } from '../../infra/windows/pos-pairing-upgrade-db.mjs';
 import { registerSettingsMigration } from '../../infra/windows/register-settings-upgrade-db.mjs';
+import { posDiscountsMigration } from '../../infra/windows/pos-discounts-upgrade-db.mjs';
+import { cashShiftWithdrawalMigration } from '../../infra/windows/cash-shift-withdrawal-upgrade-db.mjs';
+import { woltMigration } from '../../infra/windows/wolt-upgrade-db.mjs';
+import { staffRosterMigration } from '../../infra/windows/staff-roster-upgrade-db.mjs';
 import { menuSyncWorkerGrants } from '../../infra/windows/menu-sync-worker-grants.mjs';
 import {
   KDS_TABLES,
@@ -1442,7 +1446,86 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
               .alreadyInstalled,
             true,
           );
-          // The ledger is the reviewed 001-031 of the repository, byte for byte.
+          // POS discounts (owner 04.12.2026): the guarded 032 accepts what the 031 tool left.
+          const discounts = { workerRole: menuSync.role, databaseDefaultsRevoked: false };
+          assert.equal(
+            (await tool(posDiscountsMigration, { mode: 'inspect', ...discounts })).applied,
+            false,
+          );
+          assert.equal(
+            (await tool(posDiscountsMigration, { mode: 'apply', ...discounts })).applied,
+            true,
+          );
+          assert.equal(
+            (await tool(posDiscountsMigration, { mode: 'inspect', ...discounts })).alreadyInstalled,
+            true,
+          );
+          // The 031 tool belongs to schema031 and is not run on 032.
+          await assert.rejects(
+            tool(registerSettingsMigration, { mode: 'inspect', ...settings }),
+            /Expected unchanged schema030 and only reviewed migration031/,
+          );
+          // «Итоговое изъятие» (backoffice-cash-shifts.md step 3): the guarded 033 accepts what
+          // the 032 tool left and adds only the runtime's UPDATE on the new column.
+          const withdrawal = {
+            runtimeRole: runtime.role,
+            workerRole: menuSync.role,
+            databaseDefaultsRevoked: false,
+          };
+          assert.equal(
+            (await tool(cashShiftWithdrawalMigration, { mode: 'inspect', ...withdrawal })).applied,
+            false,
+          );
+          assert.equal(
+            (await tool(cashShiftWithdrawalMigration, { mode: 'apply', ...withdrawal })).applied,
+            true,
+          );
+          assert.equal(
+            (await tool(cashShiftWithdrawalMigration, { mode: 'inspect', ...withdrawal }))
+              .alreadyInstalled,
+            true,
+          );
+          // The 032 tool belongs to schema032 and is not run on 033.
+          await assert.rejects(
+            tool(posDiscountsMigration, { mode: 'inspect', ...discounts }),
+            /Expected unchanged schema031 and only reviewed migration032/,
+          );
+          // Wolt (backoffice-wolt.md «Точка 034»): the guarded 034 accepts what the 033 tool left;
+          // no privilege changes, one disabled method row per branch.
+          assert.equal(
+            (await tool(woltMigration, { mode: 'inspect', ...withdrawal })).applied,
+            false,
+          );
+          const wolt = await tool(woltMigration, { mode: 'apply', ...withdrawal });
+          assert.deepEqual([wolt.applied, wolt.woltEnabled], [true, false]);
+          assert.equal(
+            (await tool(woltMigration, { mode: 'inspect', ...withdrawal })).alreadyInstalled,
+            true,
+          );
+          // The 033 tool belongs to schema033 and is not run on 034.
+          await assert.rejects(
+            tool(cashShiftWithdrawalMigration, { mode: 'inspect', ...withdrawal }),
+            /Expected unchanged schema032 and only reviewed migration033/,
+          );
+          // Staff roster (backoffice-staff.md «Сделано на точке (035)»): the guarded 035 accepts
+          // what the 034 tool left and adds only the worker's roster rights (EXECUTE on the apply
+          // function) and the runtime's read of the cloud PIN key; no roster is applied yet.
+          assert.equal(
+            (await tool(staffRosterMigration, { mode: 'inspect', ...withdrawal })).applied,
+            false,
+          );
+          const roster = await tool(staffRosterMigration, { mode: 'apply', ...withdrawal });
+          assert.deepEqual([roster.applied, roster.rosterVersions], [true, 0]);
+          assert.equal(
+            (await tool(staffRosterMigration, { mode: 'inspect', ...withdrawal })).alreadyInstalled,
+            true,
+          );
+          // The 034 tool belongs to schema034 and is not run on 035.
+          await assert.rejects(
+            tool(woltMigration, { mode: 'inspect', ...withdrawal }),
+            /Expected unchanged schema033 and only reviewed migration034/,
+          );
+          // The ledger is the reviewed 001-035 of the repository, byte for byte.
           const pinned = JSON.parse(
             await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
           );
@@ -1450,8 +1533,12 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             await ledger(pool),
             pinned.map(({ version, checksum }) => ({ version, checksum })),
           );
-          assert.equal(pinned.length, 31);
+          assert.equal(pinned.length, 35);
           assert.equal(pinned[30].version, '031_edge_register_settings.sql');
+          assert.equal(pinned[31].version, '032_edge_pos_discounts.sql');
+          assert.equal(pinned[32].version, '033_edge_cash_shift_final_withdrawal.sql');
+          assert.equal(pinned[33].version, '034_edge_wolt_channel.sql');
+          assert.equal(pinned[34].version, '035_edge_staff_roster.sql');
           // 031 deliberately lets the menu-sync worker reach two 026 relations (payment methods
           // and their audit), so the historical 026 tool, which admits only the runtime and the POS
           // sync worker there, now refuses: it belongs to schema026 and is not run on 031.

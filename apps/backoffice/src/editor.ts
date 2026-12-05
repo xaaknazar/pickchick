@@ -127,6 +127,7 @@ export function openEditor(
   const aggregators = [
     ['yandex_eda', 'Яндекс Еде'],
     ['glovo', 'Glovo'],
+    ['wolt', 'Wolt'],
   ] as const;
   const showAggregators = publicationSupport.aggregator_prices === true || hasAggregatorPrice(p);
   const channelInputs = new Map<PriceChannel, string>(

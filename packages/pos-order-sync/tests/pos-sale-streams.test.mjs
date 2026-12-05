@@ -185,3 +185,40 @@ test('kitchen stream: unpaid as before, pos_sale accepted and cancelled, nothing
   for (const mode of [undefined, 'payment_required', 'cloud_authorized', 'POS_SALE'])
     assert.throws(() => parseKitchenEvent(kitchenEvent(mode)), /INVALID_REQUEST/);
 });
+
+/** «Скидки на кассе» (edge 032): the quote of the cash vector with 350 ₸ off its only line. */
+function discountedQuote() {
+  const quote = quoteOf('sale_cash_with_change');
+  quote.lines[0].discount_minor = '35000';
+  quote.discount_minor = '35000';
+  quote.total_minor = '315000';
+  quote.discounts = [
+    {
+      discount_id: '10000000-0000-4000-8000-000000000a01',
+      revision: 2,
+      name: 'Синтетическая скидка 10',
+      receipt_name: 'Скидка',
+      kind: 'percent',
+      amount_minor: '35000',
+    },
+  ];
+  return quote;
+}
+
+test('order_commercial: a paid sale may carry discounts, nothing else may', () => {
+  const quote = QuoteSchema.parse(discountedQuote());
+  const paid = orderEvent(quote, { mode: 'pos_sale' });
+  assert.deepEqual(parseEvent(paid), paid);
+  assert.deepEqual(
+    parseEvent(orderEvent(quote, { type: 'order.cancelled', mode: 'pos_sale' })).payload.snapshot,
+    quote,
+  );
+  // An unpaid order never carries a discount.
+  invalid(orderEvent(quote, { mode: 'unpaid_service' }));
+  invalid(orderEvent(quote));
+  // The lines still add up to the subtotal.
+  const wrong = copy(quote);
+  wrong.lines[0].total_minor = '315000';
+  wrong.lines[0].unit_price_minor = '315000';
+  invalid(orderEvent(wrong, { mode: 'pos_sale' }));
+});

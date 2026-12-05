@@ -111,6 +111,26 @@ export const BackofficeErrorReasonSchema = z.enum([
   'REGISTER_SETTINGS_INVALID',
   'REGISTER_REASON_BUILTIN_MISSING',
   'REGISTER_NO_ACTIVE_REASON',
+  // «Скидки на кассе» (cloud 094, owner 04.12.2026): more live discounts at the cash desk than a
+  // register settings version holds (50), and a discount change while the API role may read the
+  // published register settings but not publish a new version (grants `on`, not `write`).
+  'REGISTER_DISCOUNTS_LIMIT',
+  'REGISTER_SETTINGS_READ_ONLY',
+  // «Кассовые смены и их приём» (cash-shifts.ts, cloud 095, owner 04.12.2026): cash_shift_accept
+  // of a shift the cloud knows without its Z, of a shift accepted already, and without the comment
+  // a discrepancy or a pending Webkassa receipt needs.
+  'CASH_SHIFT_NOT_CLOSED',
+  'CASH_SHIFT_ACCEPTED',
+  'CASH_SHIFT_COMMENT_REQUIRED',
+  // «Сотрудники и ПИН из кабинета» (pos-staff-roster.ts, cloud 097, owner 05.12.2026): the PIN is
+  // already the PIN of another employee of the branch; the card has no access to the cash desk
+  // (no cashier or shift manager access, not working or removed); more people with access to the
+  // cash desk than a roster version holds (200); a roster change while the API role may read the
+  // rosters but not write a new version (grants `on`, not `write`).
+  'STAFF_PIN_TAKEN',
+  'STAFF_PIN_NO_ACCESS',
+  'STAFF_ROSTER_LIMIT',
+  'STAFF_ROSTER_READ_ONLY',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {

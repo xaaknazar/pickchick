@@ -26,6 +26,7 @@ const escape = (s: string) =>
 export const providerName: Record<IncidentProvider, string> = {
   yandex_eda: 'Яндекс Еда',
   glovo: 'Glovo',
+  wolt: 'Wolt',
   other: 'Другой агрегатор',
 };
 export const incidentKindName: Record<IncidentKind, string> = {

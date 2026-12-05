@@ -117,11 +117,11 @@ const DetailsSchema = z
   .passthrough();
 /**
  * Cutover KDS (contracts section 5.2): aggregator order of a cashier sale. The pos lane writes
- * it for yandex_eda/glovo sales (the external order ref upper-case); same rule as
+ * it for yandex_eda/glovo/wolt sales (the external order ref upper-case; wolt from edge 034); same rule as
  * FulfillmentDeliverySchema and delivery_handovers (027). Absent for hall, ChocoFood and cloud.
  */
 export const SnapshotDeliverySchema = z.strictObject({
-  provider: z.enum(['yandex_eda', 'glovo']),
+  provider: z.enum(['yandex_eda', 'glovo', 'wolt']),
   externalNumber: z.string().regex(/^[A-Z0-9-]{3,40}$/),
 });
 export const SnapshotSchema = z
@@ -234,7 +234,7 @@ const noPhone = (text: string) =>
   !/(?:\+\s*7|(?<![\p{L}\p{N}-])8)(?:[\s()-]*\d){10}(?!\d)/u.test(text);
 export const CourierIncidentInputSchema = z.strictObject({
   orderId: uuid.optional(),
-  provider: z.enum(['yandex_eda', 'glovo', 'other']),
+  provider: z.enum(['yandex_eda', 'glovo', 'wolt', 'other']),
   claimedNumber: z
     .string()
     .trim()

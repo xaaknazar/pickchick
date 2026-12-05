@@ -1266,6 +1266,8 @@ test('method disabled: refused before an approval is asked; config shows methods
       { code: 'hall', enabled: true },
       { code: 'yandex_eda', enabled: true },
       { code: 'glovo', enabled: false },
+      // Schema034: Wolt is listed (its method row exists) and enabled here like every method.
+      { code: 'wolt', enabled: true },
     ]);
   });
 });
@@ -1560,6 +1562,8 @@ test('GET pos/config: 404 on an edge without schema026; fetch record per desk', 
             { code: 'hall', enabled: false },
             { code: 'yandex_eda', enabled: false },
             { code: 'glovo', enabled: false },
+            // Schema034: the Wolt channel of the disabled aggregator_wolt row.
+            { code: 'wolt', enabled: false },
           ],
           fiscal_mode: 'manual_webkassa',
           approval_ttl_seconds: 120,
@@ -1570,6 +1574,8 @@ test('GET pos/config: 404 on an edge without schema026; fetch record per desk', 
           kaspi_terminal_link: false,
           // Schema031: no register settings version applied yet.
           register_settings: null,
+          // Schema033: no closed shift on this desk yet, nothing to pre-fill.
+          last_closing_balance_minor: null,
         },
       );
       const fetch = async () =>
@@ -3000,7 +3006,8 @@ test('sales shift money: opened in pos_sale, expected with sales, change and ref
         report_at: undefined,
       },
     );
-    // All eight methods in contract order (sales/refunds/payments) and the three channels.
+    // All nine methods in contract order (sales/refunds/payments) and the four channels
+    // (schema034 lists aggregator_wolt and wolt: the point has the method row).
     assert.deepEqual(methods(x.methods), {
       cash: '398000/20000/2',
       kaspi_terminal: '300000/100000/1',
@@ -3010,12 +3017,14 @@ test('sales shift money: opened in pos_sale, expected with sales, change and ref
       marketing: '0/0/0',
       kaspi_manual: '349000/349000/1',
       chocofood: '0/0/0',
+      aggregator_wolt: '0/0/0',
     });
     assert.deepEqual(Object.keys(methods(x.methods)), ALL);
     assert.deepEqual(x.channels, [
       { sales_channel: 'hall', total_minor: '1396000', count: 4 },
       { sales_channel: 'yandex_eda', total_minor: '0', count: 0 },
       { sales_channel: 'glovo', total_minor: '389000', count: 1 },
+      { sales_channel: 'wolt', total_minor: '0', count: 0 },
     ]);
     assert.equal(
       sum(x.channels.map((row) => ({ amount_minor: row.total_minor }))),

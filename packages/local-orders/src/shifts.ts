@@ -21,6 +21,43 @@ import { buildShiftReport, pendingShiftReceipts, shiftCash } from './shift-repor
 import { appendPosSaleEvent } from './pos-outbox.js';
 import { requireCashType, runtimeRegisterSettings } from './register-settings.js';
 
+/**
+ * @internal Edge schema033 («Итоговое изъятие»): local_cash_shifts.final_withdrawal_minor exists and
+ * this role may set it at closing. Read through pg_attribute, so the same statement answers false
+ * on an edge without 033 (or without the runtime's UPDATE right on the column).
+ */
+export async function finalWithdrawalReady(client: DatabaseClient) {
+  return (
+    await client.query<{ ready: boolean }>(
+      `SELECT coalesce((SELECT has_column_privilege(a.attrelid,a.attnum,'UPDATE') FROM pg_attribute a
+         WHERE a.attrelid='local_cash_shifts'::regclass AND a.attname='final_withdrawal_minor'
+           AND NOT a.attisdropped),false) AS ready`,
+    )
+  ).rows[0]!.ready;
+}
+
+/**
+ * @internal The cash the last closed shift of this desk left in the drawer (schema033): its
+ * counted cash minus its final withdrawal, or its counted cash without one; null before the first
+ * closed shift. The column is read through to_jsonb, so this also works before 033.
+ */
+export async function lastClosingBalance(
+  client: DatabaseClient,
+  branchId: string,
+  terminalId: string,
+): Promise<string | null> {
+  const row = (
+    await client.query<{ counted: string; withdrawal: string | null }>(
+      `SELECT s.counted_cash_minor::text AS counted,to_jsonb(s)->>'final_withdrawal_minor' AS withdrawal
+       FROM local_cash_shifts s WHERE s.branch_id=$1 AND s.terminal_id=$2 AND s.state='closed'
+       ORDER BY s.closed_at DESC,s.id DESC LIMIT 1`,
+      [branchId, terminalId],
+    )
+  ).rows[0];
+  if (!row) return null;
+  return (BigInt(row.counted) - BigInt(row.withdrawal ?? '0')).toString();
+}
+
 /** Cash of a sales_mode shift (cutover 5.1); null for every other shift (no sales, as before). */
 type SalesCash = { cash_sales_minor: string; cash_refunds_minor: string } | null;
 
@@ -154,7 +191,10 @@ export function openCashShift(
  * manager's approval 'shift_close_pending_fiscal' for {shift_id, amount_minor: their sum}
  * (FISCAL_PENDING without it), typed on the shift's own cash desk. It closes first, then freezes
  * the PickChick Z report (pos_shift_reports, not fiscal) and appends its shift_report event; the
- * CashShift closed_report keeps the CashShift keys only.
+ * CashShift closed_report keeps the CashShift keys only. With schema033 a sales shift may also
+ * take final_withdrawal_minor («Итоговое изъятие», 0..counted): stored on the shift and carried by
+ * its Z report with the closing balance; refused for any other shift and on an edge without 033.
+ * Without it the close and its Z are exactly as before.
  */
 export function closeCashShift(
   pool: DatabasePool,
@@ -167,7 +207,14 @@ export function closeCashShift(
   const parsed = PosCashShiftCloseSchema.safeParse(input);
   if (!parsed.success || !UuidSchema.safeParse(shiftId).success)
     throw new OrderError('INVALID_REQUEST');
-  const { terminal_reported_minor: terminalReported, approval, ...closing } = parsed.data;
+  const {
+    terminal_reported_minor: terminalReported,
+    approval,
+    final_withdrawal_minor: withdrawal,
+    ...closing
+  } = parsed.data;
+  if (withdrawal !== undefined && BigInt(withdrawal) > BigInt(closing.counted_cash_minor))
+    throw new OrderError('INVALID_REQUEST');
   return command(
     pool,
     branchId,
@@ -188,7 +235,12 @@ export function closeCashShift(
             branchId,
           ])
         ).rows[0]?.sales_mode === true;
-      if (!sales && (terminalReported !== undefined || approval !== undefined))
+      if (
+        !sales &&
+        (terminalReported !== undefined || approval !== undefined || withdrawal !== undefined)
+      )
+        throw new OrderError('INVALID_REQUEST');
+      if (withdrawal !== undefined && !(await finalWithdrawalReady(client)))
         throw new OrderError('INVALID_REQUEST');
       let spent: ConsumedApproval | null = null;
       if (sales) {
@@ -214,11 +266,21 @@ export function closeCashShift(
         ...(await report(client, branchId, shiftId, cash)),
         ...(await drawer(client, branchId, shiftId, old.opening_cash_minor, cash)),
       };
+      // Schema033: a given withdrawal is set in the same closing UPDATE (the guard allows one
+      // open -> closed change); without it the statement is exactly the one before 033.
       await client.query(
         `UPDATE local_cash_shifts SET state='closed',version=version+1,closed_at=clock_timestamp(),
       closed_by_staff_id=$3,counted_cash_minor=$4,discrepancy_minor=$4::bigint-($6::jsonb->>'expected_cash_minor')::bigint,
-      closing_reason=$5,closed_report=$6 WHERE id=$1 AND branch_id=$2`,
-        [shiftId, branchId, actor.staff_id, closing.counted_cash_minor, closing.reason, snapshot],
+      closing_reason=$5,closed_report=$6${withdrawal === undefined ? '' : ',final_withdrawal_minor=$7'} WHERE id=$1 AND branch_id=$2`,
+        [
+          shiftId,
+          branchId,
+          actor.staff_id,
+          closing.counted_cash_minor,
+          closing.reason,
+          snapshot,
+          ...(withdrawal === undefined ? [] : [withdrawal]),
+        ],
       );
       if (sales) {
         const z = await buildShiftReport(

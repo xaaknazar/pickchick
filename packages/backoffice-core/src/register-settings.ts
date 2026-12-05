@@ -4,11 +4,17 @@ import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/
 import {
   REGISTER_BUILTIN_REASON_CODES,
   REGISTER_SETTINGS_SCHEMA_VERSION,
+  REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS,
+  REGISTER_SETTINGS_SCHEMA_VERSION_WOLT,
+  REGISTER_WOLT_PAYMENT_METHOD,
   RegisterSettingsPullRequestSchema,
   RegisterSettingsReceiptSchema,
   RegisterSettingsSchema,
+  RegisterSettingsV2Schema,
+  RegisterSettingsV3Schema,
   type PosPaymentMethod,
   type RegisterCashType,
+  type RegisterDiscount,
   type RegisterPaymentType,
   type RegisterRemovalReason,
   type RegisterSettingsPullRequest,
@@ -21,6 +27,7 @@ import {
   type DeviceAuth,
 } from '@pickchick/menu-sync';
 import { BackofficeError as ErrorCode } from './model.js';
+import { registerDiscounts } from './discounts.js';
 
 /**
  * «Справочники кассы» (stage 4 «Касса и зал», owner 04.12.2026; cloud 092,
@@ -40,6 +47,28 @@ import { BackofficeError as ErrorCode } from './model.js';
  *   device auth as station plans.
  * - appliedRemovalWriteoff: the «со списанием» flag of each reason in the newest version the
  *   edge applied (the nightly act of dish removals, realization.ts).
+ *
+ * «Скидки на кассе» (cloud 094, docs/operations/backoffice-pos-discounts.md): with 094 every new
+ * version is schema 2, the lists plus the active discounts of the branch (`discounts`, empty while
+ * the discount editor is not available). checksum is the SHA-256 of the stored version, checksum_v1
+ * the SHA-256 of its schema 1 form (registerSettingsV1Form: without `discounts`, schema_version 1).
+ * An edge that pulls with `accepts` [1, 2] (032) gets schema 2 and checksum; an edge without
+ * `accepts` (031) gets the schema 1 form and checksum_v1, byte for byte what 092 sent for a
+ * schema 1 version. The receipt names either checksum. A change of the active discounts publishes
+ * a new version with the lists of the newest one (publishRegisterSettingsDiscounts), only when the
+ * branch already has a version. Without 094 everything is exactly as in 092 (schema 1 only).
+ *
+ * «Wolt на кассе» (cloud 096, docs/operations/backoffice-wolt.md): with 096 every new version is
+ * schema 3, schema 2 with the ninth payment method aggregator_wolt (a set without it, from a
+ * cabinet before 096 or the lists of a schema 1/2 version, gets it switched off, named «Wolt»).
+ * Who gets what is decided by `accepts` of the pull, never guessed: [1, 2, 3] (edge 034) the
+ * stored version and checksum; [1, 2] (032/033) the schema 2 form (registerSettingsV2Form:
+ * without aggregator_wolt and without the Wolt channel of the discounts, a discount left without a
+ * channel dropped, schema_version 2) and its SHA-256, computed from the stored version; no
+ * `accepts` (031) the schema 1 form (also without aggregator_wolt) and checksum_v1. So an edge
+ * before 034 never receives aggregator_wolt or the channel wolt, which it would refuse
+ * INVALID_SETTINGS (it parses the eight methods of 092 and the three channels strictly). The
+ * receipt names any of the three checksums. Without 096 everything is exactly as in 094.
  */
 type Db = Pick<DatabaseClient, 'query'>;
 
@@ -51,7 +80,7 @@ export const REGISTER_SETTINGS_RELATIONS = Object.freeze([
   'bo_register_settings_edge_state',
 ]);
 
-/** Russian names of the eight payment methods in the order of the starter set. */
+/** Russian names of the eight payment methods of 092 in the order of the starter set. */
 export const REGISTER_PAYMENT_STARTER: readonly (readonly [PosPaymentMethod, string])[] =
   Object.freeze([
     ['cash', 'Наличные'],
@@ -63,6 +92,9 @@ export const REGISTER_PAYMENT_STARTER: readonly (readonly [PosPaymentMethod, str
     ['staff_meal', 'Питание персонала'],
     ['marketing', 'Маркетинг'],
   ] as const);
+/** The ninth method (cloud 096): its starter name and its place, right after Glovo. */
+export const REGISTER_WOLT_STARTER_NAME = 'Wolt';
+const WOLT_STARTER_INDEX = 6;
 /** Methods whose sale needs a fiscal receipt by default (contracts section 00). */
 const FISCAL_BY_DEFAULT: readonly PosPaymentMethod[] = ['cash', 'kaspi_terminal', 'kaspi_manual'];
 /** The cashier names of the six built-in reasons (apps/pos REFUND_REASON_NAMES). */
@@ -95,9 +127,16 @@ export type RegisterSettingsLists = {
  * edge keeps its own switches until a version is applied), the built-in reasons «со списанием»,
  * and the four iiko cash types.
  */
-export function registerSettingsStarter(): RegisterSettingsLists {
+export function registerSettingsStarter(wolt = false): RegisterSettingsLists {
+  const methods = wolt
+    ? [
+        ...REGISTER_PAYMENT_STARTER.slice(0, WOLT_STARTER_INDEX),
+        [REGISTER_WOLT_PAYMENT_METHOD, REGISTER_WOLT_STARTER_NAME] as const,
+        ...REGISTER_PAYMENT_STARTER.slice(WOLT_STARTER_INDEX),
+      ]
+    : REGISTER_PAYMENT_STARTER;
   return {
-    payment_types: REGISTER_PAYMENT_STARTER.map(([code, name], i) => ({
+    payment_types: methods.map(([code, name], i) => ({
       code,
       name,
       enabled: false,
@@ -164,6 +203,109 @@ export async function registerSettingsWritable(db: Db) {
   return r.rows[0]?.ok === true;
 }
 
+/** cloud 094 is installed: versions carry checksum_v1 and may be schema 2. */
+export async function registerSettings094(db: Db): Promise<boolean> {
+  const r = await db.query<{ ok: boolean }>(
+    `SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('bo_register_settings')
+       AND attname='checksum_v1' AND NOT attisdropped) ok`,
+  );
+  return r.rows[0]?.ok === true;
+}
+
+/** cloud 096 is installed: versions may be schema 3 (aggregator_wolt). */
+export async function registerSettings096(db: Db): Promise<boolean> {
+  const r = await db.query<{ ok: boolean }>(
+    `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('bo_register_settings')
+       AND conname='bo_register_settings_schema_096_check') ok`,
+  );
+  return r.rows[0]?.ok === true;
+}
+
+/** The payment types of 092: without aggregator_wolt (an older edge parses exactly eight). */
+const withoutWoltPayment = (types: unknown) =>
+  Array.isArray(types)
+    ? types.filter((t) => !isObject(t) || t['code'] !== REGISTER_WOLT_PAYMENT_METHOD)
+    : types;
+/** The discounts as an edge before 034 takes them: no channel wolt, none left without a channel. */
+const withoutWoltDiscountChannels = (discounts: unknown) =>
+  Array.isArray(discounts)
+    ? discounts.flatMap((d) => {
+        if (!isObject(d) || !Array.isArray(d['channels'])) return [d];
+        if (!d['channels'].includes('wolt')) return [d];
+        const channels = d['channels'].filter((c) => c !== 'wolt');
+        return channels.length ? [{ ...d, channels }] : [];
+      })
+    : discounts;
+
+/**
+ * The schema 1 form of a stored version (what an edge without `accepts` receives): a schema 1
+ * version as it is; a schema 2 or 3 one without `discounts` (and without aggregator_wolt) and with
+ * schema_version 1, every other key in its place.
+ */
+export function registerSettingsV1Form(payload: Record<string, unknown>): Record<string, unknown> {
+  const schema = payload['schema_version'];
+  if (
+    schema !== REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS &&
+    schema !== REGISTER_SETTINGS_SCHEMA_VERSION_WOLT
+  )
+    return payload;
+  return Object.fromEntries(
+    Object.entries(payload)
+      .filter(([key]) => key !== 'discounts')
+      .map(([key, value]) =>
+        key === 'schema_version'
+          ? [key, REGISTER_SETTINGS_SCHEMA_VERSION]
+          : key === 'payment_types'
+            ? [key, withoutWoltPayment(value)]
+            : [key, value],
+      ),
+  );
+}
+
+/**
+ * The schema 2 form of a stored version (what an edge with `accepts` [1, 2] receives, 032/033): a
+ * schema 1 or 2 version as it is; a schema 3 one without aggregator_wolt, without the channel wolt
+ * of its discounts (a discount of Wolt only is left out) and with schema_version 2, every other
+ * key in its place.
+ */
+export function registerSettingsV2Form(payload: Record<string, unknown>): Record<string, unknown> {
+  if (payload['schema_version'] !== REGISTER_SETTINGS_SCHEMA_VERSION_WOLT) return payload;
+  return Object.fromEntries(
+    Object.entries(payload).map(([key, value]) =>
+      key === 'schema_version'
+        ? [key, REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS]
+        : key === 'payment_types'
+          ? [key, withoutWoltPayment(value)]
+          : key === 'discounts'
+            ? [key, withoutWoltDiscountChannels(value)]
+            : [key, value],
+    ),
+  );
+}
+
+/**
+ * A set of lists for a schema 3 version: aggregator_wolt added switched off, named «Wolt», sorted
+ * after the methods there are, when the set does not have it (a cabinet before 096, or the lists
+ * of a schema 1/2 version). A set that has it stays as it is.
+ */
+export function withWoltPaymentType(lists: RegisterSettingsLists): RegisterSettingsLists {
+  if (lists.payment_types.some((t) => t.code === REGISTER_WOLT_PAYMENT_METHOD)) return lists;
+  const sort = Math.min(999, Math.max(-10, ...lists.payment_types.map((t) => t.sort)) + 10);
+  return {
+    ...lists,
+    payment_types: byOrder([
+      ...lists.payment_types,
+      {
+        code: REGISTER_WOLT_PAYMENT_METHOD,
+        name: REGISTER_WOLT_STARTER_NAME,
+        enabled: false,
+        fiscal_policy: 'not_required',
+        sort,
+      },
+    ]),
+  };
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 /** Is this query of GET .../ops/nomenclature the register settings (`register=settings`)? */
 export const isRegisterSettingsQuery = (input: unknown) =>
@@ -181,16 +323,28 @@ const listsOf = (payload: RegisterSettingsLists): RegisterSettingsLists => ({
 type Latest = {
   id: string;
   version: number;
-  payload: RegisterSettingsLists & { published_at: string };
+  payload: RegisterSettingsLists & {
+    published_at: string;
+    schema_version: number;
+    discounts?: RegisterDiscount[];
+  };
   delivered_at: Date | null;
   result: 'applied' | 'rejected' | null;
   reason: string | null;
   recorded_at: Date | null;
+  /**
+   * The edge answered for a reduced form of the version: the schema 1 form of a version that holds
+   * discounts (an edge 031), or any older form of a schema 3 version (an edge before 034 never
+   * got aggregator_wolt). Publishing the same set again then makes a new version.
+   */
+  answered_without_discounts: boolean;
 };
 async function latestOf(db: Db, branch: string): Promise<Latest | undefined> {
   return (
     await db.query<Latest>(
-      `SELECT s.id,s.version,s.payload,d.first_delivered_at delivered_at,r.result,r.reason,r.recorded_at
+      `SELECT s.id,s.version,s.payload,d.first_delivered_at delivered_at,r.result,r.reason,r.recorded_at,
+         coalesce(r.checksum<>s.checksum AND (jsonb_array_length(s.payload->'discounts')>0
+           OR s.schema_version=3),false) answered_without_discounts
        FROM bo_register_settings s
        LEFT JOIN bo_register_settings_deliveries d ON d.settings_id=s.id
        LEFT JOIN bo_register_settings_receipts r ON r.settings_id=s.id
@@ -222,6 +376,23 @@ export interface RegisterSettingsView {
     /** Newest version the edge applied (it serves this one while a newer one is pending). */
     applied_version: number | null;
   };
+  /**
+   * «Скидки на кассе» (cloud 094): schema of the newest version (1 before 094, null without one)
+   * and its discounts (RegisterDiscountSchema; empty for schema 1).
+   */
+  schema_version: number | null;
+  discounts: RegisterDiscount[];
+  /**
+   * The newest version the edge applied: its schema as the edge took it (1 = an edge without
+   * discounts, 031, or a schema 1 version; 2 = without Wolt, 032/033, or a schema 2 version) and
+   * the discounts it holds, by id and revision (the cabinet's «На кассе» of each discount). null
+   * before the first applied version.
+   */
+  applied: {
+    version: number;
+    schema_version: number;
+    discounts: { id: string; revision: number }[];
+  } | null;
   /** BACKOFFICE_REGISTER_SETTINGS_DELIVERY_ENABLED: the edge routes answer. */
   delivery_enabled: boolean;
   /** The actor has register.settings and the role may publish (grants `write`). */
@@ -241,19 +412,46 @@ export async function readRegisterSettings(
   if (!isObject(input) || Object.keys(input).some((k) => k !== 'register'))
     throw new ErrorCode('INVALID_REQUEST');
   const latest = await latestOf(db, branch);
-  const applied = (
-    await db.query<{ version: number }>(
-      `SELECT version FROM bo_register_settings_receipts
-       WHERE branch_id=$1 AND result='applied' ORDER BY version DESC LIMIT 1`,
+  const appliedRow = (
+    await db.query<{
+      version: number;
+      checksum: string;
+      stored: string;
+      payload: Record<string, unknown>;
+    }>(
+      `SELECT r.version,r.checksum,s.checksum stored,s.payload
+       FROM bo_register_settings_receipts r
+       JOIN bo_register_settings s ON s.id=r.settings_id AND s.branch_id=r.branch_id
+       WHERE r.branch_id=$1 AND r.result='applied' ORDER BY r.version DESC LIMIT 1`,
       [branch],
     )
   ).rows[0];
+  // The form the edge took is the one whose checksum it answered with (pullRegisterSettings).
+  const appliedForm = appliedRow
+    ? appliedRow.checksum === appliedRow.stored
+      ? appliedRow.payload
+      : hashJson(registerSettingsV2Form(appliedRow.payload)) === appliedRow.checksum
+        ? registerSettingsV2Form(appliedRow.payload)
+        : registerSettingsV1Form(appliedRow.payload)
+    : null;
+  const appliedSchema = Number(appliedForm?.['schema_version'] ?? 1);
+  const appliedDiscounts =
+    appliedSchema >= REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS &&
+    Array.isArray(appliedForm?.['discounts'])
+      ? (appliedForm['discounts'] as RegisterDiscount[]).map((d) => ({
+          id: d.id,
+          revision: d.revision,
+        }))
+      : [];
+  const applied = appliedRow ? { version: appliedRow.version } : undefined;
   return {
     version: latest?.version ?? null,
     settings_id: latest?.id ?? null,
     published_at: latest?.payload.published_at ?? null,
     starter: !latest,
-    payload: latest ? listsOf(latest.payload) : registerSettingsStarter(),
+    payload: latest
+      ? listsOf(latest.payload)
+      : registerSettingsStarter(await registerSettings096(db)),
     delivery: {
       state: !latest
         ? 'none'
@@ -263,6 +461,15 @@ export async function readRegisterSettings(
       recorded_at: iso(latest?.recorded_at ?? null),
       applied_version: applied?.version ?? null,
     },
+    schema_version: latest?.payload.schema_version ?? null,
+    discounts: latest?.payload.discounts ?? [],
+    applied: applied
+      ? {
+          version: applied.version,
+          schema_version: appliedSchema,
+          discounts: appliedDiscounts,
+        }
+      : null,
     delivery_enabled: access.deliveryEnabled,
     can_edit: access.canEdit,
   };
@@ -322,6 +529,15 @@ const REFINEMENTS: Readonly<
     path: 'removal_reasons',
   },
   'Cash type codes are unique': { reason: 'REGISTER_SETTINGS_INVALID', path: 'cash_types' },
+  // Wolt (cloud 096): only a schema 3 version has aggregator_wolt.
+  'Schema 1 and 2 carry the eight methods of 092': {
+    reason: 'REGISTER_SETTINGS_INVALID',
+    path: 'payment_types',
+  },
+  'Schema 3 carries aggregator_wolt': {
+    reason: 'REGISTER_SETTINGS_INVALID',
+    path: 'payment_types',
+  },
 });
 
 /**
@@ -349,32 +565,34 @@ export interface RegisterSettingsPublished {
 /**
  * register_settings_publish in the caller's back-office command transaction (the envelope holds
  * the branch lock, the request id and bo_audit). The newest version is returned unchanged when it
- * already has exactly this set (each list ordered by sort, then code), the edge did not reject it
- * and the edge did not report another version after confirming it (a restored or replaced edge:
- * then only a new version delivers the set again, pull never re-offers an answered version). The
- * version is above every cloud version and above the version the edge reports as active.
+ * already has exactly this set (each list ordered by sort, then code) and the same discounts, the
+ * edge did not reject it and the edge did not report another version after confirming it (a
+ * restored or replaced edge: then only a new version delivers the set again, pull never re-offers
+ * an answered version). The version is above every cloud version and above the version the edge
+ * reports as active. `discounts`: the active discounts go into the version (the discount editor is
+ * available, discounts.ts discountsAvailable); otherwise a schema 2 version has none.
  */
 export async function publishRegisterSettings(
   db: Db,
   branch: string,
   actor: string,
   c: RegisterSettingsPublishInput,
+  options: { discounts?: boolean } = {},
 ): Promise<{
   result: RegisterSettingsPublished;
   before: (RegisterSettingsLists & { version: number }) | null;
   entity: string;
 }> {
   await lockSettings(db, branch);
-  const org = (
-    await db.query<{ organization_id: string }>(
-      'SELECT organization_id FROM branches WHERE id=$1',
-      [branch],
-    )
-  ).rows[0]?.organization_id;
-  if (!org) throw new ErrorCode('NOT_FOUND');
+  const org = await organizationOf(db, branch);
   const now = (await db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!.now;
-  const draft = RegisterSettingsSchema.safeParse({
-    schema_version: REGISTER_SETTINGS_SCHEMA_VERSION,
+  // With 096 a set may carry aggregator_wolt (checked as schema 3); a set without it (a cabinet
+  // before 096) is checked as before and gets it switched off in writeVersion. Without 096 a set
+  // with it is refused (REGISTER_SETTINGS_INVALID, payment_types).
+  const wolt =
+    (await registerSettings096(db)) &&
+    c.payment_types.some((t) => isObject(t) && t['code'] === REGISTER_WOLT_PAYMENT_METHOD);
+  const identity = {
     settings_id: randomUUID(),
     branch_id: branch,
     version: 1,
@@ -382,13 +600,63 @@ export async function publishRegisterSettings(
     payment_types: c.payment_types,
     removal_reasons: c.removal_reasons,
     cash_types: c.cash_types,
-  });
+  };
+  const draft = wolt
+    ? RegisterSettingsV3Schema.safeParse({
+        schema_version: REGISTER_SETTINGS_SCHEMA_VERSION_WOLT,
+        ...identity,
+        discounts: [],
+      })
+    : RegisterSettingsSchema.safeParse({
+        schema_version: REGISTER_SETTINGS_SCHEMA_VERSION,
+        ...identity,
+      });
   if (!draft.success) throw registerSettingsRefusal(draft.error.issues);
   const lists: RegisterSettingsLists = {
     payment_types: byOrder(draft.data.payment_types),
     removal_reasons: byOrder(draft.data.removal_reasons),
     cash_types: byOrder(draft.data.cash_types),
   };
+  return writeVersion(db, branch, org, actor, now, lists, options.discounts === true);
+}
+
+async function organizationOf(db: Db, branch: string) {
+  const org = (
+    await db.query<{ organization_id: string }>(
+      'SELECT organization_id FROM branches WHERE id=$1',
+      [branch],
+    )
+  ).rows[0]?.organization_id;
+  if (!org) throw new ErrorCode('NOT_FOUND');
+  return org;
+}
+
+/** What a version says, for "nothing changed": the lists and the discounts (none in schema 1). */
+const contentOf = (
+  lists: RegisterSettingsLists,
+  discounts: readonly RegisterDiscount[] | undefined,
+) => canonicalJson({ ...listsOf(lists), discounts: discounts ?? [] });
+
+/** The shared write of a version (publishRegisterSettings, publishRegisterSettingsDiscounts). */
+async function writeVersion(
+  db: Db,
+  branch: string,
+  org: string,
+  actor: string,
+  now: Date,
+  setLists: RegisterSettingsLists,
+  withDiscounts: boolean,
+) {
+  let lists = setLists;
+  // Without cloud 094 the version is schema 1, exactly as in 092; with 096 schema 3, with the
+  // ninth method always there (switched off when the set has none) and the Wolt discounts.
+  const wolt = await registerSettings096(db);
+  if (wolt) lists = withWoltPaymentType(lists);
+  const discounts = (await registerSettings094(db))
+    ? withDiscounts
+      ? await registerDiscounts(db, branch, { wolt })
+      : []
+    : null;
   const latest = await latestOf(db, branch);
   const edge = (
     await db.query<{
@@ -408,11 +676,14 @@ export async function publishRegisterSettings(
     edge !== undefined &&
     edge.observed_at.getTime() > latest.recorded_at.getTime() &&
     edge.active_settings_id !== latest.id;
+  // An edge that took the newest version without its discounts (031) gets them only from a new
+  // version once it is 032: publishing the same set again makes one.
   if (
     latest &&
     latest.result !== 'rejected' &&
     !edgeLostLatest &&
-    canonicalJson(listsOf(latest.payload)) === canonicalJson(lists)
+    !latest.answered_without_discounts &&
+    contentOf(latest.payload, latest.payload.discounts) === contentOf(lists, discounts ?? undefined)
   )
     return {
       result: { version: latest.version, settings_id: latest.id, changed: false },
@@ -421,30 +692,92 @@ export async function publishRegisterSettings(
     };
   const version = Math.max(latest?.version ?? 0, edge?.active_version ?? 0) + 1;
   if (version > 2147483647) throw new ErrorCode('CONFLICT');
-  const settings = RegisterSettingsSchema.parse({
-    ...draft.data,
-    ...lists,
+  const identity = {
+    settings_id: randomUUID(),
+    branch_id: branch,
     version,
-  });
-  await db.query(
-    `INSERT INTO bo_register_settings(id,branch_id,organization_id,version,schema_version,payload,checksum,actor_id)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [
-      settings.settings_id,
-      branch,
-      org,
-      version,
-      REGISTER_SETTINGS_SCHEMA_VERSION,
-      settings,
-      hashJson(settings),
-      actor,
-    ],
-  );
-  return {
-    result: { version, settings_id: settings.settings_id, changed: true },
-    before,
-    entity: settings.settings_id,
+    published_at: now.toISOString(),
   };
+  if (discounts === null) {
+    const settings = RegisterSettingsSchema.parse({
+      schema_version: REGISTER_SETTINGS_SCHEMA_VERSION,
+      ...identity,
+      ...lists,
+    });
+    await db.query(
+      `INSERT INTO bo_register_settings(id,branch_id,organization_id,version,schema_version,payload,checksum,actor_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        settings.settings_id,
+        branch,
+        org,
+        version,
+        REGISTER_SETTINGS_SCHEMA_VERSION,
+        settings,
+        hashJson(settings),
+        actor,
+      ],
+    );
+  } else {
+    const parsed = (wolt ? RegisterSettingsV3Schema : RegisterSettingsV2Schema).safeParse({
+      schema_version: wolt
+        ? REGISTER_SETTINGS_SCHEMA_VERSION_WOLT
+        : REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS,
+      ...identity,
+      ...lists,
+      discounts,
+    });
+    if (!parsed.success)
+      throw new ErrorCode('INVALID_REQUEST', 'REGISTER_SETTINGS_INVALID', 'discounts');
+    const settings = parsed.data;
+    const v1 = RegisterSettingsSchema.parse(registerSettingsV1Form(settings));
+    await db.query(
+      `INSERT INTO bo_register_settings(id,branch_id,organization_id,version,schema_version,payload,checksum,
+         checksum_v1,actor_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        settings.settings_id,
+        branch,
+        org,
+        version,
+        settings.schema_version,
+        settings,
+        hashJson(settings),
+        hashJson(v1),
+        actor,
+      ],
+    );
+  }
+  return {
+    result: { version, settings_id: identity.settings_id, changed: true },
+    before,
+    entity: identity.settings_id,
+  };
+}
+
+/**
+ * «Скидки на кассе»: after a command that changed the active discounts of the branch (discount_state
+ * or discount_save of an active discount), in the same transaction, a new version with the lists
+ * of the newest version and the active discounts now, published by `actor` (the manager who
+ * changed the discount). Nothing (null) without cloud 094, without read rights on 092 or before the
+ * first version of the branch («Сначала опубликуйте справочники кассы»). A role that may read but
+ * not publish versions (grants `on`) refuses the command: NOT_READY/REGISTER_SETTINGS_READ_ONLY,
+ * so a discount never changes in the cloud while the cash desk keeps the old one silently.
+ */
+export async function publishRegisterSettingsDiscounts(
+  db: Db,
+  branch: string,
+  actor: string,
+): Promise<RegisterSettingsPublished | null> {
+  if (!(await registerSettingsReady(db)) || !(await registerSettings094(db))) return null;
+  await lockSettings(db, branch);
+  const latest = await latestOf(db, branch);
+  if (!latest) return null;
+  if (!(await registerSettingsWritable(db)))
+    throw new ErrorCode('NOT_READY', 'REGISTER_SETTINGS_READ_ONLY');
+  const org = await organizationOf(db, branch);
+  const now = (await db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!.now;
+  return (await writeVersion(db, branch, org, actor, now, listsOf(latest.payload), true)).result;
 }
 
 /**
@@ -478,9 +811,17 @@ export async function pullRegisterSettings(pool: DatabasePool, auth: DeviceAuth,
     const branch = await authenticateDevice(db, auth);
     await lockSettings(db, branch);
     await recordEdgeState(db, branch, auth.deviceId, parsed.data);
+    // checksum_v1 exists from cloud 094 on; before it every version is schema 1.
     const latest = (
-      await db.query<{ id: string; payload: unknown; checksum: string; answered: boolean }>(
-        `SELECT s.id,s.payload,s.checksum,r.settings_id IS NOT NULL AS answered
+      await db.query<{
+        id: string;
+        payload: Record<string, unknown>;
+        checksum: string;
+        checksum_v1: string;
+        answered: boolean;
+      }>(
+        `SELECT s.id,s.payload,s.checksum,coalesce(to_jsonb(s)->>'checksum_v1',s.checksum) checksum_v1,
+           r.settings_id IS NOT NULL AS answered
          FROM bo_register_settings s
          LEFT JOIN bo_register_settings_receipts r ON r.settings_id=s.id
          WHERE s.branch_id=$1 ORDER BY s.version DESC LIMIT 1`,
@@ -495,7 +836,26 @@ export async function pullRegisterSettings(pool: DatabasePool, auth: DeviceAuth,
          deliveries=least(d.deliveries+1,2147483647)`,
       [latest.id, branch, auth.deviceId],
     );
-    return { delivery: { settings: latest.payload, checksum: latest.checksum } };
+    // 034 lists 3 in `accepts`, 032 lists 2 (it gets the schema 2 form: no Wolt), an edge without
+    // it (031) gets the schema 1 form.
+    const accepts = parsed.data.accepts ?? [];
+    if (accepts.includes(3))
+      return { delivery: { settings: latest.payload, checksum: latest.checksum } };
+    if (accepts.includes(2)) {
+      const settings = registerSettingsV2Form(latest.payload);
+      return {
+        delivery: {
+          settings,
+          checksum: settings === latest.payload ? latest.checksum : hashJson(settings),
+        },
+      };
+    }
+    return {
+      delivery: {
+        settings: registerSettingsV1Form(latest.payload),
+        checksum: latest.checksum_v1,
+      },
+    };
   });
 }
 
@@ -516,13 +876,26 @@ export async function recordRegisterSettingsReceipt(
     if (receipt.branch_id !== branch) throw new SyncError('NOT_FOUND');
     await lockSettings(db, branch);
     const settings = (
-      await db.query<{ version: number; checksum: string }>(
-        'SELECT version,checksum FROM bo_register_settings WHERE id=$1 AND branch_id=$2',
+      await db.query<{
+        version: number;
+        checksum: string;
+        checksum_v1: string;
+        payload: Record<string, unknown>;
+      }>(
+        `SELECT version,checksum,coalesce(to_jsonb(s)->>'checksum_v1',checksum) checksum_v1,payload
+         FROM bo_register_settings s WHERE id=$1 AND branch_id=$2`,
         [receipt.settings_id, branch],
       )
     ).rows[0];
     if (!settings) throw new SyncError('NOT_FOUND');
-    if (settings.version !== receipt.version || settings.checksum !== receipt.checksum)
+    // The edge answers for the form it received: the stored one (checksum), the schema 2 form of
+    // a schema 3 version (its SHA-256) or the schema 1 form (checksum_v1).
+    if (
+      settings.version !== receipt.version ||
+      (settings.checksum !== receipt.checksum &&
+        settings.checksum_v1 !== receipt.checksum &&
+        hashJson(registerSettingsV2Form(settings.payload)) !== receipt.checksum)
+    )
       throw new SyncError('CONFLICT');
     const payloadHash = hashJson(receipt);
     const result = { settings_id: receipt.settings_id, recorded: true as const };

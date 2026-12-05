@@ -198,6 +198,29 @@ export class Resources implements OnApplicationShutdown {
               );
               if (!rights.rows[0]?.ok) throw new Error('Register settings grants unavailable');
             }
+            // «Сотрудники и ПИН из кабинета» (cloud097): with the staff positions, its schema and
+            // its write grants when enabled.
+            const staffRoster = process.env['BACKOFFICE_STAFF_ROSTER_ENABLED'] ?? 'false';
+            if (!['true', 'false'].includes(staffRoster))
+              throw new Error('Invalid staff roster flag');
+            if (staffRoster === 'true') {
+              if (this.config.backofficeStaffPositionsEnabled !== true)
+                throw new Error(
+                  'BACKOFFICE_STAFF_ROSTER_ENABLED requires BACKOFFICE_STAFF_POSITIONS_ENABLED',
+                );
+              const ledger = await this.pool.query(
+                "SELECT 1 FROM schema_migrations WHERE scope='cloud' AND version='097_cloud_pos_staff_roster.sql'",
+              );
+              if (ledger.rowCount !== 1) throw new Error('Staff roster schema unavailable');
+              const rights = await this.pool.query(
+                `SELECT bool_and(has_table_privilege(current_user,t,'SELECT,INSERT')) AND
+                  has_column_privilege(current_user,'bo_pos_staff_pins','verifier','UPDATE') AND
+                  has_column_privilege(current_user,'bo_pos_staff_roster_deliveries','deliveries','UPDATE') AND
+                  has_column_privilege(current_user,'bo_pos_staff_roster_edge_state','active_version','UPDATE') ok
+                  FROM unnest(ARRAY['bo_pos_staff_pin_keys','bo_pos_staff_pins','bo_pos_staff_rosters','bo_pos_staff_roster_deliveries','bo_pos_staff_roster_receipts','bo_pos_staff_roster_edge_state']) t`,
+              );
+              if (!rights.rows[0]?.ok) throw new Error('Staff roster grants unavailable');
+            }
           }
           if (this.config.testOrderFlowEnabled) {
             for (const migration of [

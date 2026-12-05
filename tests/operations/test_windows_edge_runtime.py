@@ -142,7 +142,17 @@ class WindowsEdgePackageTests(unittest.TestCase):
                  # Register settings: edge 031 upgrade of a running point and its grant modules.
                  'infra/windows/register-settings-upgrade-db.mjs',
                  'infra/windows/register-settings-grants.mjs',
-                 'infra/windows/menu-sync-worker-grants.mjs']
+                 'infra/windows/menu-sync-worker-grants.mjs',
+                 # POS discounts: edge 032 upgrade of a running point.
+                 'infra/windows/pos-discounts-upgrade-db.mjs',
+                 # Final withdrawal at cash shift close: edge 033 upgrade and its one grant.
+                 'infra/windows/cash-shift-withdrawal-upgrade-db.mjs',
+                 'infra/windows/cash-shift-withdrawal-grants.mjs',
+                 # Wolt, the third aggregator: edge 034 upgrade (no grant).
+                 'infra/windows/wolt-upgrade-db.mjs',
+                 # Staff roster from the back office: edge 035 upgrade and its grants.
+                 'infra/windows/staff-roster-upgrade-db.mjs',
+                 'infra/windows/staff-roster-grants.mjs']
         # Workspace packages of the runtime closure: the build roots and their dependencies.
         workspace = {}
         for manifest in [*repo.glob('packages/*/package.json'), *repo.glob('services/*/package.json')]:
@@ -194,7 +204,9 @@ class WindowsEdgePackageTests(unittest.TestCase):
             self.assertEqual(pinned[row['version']], row['checksum'], row['version'])
         tools = {name: (repo / 'infra/windows' / name).read_text()
                  for name in ('pos-sales-upgrade-db.mjs', 'kds-upgrade-db.mjs', 'kaspi-pos-upgrade-db.mjs',
-                              'pos-pairing-upgrade-db.mjs', 'register-settings-upgrade-db.mjs')}
+                              'pos-pairing-upgrade-db.mjs', 'register-settings-upgrade-db.mjs',
+                              'pos-discounts-upgrade-db.mjs', 'cash-shift-withdrawal-upgrade-db.mjs',
+                              'wolt-upgrade-db.mjs', 'staff-roster-upgrade-db.mjs')}
         for tool, constant, migration in (
                 ('pos-sales-upgrade-db.mjs', 'POS_SALES_SHA256', '026_edge_pos_sales.sql'),
                 ('kds-upgrade-db.mjs', 'KDS_SHA256', '027_edge_kds_foundation.sql'),
@@ -204,7 +216,19 @@ class WindowsEdgePackageTests(unittest.TestCase):
                 ('pos-pairing-upgrade-db.mjs', 'POS_PAIRING_SHA256', '030_edge_pos_pairing.sql'),
                 ('register-settings-upgrade-db.mjs', 'POS_PAIRING_SHA256', '030_edge_pos_pairing.sql'),
                 ('register-settings-upgrade-db.mjs', 'REGISTER_SETTINGS_SHA256',
-                 '031_edge_register_settings.sql')):
+                 '031_edge_register_settings.sql'),
+                ('pos-discounts-upgrade-db.mjs', 'REGISTER_SETTINGS_SHA256',
+                 '031_edge_register_settings.sql'),
+                ('pos-discounts-upgrade-db.mjs', 'POS_DISCOUNTS_SHA256', '032_edge_pos_discounts.sql'),
+                ('cash-shift-withdrawal-upgrade-db.mjs', 'POS_DISCOUNTS_SHA256',
+                 '032_edge_pos_discounts.sql'),
+                ('cash-shift-withdrawal-upgrade-db.mjs', 'CASH_SHIFT_WITHDRAWAL_SHA256',
+                 '033_edge_cash_shift_final_withdrawal.sql'),
+                ('wolt-upgrade-db.mjs', 'CASH_SHIFT_WITHDRAWAL_SHA256',
+                 '033_edge_cash_shift_final_withdrawal.sql'),
+                ('wolt-upgrade-db.mjs', 'WOLT_SHA256', '034_edge_wolt_channel.sql'),
+                ('staff-roster-upgrade-db.mjs', 'WOLT_SHA256', '034_edge_wolt_channel.sql'),
+                ('staff-roster-upgrade-db.mjs', 'STAFF_ROSTER_SHA256', '035_edge_staff_roster.sql')):
             found = re.search(r'export const ' + constant + r" =\s*'([a-f0-9]{64})'", tools[tool])
             self.assertIsNotNone(found, constant)
             self.assertEqual(pinned[migration], found.group(1), migration)

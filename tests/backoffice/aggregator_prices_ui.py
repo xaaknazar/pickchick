@@ -159,7 +159,7 @@ with sync_playwright() as pw:
     at('edit-price-mobile').fill('')
     apply()
     # Then the aggregator prices, with their own message, still without any request.
-    refused_publish('Цены Яндекс Еды и Glovo пока нельзя публиковать')
+    refused_publish('Цены Яндекс Еды, Glovo и Wolt пока нельзя публиковать')
     assert publishes == []
     final = json.loads(json.dumps(expected))
     final['channel_prices_minor'] = {'yandex_eda': '469000'}

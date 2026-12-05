@@ -51,7 +51,7 @@ export interface CatalogAdminOptions {
   edgeComboStops?: boolean;
   /**
    * Cutover owner flag CATALOG_AGGREGATOR_PRICES_ENABLED (default off; contracts 5.3, 6.1): the
-   * edge publication branch may publish channel_prices_minor.yandex_eda/glovo and its cashier
+   * edge publication branch may publish channel_prices_minor.yandex_eda/glovo/wolt and its cashier
    * menu carries them as aggregator_prices_minor. The cloud delivers them only to an edge that
    * sends the aggregator_prices menu feature. Off: such a publication is refused as before
    * (CHANNEL_PRICES_NOT_SUPPORTED) and every state and release is byte-identical.

@@ -268,6 +268,16 @@ function shiftReportViolation(event: PosSaleEvent & { kind: 'shift_report' }) {
     BigInt(cash?.refunds_minor ?? '0') !== BigInt(r.cash_refunds_minor)
   )
     return 'cash';
+  // «Итоговое изъятие» (edge schema033): both keys or neither; withdrawal <= counted and the
+  // closing balance is what stays. A Z without them (every point before 033) is accepted as is.
+  if (
+    (r.final_withdrawal_minor === undefined) !== (r.closing_balance_minor === undefined) ||
+    (r.final_withdrawal_minor !== undefined &&
+      (BigInt(r.final_withdrawal_minor) > BigInt(r.counted_cash_minor) ||
+        BigInt(r.counted_cash_minor) - BigInt(r.final_withdrawal_minor) !==
+          BigInt(r.closing_balance_minor!)))
+  )
+    return 'cash';
   const terminalNet = BigInt(terminal?.sales_minor ?? '0') - BigInt(terminal?.refunds_minor ?? '0');
   if (
     (r.terminal_reported_minor === null) !== (r.terminal_discrepancy_minor === null) ||

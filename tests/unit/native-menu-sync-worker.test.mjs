@@ -10,6 +10,7 @@ import {
   registerSettingsSyncMode,
   runMenuSyncLoop,
   stationPlanSyncMode,
+  staffRosterSyncMode,
   validateWorkerConfig,
 } from '../../infra/windows/native-menu-sync-worker.mjs';
 import { SyncError } from '../../packages/menu-sync/dist/index.js';
@@ -423,4 +424,74 @@ test('register settings need menu sync on; off never calls them', async () => {
   assert.deepEqual(await runMenuSyncLoop({ ...once.options, mode: 'apply', once: true }), {
     exitCode: 1,
   });
+});
+
+// Staff roster (edge schema035): the same worker and schedule as register settings.
+test('staff roster mode defaults to auto and accepts only auto, off or apply', () => {
+  assert.equal(staffRosterSyncMode({}), 'auto');
+  for (const mode of ['auto', 'off', 'apply'])
+    assert.equal(staffRosterSyncMode({ EDGE_STAFF_ROSTER_SYNC_MODE: mode }), mode);
+  for (const mode of ['', 'report', 'true', 'APPLY'])
+    assert.throws(() => staffRosterSyncMode({ EDGE_STAFF_ROSTER_SYNC_MODE: mode }));
+});
+
+test('the staff roster runs after register settings on its own schedule; failures never slow the menu', async () => {
+  const h = stationHarness(
+    Array.from({ length: 40 }, () => ({ state: 'idle' })),
+    [],
+  );
+  const order = [];
+  h.options.registerSettings = {
+    mode: 'auto',
+    sync: async () => {
+      order.push('settings');
+      return { state: 'idle' };
+    },
+  };
+  const results = [
+    { state: 'schema_missing' },
+    { state: 'applied', version: 2 },
+    new Error('Sync HTTP 500'),
+  ];
+  h.options.staffRoster = {
+    mode: 'auto',
+    sync: async () => {
+      order.push('roster');
+      const next = results.shift() ?? { state: 'idle' };
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  };
+  await runMenuSyncLoop({ ...h.options, mode: 'apply' });
+  assert.ok(
+    h.waits.every((ms) => ms === 2000),
+    'the menu keeps its idle cadence',
+  );
+  assert.deepEqual(order.slice(0, 2), ['settings', 'roster']);
+  assert.deepEqual(h.logs.filter((entry) => entry.event.startsWith('staff_roster')).slice(0, 3), [
+    { event: 'staff_roster_sync', mode: 'apply', state: 'schema_missing' },
+    { event: 'staff_roster_sync', mode: 'apply', state: 'applied', version: 2 },
+    { event: 'staff_roster_sync_failed', code: 'HTTP_500', failures: 1 },
+  ]);
+  assert.equal(h.logs.filter((entry) => entry.event === 'menu_sync_failed').length, 0);
+});
+
+test('the staff roster needs menu sync on; off never calls it', async () => {
+  const h = stationHarness([], [], 'off');
+  h.options.staffRoster = {
+    mode: 'apply',
+    sync: () => assert.fail('the staff roster must not run'),
+  };
+  await runMenuSyncLoop({ ...h.options, mode: 'off', once: true });
+  assert.deepEqual(h.logs, [
+    { event: 'menu_sync_disabled', mode: 'off' },
+    { event: 'staff_roster_sync_disabled', reason: 'MENU_SYNC_OFF' },
+  ]);
+  const off = stationHarness([{ state: 'idle' }, { state: 'idle' }], [], 'off');
+  off.options.staffRoster = {
+    mode: 'off',
+    sync: () => assert.fail('the staff roster must not run'),
+  };
+  await runMenuSyncLoop({ ...off.options, mode: 'apply' });
+  assert.deepEqual(off.waits, [2000, 2000]);
 });

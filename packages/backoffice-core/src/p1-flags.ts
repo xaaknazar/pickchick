@@ -66,6 +66,8 @@ export async function p1RelationsReady(
 }
 export type P1Capabilities = {
   pos_day?: boolean;
+  /** «Кассовые смены» (cash-shifts.ts): GET .../ops/cash-shifts, exactly while pos_day is. */
+  cash_shifts?: boolean;
   stock_autoconsume?: boolean;
   manager_shifts?: boolean;
   staff_positions?: boolean;
@@ -86,6 +88,9 @@ export async function p1Capabilities(
   const out: P1Capabilities = {};
   // Works without cloud073 (the view then reports coverage.pos_tables=false), so always true.
   if (options.posDayEnabled === true) out.pos_day = true;
+  // «Кассовые смены и их приём» (owner 04.12.2026): the list rides the same flag and the same
+  // projections, so it is there exactly when ops/pos-day is (accepting needs cloud 095 too).
+  if (options.posDayEnabled === true) out.cash_shifts = true;
   // Step 5: the worker consumes by the menu-stock links, so stock P1 is part of the key.
   if (options.stockAutoconsumeEnabled === true)
     out.stock_autoconsume =

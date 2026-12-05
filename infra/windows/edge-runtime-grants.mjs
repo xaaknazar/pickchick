@@ -7,6 +7,11 @@ import {
   REGISTER_SETTINGS_MIGRATION,
   registerSettingsRuntimeGrantSql,
 } from './register-settings-grants.mjs';
+import {
+  CASH_SHIFT_WITHDRAWAL_MIGRATION,
+  cashShiftWithdrawalRuntimeGrantSql,
+} from './cash-shift-withdrawal-grants.mjs';
+import { STAFF_ROSTER_MIGRATION, staffRosterRuntimeGrantSql } from './staff-roster-grants.mjs';
 
 const posRead = [
   'schema_migrations',
@@ -398,6 +403,30 @@ export async function applyEdgeRuntimeGrants(pool, role, options = {}) {
     if (settings.applied !== settings.active)
       throw new Error('Register settings migration objects differ');
     if (settings.applied) await client.query(registerSettingsRuntimeGrantSql(role, schema));
+    // Edge schema033 («Итоговое изъятие»): UPDATE of the one new column the runtime sets at closing
+    // (cash-shift-withdrawal-grants.mjs). Before 033 nothing is granted.
+    const withdrawal = (
+      await client.query(
+        `SELECT EXISTS(SELECT 1 FROM ${namespace}.schema_migrations WHERE scope='edge' AND version=$1) AS applied,
+       EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass($2) AND attname='final_withdrawal_minor'
+         AND NOT attisdropped) AS column`,
+        [CASH_SHIFT_WITHDRAWAL_MIGRATION, `${namespace}.local_cash_shifts`],
+      )
+    ).rows[0];
+    if (withdrawal.applied !== withdrawal.column)
+      throw new Error('Cash shift withdrawal migration objects differ');
+    if (withdrawal.applied) await client.query(cashShiftWithdrawalRuntimeGrantSql(role, schema));
+    // Edge schema035 (staff roster): SELECT of the cloud PIN lookup key for PIN login
+    // (staff-roster-grants.mjs). Before 035 nothing is granted.
+    const roster = (
+      await client.query(
+        `SELECT EXISTS(SELECT 1 FROM ${namespace}.schema_migrations WHERE scope='edge' AND version=$1) AS applied,
+       to_regclass($2) IS NOT NULL AS keys`,
+        [STAFF_ROSTER_MIGRATION, `${namespace}.staff_roster_pin_keys`],
+      )
+    ).rows[0];
+    if (roster.applied !== roster.keys) throw new Error('Staff roster migration objects differ');
+    if (roster.applied) await client.query(staffRosterRuntimeGrantSql(role, schema));
 
     const create = await client.query("SELECT has_schema_privilege($1,$2,'CREATE') AS permitted", [
       role,

@@ -28,6 +28,18 @@ import type { PosSaleBatchResult, PosSaleEvent } from './sales-model.js';
  * per tender, void of the whole sale, receipt amounts and versions, Z cash against the shift's
  * sales and refunds). The edge then parks the stream; nothing of the rejected event is stored.
  * Without schema073 (or the receiver grants) the route answers 404, like a cloud before CC-4.
+ *
+ * «Скидки на кассе» (cloud 094, edge 032; docs/operations/backoffice-pos-discounts.md): a sale
+ * whose quote carries `discounts` (AppliedDiscountSchema, the cashier's order; the line parts in
+ * `lines[].discount_minor`, their sum in `discount_minor`, all checked by QuoteSchema) also writes
+ * cloud_pos_sale_discounts, one row per discount, whose sum is the sale's discount_minor (checked
+ * here and again by the 094 triggers at COMMIT). A cloud without 094 or without INSERT on that
+ * table cannot store such a sale: the batch ends before it without a rejection, the edge keeps the
+ * event and sends it again (NO_PROGRESS when it heads the batch), never parked.
+ *
+ * «Wolt на кассе» (cloud 096, edge 034; docs/operations/backoffice-wolt.md): a sale of the channel
+ * wolt (paid by aggregator_wolt) is stored like a Glovo one. A cloud before 096 (whose 073 CHECKs
+ * know no Wolt) cannot store it: the batch ends before it in the same way, never parked.
  */
 
 export type PosSaleRejectCode = 'CONFLICT' | 'INVALID_EVENT';
@@ -52,6 +64,33 @@ class Rejection extends Error {
 }
 function invalid(reason: string): never {
   throw new Rejection('INVALID_EVENT', reason);
+}
+/** The sale carries discounts and this cloud cannot store them yet (module comment). */
+class DiscountsNotReady extends Error {}
+
+/** cloud 094 is installed and this role may write the discounts of a sale. */
+async function saleDiscountsWritable(client: DatabaseClient) {
+  const row = (
+    await client.query<{ ready: boolean }>(
+      `SELECT CASE WHEN to_regclass('cloud_pos_sale_discounts') IS NULL THEN false
+         ELSE has_table_privilege('cloud_pos_sale_discounts','SELECT')
+           AND has_table_privilege('cloud_pos_sale_discounts','INSERT') END AS ready`,
+    )
+  ).rows[0];
+  return row?.ready === true;
+}
+/** The sale is of Wolt and this cloud cannot store it yet (module comment). */
+class WoltNotReady extends Error {}
+/** cloud 096 is installed: the sales channel CHECK of 073 knows wolt. */
+async function woltWritable(client: DatabaseClient) {
+  const row = (
+    await client.query<{ ready: boolean }>(
+      `SELECT EXISTS(SELECT 1 FROM pg_constraint
+         WHERE conname='cloud_pos_sales_sales_channel_096_check'
+           AND conrelid=to_regclass('cloud_pos_sales')) AS ready`,
+    )
+  ).rows[0];
+  return row?.ready === true;
 }
 const id = (value: string) => value.toLowerCase();
 
@@ -130,6 +169,20 @@ async function applySale(
 ) {
   const p = event.payload,
     q = p.quote;
+  if (
+    (p.sales_channel === 'wolt' || p.tenders.some((t) => t.method === 'aggregator_wolt')) &&
+    !(await woltWritable(client))
+  )
+    throw new WoltNotReady();
+  const discounts = q.discounts ?? [];
+  if (discounts.length) {
+    if (!(await saleDiscountsWritable(client))) throw new DiscountsNotReady();
+    if (
+      discounts.reduce((total, d) => total + BigInt(d.amount_minor), 0n) !==
+      BigInt(q.discount_minor)
+    )
+      invalid('sale_discounts');
+  }
   const known = (
     await client.query<{ sales: number; tenders: number }>(
       `SELECT (SELECT count(*) FROM cloud_pos_sales WHERE order_id=$1)::integer AS sales,
@@ -186,6 +239,22 @@ async function applySale(
         tender.confirmation,
         tender.reference,
         p.created_at,
+      ],
+    );
+  for (const [index, d] of discounts.entries())
+    await client.query(
+      `INSERT INTO cloud_pos_sale_discounts(sale_id,branch_id,position,discount_id,revision,name,
+       receipt_name,kind,amount_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        p.order_id,
+        branch,
+        index + 1,
+        d.discount_id,
+        d.revision,
+        d.name,
+        d.receipt_name,
+        d.kind,
+        d.amount_minor,
       ],
     );
 }
@@ -612,6 +681,9 @@ export async function receivePosSales(
     try {
       await transaction(pool, (client) => receiveOne(client, auth, event));
     } catch (error) {
+      // Not stored and not rejected: the accepted prefix, the edge sends this event again.
+      if (error instanceof DiscountsNotReady || error instanceof WoltNotReady)
+        return PosSaleBatchResultSchema.parse({ receipts });
       if (error instanceof Rejection) return reject(error.code, error.reason);
       if (dataError(error)) return reject('INVALID_EVENT', 'constraint');
       throw error;

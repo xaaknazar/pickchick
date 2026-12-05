@@ -65,6 +65,10 @@ import {
   RegisterSettingsPullResponseSchema,
   RegisterSettingsReceiptSchema,
   RegisterSettingsReceiptResultSchema,
+  StaffRosterPullRequestSchema,
+  StaffRosterPullResponseSchema,
+  StaffRosterReceiptSchema,
+  StaffRosterReceiptResultSchema,
   jsonSchema,
 } from '@pickchick/contracts';
 import {
@@ -1592,6 +1596,53 @@ for (const [path, operationId, input, result, description] of [
     },
   };
 
+// «Сотрудники и ПИН из кабинета» for the cashier edge (cloud 097, edge 035,
+// docs/operations/backoffice-staff.md).
+Object.assign(openapi.components.schemas, {
+  StaffRosterPullRequest: jsonSchema(StaffRosterPullRequestSchema),
+  StaffRosterPullResponse: jsonSchema(StaffRosterPullResponseSchema),
+  StaffRosterReceipt: jsonSchema(StaffRosterReceiptSchema),
+  StaffRosterReceiptResult: jsonSchema(StaffRosterReceiptResultSchema),
+});
+for (const [path, operationId, input, result, description] of [
+  [
+    'pull',
+    'pullStaffRoster',
+    'StaffRosterPullRequest',
+    'StaffRosterPullResponse',
+    'Records the staff roster version the authenticated edge serves, then returns the newest roster version of its branch when it is newer than that one and was not rejected (null otherwise). Repeated delivery is expected. The roster carries PIN lookup logins and scrypt verifiers, never a PIN.',
+  ],
+  [
+    'receipt',
+    'recordStaffRosterReceipt',
+    'StaffRosterReceipt',
+    'StaffRosterReceiptResult',
+    'Edge verdict after its durable local commit: applied, or rejected with a reason while the previous roster stays active. Version and checksum must match; an identical repeat returns the same answer, a different verdict for the same version conflicts.',
+  ],
+])
+  openapi.paths['/internal/v1/edge/staff-roster/' + path] = {
+    post: {
+      operationId,
+      description:
+        description +
+        ' Disabled by default (BACKOFFICE_STAFF_ROSTER_ENABLED with BACKOFFICE_STAFF_POSITIONS_ENABLED), private transport only; not routed by the public gateway.',
+      security: [{ deviceBearer: [], deviceId: [] }],
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/' + input } } },
+      },
+      responses: {
+        200: response(result),
+        400: response('Error', 'Invalid request'),
+        401: response('Error', 'Invalid, expired or revoked device'),
+        404: response('Error', 'Disabled, or version outside the device branch'),
+        409: response('Error', 'Version, checksum or verdict conflict'),
+        413: response('Error', 'Request body exceeds HTTP limit'),
+        500: response('Error', 'Internal error'),
+      },
+    },
+  };
+
 // Branch-scoped operational API. Record payloads are validated by the command discriminator.
 openapi.components.schemas.BackofficeRequest = jsonSchema(BackofficeRequest);
 for (const [kind, schema] of Object.entries(BackofficeRecords))
@@ -1686,7 +1737,7 @@ openapi.paths['/v1/admin/backoffice/branches/{branchId}/ops/sales'] = { get: boS
 // section 2, CR bo-ui-9 section 3; added by integration). Each answers only while its flag is on
 // (pos-day and orders: BACKOFFICE_POS_DAY_ENABLED; menu-links: stock v2 on cloud075 with the P1
 // grants; consumption: BACKOFFICE_STOCK_AUTOCONSUME_ENABLED; manager-shifts, staff-roster,
-// discounts: their own flags), otherwise 404 like an unknown view. The query keys of each view are
+// discounts: their own flags; cash-shifts: with pos-day), otherwise 404 like an unknown view. The query keys of each view are
 // exactly the allowlist of the cabinet proxy (apps/backoffice/server.mjs) and the gateway
 // (infra/public-staging/gateway.Caddyfile); ops/stock and ops/sales keep their own paths above.
 const boP1View = boOperation('readBackofficeOperationsView', 'BackofficeResult');
@@ -1706,6 +1757,7 @@ boP1View.parameters.push({
       'manager-shifts',
       'staff-roster',
       'discounts',
+      'cash-shifts',
     ],
   },
 });

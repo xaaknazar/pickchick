@@ -38,6 +38,7 @@ export const SALES_CHANNEL_LABELS: Readonly<Record<string, string>> = Object.fre
   hall_takeaway: 'С собой',
   yandex_eda: 'Яндекс Еда',
   glovo: 'Glovo',
+  wolt: 'Wolt',
   mobile: 'Приложение',
   kiosk: 'Киоск',
 });
@@ -48,6 +49,7 @@ export const SALES_METHOD_LABELS: Readonly<Record<string, string>> = Object.free
   kaspi_manual: 'Kaspi вручную',
   aggregator_yandex_eda: 'Яндекс Еда - оплачено агрегатором',
   aggregator_glovo: 'Glovo - оплачено агрегатором',
+  aggregator_wolt: 'Wolt - оплачено агрегатором',
   chocofood: 'ChocoFood',
   staff_meal: 'Питание сотрудников',
   marketing: 'Маркетинг',

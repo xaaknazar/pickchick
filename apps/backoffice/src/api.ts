@@ -227,6 +227,25 @@ export function allowedPath(path: string): boolean {
       (terminal === null || new RegExp(`^${UUID}$`).test(terminal))
     );
   }
+  // «Кассовые смены» (stage 4, cloud 095): a window of Almaty days, optionally one cash desk and
+  // only the accepted shifts.
+  if (new RegExp(`^operations/branches/${UUID}/ops/cash-shifts$`).test(pathname)) {
+    const q = new URLSearchParams(search ?? '');
+    const terminal = q.get('terminal_id');
+    const accepted = q.get('accepted');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].every((k) => ['from', 'to', 'terminal_id', 'accepted'].includes(k)) &&
+      q.getAll('from').length === 1 &&
+      q.getAll('to').length === 1 &&
+      q.getAll('terminal_id').length <= 1 &&
+      q.getAll('accepted').length <= 1 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') ?? '') &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') ?? '') &&
+      (terminal === null || new RegExp(`^${UUID}$`).test(terminal)) &&
+      (accepted === null || accepted === 'only')
+    );
+  }
   // Lane bo-ui (audit F10): the order registry of a date window on the server.
   if (new RegExp(`^operations/branches/${UUID}/ops/orders$`).test(pathname))
     return (search?.length ?? 0) <= 300 && ordersQuery(new URLSearchParams(search ?? ''));
@@ -255,8 +274,9 @@ export function allowedPath(path: string): boolean {
       (q.get('date') === null || /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') ?? ''))
     );
   }
+  // «Состав кассы» (05.12.2026, cloud 097): delivery=status alone, the state for the cabinet.
   if (new RegExp(`^operations/branches/${UUID}/ops/staff-roster$`).test(pathname))
-    return search === undefined;
+    return search === undefined || search === 'delivery=status';
   // Бухгалтер-калькулятор (28.11): the costing card takes no query.
   if (new RegExp(`^operations/branches/${UUID}/ops/costing$`).test(pathname))
     return search === undefined;
@@ -802,6 +822,15 @@ const reasons: Record<string, string> = {
     'Встроенные причины удаления можно скрыть, но не удалить. Обновите страницу и повторите.',
   REGISTER_NO_ACTIVE_REASON:
     'Оставьте на кассе хотя бы одну причину удаления: иначе кассир не сможет оформить возврат.',
+  // «ПИН для кассы» (05.12.2026, cloud 097, staff_pin_set / staff_pin_clear).
+  STAFF_PIN_TAKEN:
+    'Этот ПИН уже у другого сотрудника точки. Придумайте другой: у каждого на кассе свой ПИН.',
+  STAFF_PIN_NO_ACCESS:
+    'ПИН для кассы задают только работающему сотруднику с доступом к кассе (кассир или начальник смены).',
+  STAFF_ROSTER_LIMIT:
+    'С доступом к кассе больше 200 сотрудников: столько касса не принимает. Уберите доступ у тех, кто не работает на кассе.',
+  STAFF_ROSTER_READ_ONLY:
+    'Состав кассы на сервере пока только для просмотра, поэтому изменение не сохранено. Сообщите владельцу.',
   KIOSK_BRANCH_VERSION: 'Настройку уже изменили. Список обновлён - проверьте и повторите.',
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:

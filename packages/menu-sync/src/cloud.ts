@@ -13,7 +13,11 @@ import type { DatabaseClient, DatabasePool } from '@pickchick/database';
 import { authenticateDevice } from './identity.js';
 import type { DeviceAuth } from './identity.js';
 import { canonicalJson, hashJson, SyncError } from './common.js';
-import { withoutAggregatorPrices, withoutComboStopLinks } from './catalog-projection.js';
+import {
+  withoutAggregatorPrices,
+  withoutComboStopLinks,
+  withoutWoltPrices,
+} from './catalog-projection.js';
 import type { MenuSnapshot } from '@pickchick/contracts';
 
 /**
@@ -41,6 +45,7 @@ export function edgeMenuFeatures(value: unknown): EdgeMenuFeature[] {
 const FEATURE_STRIPPERS: Readonly<Record<EdgeMenuFeature, (menu: MenuSnapshot) => MenuSnapshot>> = {
   combo_stops: withoutComboStopLinks,
   aggregator_prices: withoutAggregatorPrices,
+  wolt_prices: withoutWoltPrices,
 };
 
 /**
@@ -67,8 +72,8 @@ function featureSubsets(): EdgeMenuFeature[][] {
 
 /**
  * Checksums an ACK of this publication may carry: one per delivery form over the subsets of
- * {combo_stops, aggregator_prices} (equal forms collapse). The stored checksum is the form with
- * every feature; an unmarked publication has exactly one.
+ * {combo_stops, aggregator_prices, wolt_prices} (equal forms collapse). The stored checksum is
+ * the form with every feature; an unmarked publication has exactly one.
  */
 export function menuDeliveryChecksums(event: MenuPublished): Set<string> {
   return new Set(

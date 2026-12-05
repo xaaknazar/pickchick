@@ -6,7 +6,8 @@ export function channelItemPriceMinor(
     price_minor: string;
     // exactOptionalPropertyTypes: a MenuItem (whose optional keys may hold undefined) fits as is.
     aggregator_prices_minor?:
-      { yandex_eda?: string | undefined; glovo?: string | undefined } | undefined;
+      | { yandex_eda?: string | undefined; glovo?: string | undefined; wolt?: string | undefined }
+      | undefined;
   },
   channel: SalesChannel,
 ): string | null {

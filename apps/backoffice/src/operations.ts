@@ -1,6 +1,7 @@
 import { InventoryView, inventoryEditor } from './inventory.js';
 import { KitchenSpeedView, SalesReportView } from './sales-report.js';
 import { PosDayView, PosHomeView, receiptDetails } from './pos-day.js';
+import { CashShiftsView } from './cash-shifts.js';
 import { almatyTime, csvTenge } from './sales-report-model.js';
 import {
   deskLabel,
@@ -698,7 +699,26 @@ export class OperationsView {
         channel_prices_minor?: Partial<Record<string, string | undefined>> | undefined;
       }[];
     } | null = () => null,
-  ) {}
+  ) {
+    // «Кассовые смены» of «Касса» (stage 4, owner 04.12.2026, cloud 095): the same command
+    // envelope, request id and recovery as every other cabinet command.
+    this.posDay.cashShifts = new CashShiftsView({
+      load: (q) => this.model.cashShifts(q),
+      execute: async (command, reason) => {
+        try {
+          if (await this.model.execute(command, reason)) return null;
+          return this.model.error ?? new ApiError('PENDING');
+        } catch (e) {
+          return e;
+        }
+      },
+      can: (permission) => permitted(this.model.data, permission),
+      rights: (permission) => rightsText(this.model.data, permission),
+      pending: () => this.model.pending !== null,
+      recover: () => this.model.recover(),
+      scope: () => `${this.model.actor}:${this.model.branch}`,
+    });
+  }
   /**
    * Lane bo-ui2 step 4: «Создать заявку» of «К заказу» opens the request editor of «Закупки»
    * (app.ts sets it while the supply page exists); null keeps the button away.
@@ -952,7 +972,7 @@ export class OperationsView {
     }
   }
   /**
-   * Tracker Аг5: Yandex Eda and Glovo take no stops from PickChick yet, so the manager repeats
+   * Tracker Аг5: Yandex Eda, Glovo and Wolt take no stops from PickChick yet, so the manager repeats
    * each stop of a dish sold there in the aggregator's cabinet. Shown only when such a dish is
    * stopped; the cashier already refuses these dishes for aggregator orders.
    */
@@ -961,7 +981,7 @@ export class OperationsView {
     if (!reminders.length) return;
     const p = panel(
       'Поставьте стоп и у агрегаторов',
-      'Эти позиции на стопе в PickChick и продаются в Яндекс Еде или Glovo. Касса не примет их в заказ агрегатора, но в приложениях Яндекса и Glovo они остаются в продаже, пока вы не поставите стоп в их кабинете. Когда снимете стоп здесь, снимите его и там.',
+      'Эти позиции на стопе в PickChick и продаются в Яндекс Еде, Glovo или Wolt. Касса не примет их в заказ агрегатора, но в приложениях агрегаторов они остаются в продаже, пока вы не поставите стоп в их кабинете. Когда снимете стоп здесь, снимите его и там.',
     );
     p.dataset.testid = 'aggregator-stops';
     const label = new Map<string, string>(STOP_AGGREGATORS);

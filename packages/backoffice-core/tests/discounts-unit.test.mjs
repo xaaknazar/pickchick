@@ -18,8 +18,10 @@ import {
   discountPeriod,
   normalizeDiscount,
   permissionsOf,
+  registerDiscountOf,
   unknownItems,
 } from '../dist/index.js';
+import { RegisterDiscountSchema } from '@pickchick/contracts';
 
 /**
  * Discount rules of lane bo-ui step 7 (discounts.ts; design-bo-ui.md 5.8), without a database:
@@ -56,16 +58,16 @@ const schedule = (extra) => ({
   ...extra,
 });
 
-test('payload: a percent 1-100 % or an amount in tiyn, never both, a name of 1-80 characters', () => {
+test('payload: a percent 1-100 %, an amount in whole tenge or the cashier types it, a name of 1-80 characters', () => {
   assert.equal(ok(percent()), true);
   assert.equal(ok(amount()), true);
   // 1 % and 100 %; a percent with two decimals (12,5 % = 1250 bp).
   for (const bp of [100, 1250, 10000]) assert.equal(ok(percent({ percent_bp: bp })), true, bp);
   for (const bp of [0, 1, 99, 10001, 12.5, '1000', null])
     assert.equal(ok(percent({ percent_bp: bp })), false, String(bp));
-  // Whole tiyn up to 1 000 000 ₸.
-  for (const v of ['1', '100', '100000000']) assert.equal(ok(amount(v)), true, v);
-  for (const v of ['0', '-100', '1.5', '100000001', '0100', 100, null, ''])
+  // Whole tenge (cloud 094: a multiple of 100 tiyn) up to 1 000 000 ₸.
+  for (const v of ['100', '50000', '100000000']) assert.equal(ok(amount(v)), true, v);
+  for (const v of ['0', '1', '150', '-100', '1.5', '100000100', '0100', 100, null, ''])
     assert.equal(ok(amount(v)), false, String(v));
   // Exactly one of the two values.
   assert.equal(ok(percent({ value_minor: '100' })), false);
@@ -82,6 +84,92 @@ test('payload: a percent 1-100 % or an amount in tiyn, never both, a name of 1-8
   assert.equal(ok({ ...percent(), kind: 'fixed' }), false);
 });
 
+test('payload 094: open amount, the name on the receipt and the minimum order', () => {
+  const open = (extra = {}) =>
+    percent({ name: 'FreedomSR', kind: 'open_amount', percent_bp: null, ...extra });
+  assert.equal(ok(open()), true);
+  assert.equal(ok(open({ percent_bp: 1000 })), false);
+  assert.equal(ok(open({ value_minor: '10000' })), false);
+  const parsed = DiscountPayloadSchema.parse(percent());
+  assert.equal(parsed.receipt_name, null);
+  assert.equal(parsed.min_order_minor, null);
+  assert.equal(
+    DiscountPayloadSchema.parse(percent({ receipt_name: ' Скидка ' })).receipt_name,
+    'Скидка',
+  );
+  assert.equal(ok(percent({ receipt_name: 'а'.repeat(40) })), true);
+  for (const name of ['', ' ', 'а'.repeat(41), 'a\nb', 7])
+    assert.equal(ok(percent({ receipt_name: name })), false, JSON.stringify(name));
+  for (const v of ['100', '500000']) assert.equal(ok(percent({ min_order_minor: v })), true, v);
+  for (const v of ['0', '150', '1', 500000, ''])
+    assert.equal(ok(percent({ min_order_minor: v })), false, String(v));
+  const normal = normalizeDiscount(
+    DiscountPayloadSchema.parse(open({ receipt_name: 'Скидка', min_order_minor: '200000' })),
+  );
+  assert.deepEqual(
+    [normal.kind, normal.receipt_name, normal.min_order_minor],
+    ['open_amount', 'Скидка', '200000'],
+  );
+  for (const reason of ['REGISTER_DISCOUNTS_LIMIT', 'REGISTER_SETTINGS_READ_ONLY'])
+    assert.equal(BackofficeErrorReasonSchema.safeParse(reason).success, true, reason);
+});
+
+test('cash desk form of a discount: channels of the cash desk, revision of the row', () => {
+  const row = (extra = {}) => ({
+    id: randomUUID(),
+    revision: 3,
+    name: 'Синтетическая скидка',
+    receipt_name: null,
+    kind: 'percent',
+    percent_bp: 1000,
+    value_minor: null,
+    min_order_minor: null,
+    scope: { categories: ['b', 'a'], products: [], channels: ['kiosk', 'glovo', 'hall'] },
+    schedule: {
+      start_at: '2026-11-30T19:00:00Z',
+      end_at: null,
+      weekdays: [3, 1],
+      hours: [{ from: '12:00', to: '15:00' }],
+    },
+    requires_manager_pin: true,
+    combinable: false,
+    ...extra,
+  });
+  const d = registerDiscountOf(row());
+  assert.equal(RegisterDiscountSchema.safeParse(d).success, true);
+  assert.deepEqual(d.channels, ['hall', 'glovo']);
+  assert.deepEqual(d.scope, { categories: ['a', 'b'], products: [] });
+  assert.equal(d.revision, 3);
+  assert.equal(d.schedule.start_at, '2026-11-30T19:00:00.000Z');
+  assert.deepEqual(d.schedule.weekdays, [1, 3]);
+  // Only app and kiosk: not at the cash desk. An amount in tiyn of before 094: left out.
+  assert.equal(
+    registerDiscountOf(row({ scope: { categories: [], products: [], channels: ['mobile'] } })),
+    null,
+  );
+  assert.equal(
+    registerDiscountOf(row({ kind: 'amount', percent_bp: null, value_minor: '150' })),
+    null,
+  );
+  assert.equal(
+    registerDiscountOf(row({ kind: 'open_amount', percent_bp: null, min_order_minor: '100000' }))
+      .min_order_minor,
+    '100000',
+  );
+  // Wolt (cloud 096): only for a schema 3 version (`wolt`); otherwise the channel is left out, and
+  // a discount of Wolt only does not go to the cash desk at all.
+  const all = row({
+    scope: { categories: [], products: [], channels: ['wolt', 'glovo', 'yandex_eda', 'hall'] },
+  });
+  assert.deepEqual(registerDiscountOf(all).channels, ['hall', 'yandex_eda', 'glovo']);
+  const withWolt = registerDiscountOf(all, { wolt: true });
+  assert.deepEqual(withWolt.channels, ['hall', 'yandex_eda', 'glovo', 'wolt']);
+  assert.equal(RegisterDiscountSchema.safeParse(withWolt).success, true);
+  const woltOnly = row({ scope: { categories: [], products: [], channels: ['wolt'] } });
+  assert.equal(registerDiscountOf(woltOnly), null);
+  assert.deepEqual(registerDiscountOf(woltOnly, { wolt: true }).channels, ['wolt']);
+});
+
 test('payload: the manager PIN is required and discounts do not stack unless said so', () => {
   const p = percent();
   delete p.requires_manager_pin;
@@ -96,10 +184,10 @@ test('payload: the manager PIN is required and discounts do not stack unless sai
     assert.equal(ok(percent({ requires_manager_pin: v })), false, String(v));
 });
 
-test('scope: catalog slugs, at least one of the six channels, no repeats', () => {
+test('scope: catalog slugs, at least one of the seven channels (Wolt, cloud 096), no repeats', () => {
   assert.deepEqual(
     [...DISCOUNT_CHANNELS],
-    ['hall', 'yandex_eda', 'glovo', 'chocofood', 'mobile', 'kiosk'],
+    ['hall', 'yandex_eda', 'glovo', 'wolt', 'chocofood', 'mobile', 'kiosk'],
   );
   assert.equal(ok(percent({ scope: scope({ channels: [...DISCOUNT_CHANNELS] }) })), true);
   assert.equal(
@@ -266,8 +354,9 @@ test('commands: only through the P1 schema, manager only, behind BACKOFFICE_DISC
   // The permission: the manager only, listed only when asked for. It was the last P1 permission
   // until the calculator (28.11) appended stock_records.write after it and the nomenclature
   // editing (02.12) its three rights, then the stock documents (03.12) their two and the register
-  // settings (04.12) theirs.
-  assert.deepEqual(BACKOFFICE_P1_PERMISSIONS.slice(-8), [
+  // settings (04.12) theirs, the acceptance of the cash shifts (04.12) and the POS PINs (05.12)
+  // their own.
+  assert.deepEqual(BACKOFFICE_P1_PERMISSIONS.slice(-10), [
     'discounts.write',
     'stock_records.write',
     'nomenclature.write',
@@ -276,6 +365,8 @@ test('commands: only through the P1 schema, manager only, behind BACKOFFICE_DISC
     'store_docs.write',
     'store_docs.write_past',
     'register.settings',
+    'cash_shifts.accept',
+    'staff.pin',
   ]);
   assert.deepEqual(
     Object.fromEntries(

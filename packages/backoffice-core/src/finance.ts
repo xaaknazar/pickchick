@@ -67,6 +67,7 @@ export const categories: Category[] = [
   category('sales', 'Продажи ресторана', 'in', 'revenue'),
   category('yandex', 'Продажи через Яндекс', 'in', 'revenue'),
   category('glovo', 'Продажи через Glovo', 'in', 'revenue'),
+  category('wolt', 'Продажи через Wolt', 'in', 'revenue'),
   category('oil-sale', 'Продажа отработанного масла', 'in', 'revenue'),
   category('aggregator-fee', 'Комиссии агрегаторов', 'out', 'commission'),
   category('bank-fee', 'Банковские комиссии', 'out', 'commission'),

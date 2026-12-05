@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DiscountApprovalSubjectSchema } from './pos-discounts.js';
 import {
   ExternalOrderRefSchema,
   FiscalModeSchema,
@@ -142,6 +143,13 @@ export const POS_PAYMENT_METHOD_POLICY: Readonly<
     confirmation: 'aggregator_attested',
     channels: ['hall'],
   },
+  aggregator_wolt: {
+    requires_approval: false,
+    allow_in_mix: false,
+    fiscal_policy: 'not_required',
+    confirmation: 'aggregator_attested',
+    channels: ['wolt'],
+  },
 });
 /** Approval token lifetime of POST staff/approvals (edge schema026 CHECK). */
 export const POS_APPROVAL_TTL_SECONDS = 120;
@@ -281,6 +289,8 @@ export const ManagerApprovalSubjectSchema = z.union([
   z.strictObject({ order_id: uuid, amount_minor: money }),
   z.strictObject({ quote_id: uuid, amount_minor: money }),
   z.strictObject({ shift_id: uuid, amount_minor: money }),
+  /** Action 'discount' (edge 032): the chosen discounts and the subtotal the manager saw. */
+  DiscountApprovalSubjectSchema,
 ]);
 export const ManagerApprovalRequestSchema = z.strictObject({
   staff_id: uuid,
@@ -365,13 +375,23 @@ export const PosShiftReportSchema = z.strictObject({
   expected_cash_minor: money,
   counted_cash_minor: money.nullable(),
   discrepancy_minor: signedMoney.nullable(),
-  methods: z.array(PosShiftReportMethodSchema).max(8),
-  channels: z.array(PosShiftReportChannelSchema).max(3),
+  // One row per method / channel at most (Wolt, edge 034: nine methods, four channels).
+  methods: z.array(PosShiftReportMethodSchema).max(PosPaymentMethodSchema.options.length),
+  channels: z.array(PosShiftReportChannelSchema).max(SalesChannelSchema.options.length),
   terminal_reported_minor: money.nullable(),
   terminal_discrepancy_minor: signedMoney.nullable(),
   fiscal: z.strictObject({ pending: count, recorded: count, not_required: count }),
   orders: z.strictObject({ count, voided_count: count }),
   report_at: datetime,
+  /**
+   * «Итоговое изъятие» (edge schema033, docs/operations/backoffice-cash-shifts.md step 3): the
+   * cash taken out of the drawer at closing (0..counted) and what stays in it for the next shift
+   * of this desk (closing_balance = counted - final_withdrawal). Both keys come together and only
+   * for a closed shift whose cashier gave a withdrawal; a report without them is byte for byte the
+   * report before 033. The last keys, so every earlier byte stays as before.
+   */
+  final_withdrawal_minor: money.optional(),
+  closing_balance_minor: money.optional(),
 });
 
 /** Error codes of the POS sale routes (UI texts are the client lane's; contracts 5.1, 00). */
@@ -398,6 +418,13 @@ export const PosErrorCodeSchema = z.enum([
   // Register settings (edge schema031): reason or cash type not active in the applied version.
   'REASON_UNKNOWN',
   'CASH_TYPE_UNKNOWN',
+  // «Скидки на кассе» (edge schema032, PosDiscountErrorSchema of pos-discounts.ts).
+  'DISCOUNT_UNKNOWN',
+  'DISCOUNT_NOT_APPLICABLE',
+  'DISCOUNT_MIN_ORDER',
+  'DISCOUNT_AMOUNT_INVALID',
+  'DISCOUNT_NOT_COMBINABLE',
+  'DISCOUNT_WHOLE_ORDER',
 ]);
 export type PosErrorCode = z.infer<typeof PosErrorCodeSchema>;
 const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze({
@@ -422,10 +449,18 @@ const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze
   TERMINAL_ATTEMPT_INVALID: 'Оплата на терминале не подходит к этому заказу',
   REASON_UNKNOWN: 'Эта причина больше не действует - выберите другую',
   CASH_TYPE_UNKNOWN: 'Этот тип внесения или изъятия больше не действует - выберите другой',
+  DISCOUNT_UNKNOWN: 'Этой скидки больше нет - обновите список скидок',
+  DISCOUNT_NOT_APPLICABLE: 'Скидка сейчас не действует для этого заказа',
+  DISCOUNT_MIN_ORDER: 'Сумма заказа меньше минимальной для этой скидки',
+  DISCOUNT_AMOUNT_INVALID: 'Сумма скидки больше суммы блюд, на которые она действует',
+  DISCOUNT_NOT_COMBINABLE: 'Эту скидку нельзя сочетать с другими',
+  DISCOUNT_WHOLE_ORDER:
+    'Скидки не могут покрыть весь заказ - бесплатный заказ оформите как «Питание персонала» или «Маркетинг»',
 });
 const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = Object.freeze({
   yandex_eda: 'Нет в меню Яндекс Еды',
   glovo: 'Нет в меню Glovo',
+  wolt: 'Нет в меню Wolt',
 });
 /**
  * Russian text of a POS error (contracts 5.1 and section 00). `subject`: the aggregator channel of
@@ -433,7 +468,10 @@ const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = 
  * REFUND_NOT_SUPPORTED.
  */
 export function posErrorTextRu(code: PosErrorCode, subject?: AggregatorChannel | 'chocofood') {
-  if (code === 'CHANNEL_PRICE_UNAVAILABLE' && (subject === 'yandex_eda' || subject === 'glovo'))
+  if (
+    code === 'CHANNEL_PRICE_UNAVAILABLE' &&
+    (subject === 'yandex_eda' || subject === 'glovo' || subject === 'wolt')
+  )
     return POS_CHANNEL_PRICE_TEXTS_RU[subject];
   if (code === 'EXTERNAL_REF_REQUIRED' && subject === 'chocofood')
     return 'Введите номер заказа ChocoFood';

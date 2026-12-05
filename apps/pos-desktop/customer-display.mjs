@@ -104,7 +104,16 @@ export function validateCustomerView(value) {
   exact(
     value,
     ['kind'],
-    ['lines', 'total_minor', 'mode', 'method', 'tendered_minor', 'change_minor', 'number'],
+    [
+      'lines',
+      'total_minor',
+      'mode',
+      'method',
+      'tendered_minor',
+      'change_minor',
+      'number',
+      'discounts',
+    ],
   );
   if (!KINDS.includes(value.kind)) throw new Error('INVALID_CUSTOMER_VIEW');
   if (value.kind === 'idle') {
@@ -118,7 +127,9 @@ export function validateCustomerView(value) {
   exact(
     value,
     ['kind', 'lines', 'total_minor'],
-    value.kind === 'pay' ? ['mode', 'method', 'tendered_minor', 'change_minor'] : ['mode'],
+    value.kind === 'pay'
+      ? ['mode', 'method', 'tendered_minor', 'change_minor', 'discounts']
+      : ['mode', 'discounts'],
   );
   if (!Array.isArray(value.lines) || value.lines.length > 60)
     throw new Error('INVALID_CUSTOMER_VIEW');
@@ -140,6 +151,15 @@ export function validateCustomerView(value) {
   if (value.mode !== undefined) {
     if (!MODES.includes(value.mode)) throw new Error('INVALID_CUSTOMER_VIEW');
     view.mode = value.mode;
+  }
+  // «Скидки на кассе» (edge 032): up to five discount rows, each a name and its amount.
+  if (value.discounts !== undefined) {
+    if (!Array.isArray(value.discounts) || value.discounts.length < 1 || value.discounts.length > 5)
+      throw new Error('INVALID_CUSTOMER_VIEW');
+    view.discounts = value.discounts.map((d) => {
+      exact(d, ['name', 'amount_minor']);
+      return { name: text(d.name, 80), amount_minor: minor(d.amount_minor) };
+    });
   }
   if (value.kind === 'pay') {
     if (value.method !== undefined) {

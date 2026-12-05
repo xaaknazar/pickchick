@@ -4,7 +4,7 @@ import { showInstall } from './install-view.js';
 import { photoFor } from './photos.js';
 import { ReferenceView } from './reference-view.js';
 import { SaleView } from './sale-view.js';
-import { OpsView, paidDayStats, receiptRow } from './ops-view.js';
+import { OpsView, openingCashTenge, paidDayStats, receiptRow } from './ops-view.js';
 import { almatyToday, openRangeDialog, rangeLabel, stepRange } from './day-range.js';
 import {
   PAID_TEXTS,
@@ -304,6 +304,7 @@ async function enterPin(pin, close = false) {
         pinErr: '',
         screen: model.state.shift ? 'work' : 'openshift',
         tab: 'order',
+        ...(model.state.shift ? {} : openingCash()),
       });
     }
   } catch (e) {
@@ -313,6 +314,15 @@ async function enterPin(pin, close = false) {
     signing = false;
     schedule();
   }
+}
+/**
+ * «Сумма в кассе на начало» (edge 033): the cash this desk left at the close of its last shift,
+ * from pos/config; the shift manager may change it before opening. An edge without the key, or a
+ * desk that never closed a shift, keeps the amount as before.
+ */
+function openingCash() {
+  const tenge = openingCashTenge(model.state.posConfig);
+  return tenge === null ? {} : { openCash: tenge };
 }
 function pinKeys(field, close = false) {
   return reference.keys(
@@ -468,6 +478,12 @@ function guestView() {
           .slice(0, 200),
       })),
     };
+    // «Скидки на кассе» (edge 032): the guest sees each discount and the total after them.
+    if (q.discounts?.length)
+      view.discounts = q.discounts.map((d) => ({
+        name: (d.receipt_name ?? d.name).slice(0, 80),
+        amount_minor: d.amount_minor,
+      }));
     if (view.kind === 'pay' && ss.method) {
       view.method = GUEST_METHODS.includes(ss.method) ? ss.method : 'other';
       if (ss.method === 'cash' && ss.cash) {
@@ -1136,7 +1152,11 @@ function draw() {
     v.dayTotal = ordersCount(listed.length) + (branch.truncated ? ' · первые 2000' : '');
     v.dayEmpty = listed.length === 0;
   }
-  v.dayFilters = dayFilterChips(Boolean(branch) || !m.branchOrdersMissing);
+  v.dayFilters = dayFilterChips(
+    Boolean(branch) || !m.branchOrdersMissing,
+    // Wolt (edge 034): the chip once this point lists the channel, even while it is switched off.
+    Boolean(m.posConfig?.channels.some((c) => c.code === 'wolt')),
+  );
   const stopRows = (m.menu?.items ?? [])
     .flatMap((p) => [
       p,
@@ -1277,6 +1297,7 @@ const HEADER_TITLES = Object.freeze({
 const DAY_CHANNELS = Object.freeze({
   yandex_eda: { filter: 'ya', label: 'ЯНДЕКС', color: '#8A6D00' },
   glovo: { filter: 'glovo', label: 'GLOVO', color: '#007A63' },
+  wolt: { filter: 'wolt', label: 'WOLT', color: '#0078A0' },
 });
 /** «1 заказ», «2 заказа», «5 заказов» (it said «1 заказов»). */
 function ordersCount(n) {
@@ -1310,6 +1331,7 @@ const BRANCH_CHANNELS = Object.freeze({
   kiosk: { filter: 'kiosk', label: 'КИОСК', color: '#B4530A' },
   yandex_eda: DAY_CHANNELS.yandex_eda,
   glovo: DAY_CHANNELS.glovo,
+  wolt: DAY_CHANNELS.wolt,
 });
 const BRANCH_STATES = Object.freeze({
   accepted: 'На кухне',
@@ -1319,8 +1341,11 @@ const BRANCH_STATES = Object.freeze({
   cancel_requested: 'Ожидает отмены',
   cancelled: 'Отменён',
 });
-/** The chips over the list; the app and kiosk ones once the server lists the whole branch. */
-function dayFilterChips(branch) {
+/**
+ * The chips over the list; the app and kiosk ones once the server lists the whole branch, Wolt
+ * once the point has the channel.
+ */
+function dayFilterChips(branch, wolt = false) {
   const s = reference.state;
   return [
     ['all', 'Все'],
@@ -1333,6 +1358,7 @@ function dayFilterChips(branch) {
       : []),
     ['ya', 'Яндекс Еда'],
     ['glovo', 'Glovo'],
+    ...(wolt ? [['wolt', 'Wolt']] : []),
   ].map(([key, label]) => ({
     label,
     bg: s.dayFilter === key ? 'var(--blue)' : '#fff',
@@ -1419,7 +1445,8 @@ function branchDayStats(orders) {
       share: 'Без отменённых заказов',
     };
   };
-  const delivery = (o) => o.channel === 'yandex_eda' || o.channel === 'glovo';
+  const delivery = (o) =>
+    o.channel === 'yandex_eda' || o.channel === 'glovo' || o.channel === 'wolt';
   return [
     stat('ВСЕ ЗАКАЗЫ', live),
     stat(
@@ -1642,7 +1669,11 @@ if (model.state.actor) {
   await model.refreshStops();
   if (!model.state.draft && !model.state.pending) model.newDraft();
 }
-if (model.state.actor) reference.setState({ screen: model.state.shift ? 'work' : 'openshift' });
+if (model.state.actor)
+  reference.setState({
+    screen: model.state.shift ? 'work' : 'openshift',
+    ...(model.state.shift ? {} : openingCash()),
+  });
 starting = false;
 schedule();
 setInterval(() => {

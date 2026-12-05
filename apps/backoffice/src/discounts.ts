@@ -13,15 +13,19 @@ import {
 import {
   ACTION_LABELS,
   ACTION_REASONS,
-  ACTION_TEXTS,
   CHANNEL_LABELS,
   DISCOUNT_BANNER,
   DISCOUNT_CHANNELS,
   DISCOUNT_ERRORS,
+  DISCOUNT_TILL_BANNER,
   FILTERS,
   HOUR_WINDOWS,
+  KIND_LABELS,
   NAME_MAX,
+  RECEIPT_NAME_HINT,
+  RECEIPT_NAME_MAX,
   WEEKDAYS,
+  actionText,
   channelsText,
   conditionsText,
   emptyForm,
@@ -37,10 +41,13 @@ import {
   whenText,
   type Discount,
   type DiscountForm,
+  type DiscountKind,
   type DiscountState,
   type DiscountsView,
   type Filter,
 } from './discounts-model.js';
+import { tillStatus } from './discounts-till-model.js';
+import type { RegisterSettingsView } from './register-settings-model.js';
 
 type Data = Record<string, unknown>;
 /**
@@ -55,8 +62,16 @@ export type DiscountCallbacks = {
   /** actor:branch, the key of the editor drafts of this person and branch. */
   scope: () => string;
   changed: () => void;
+  /**
+   * «Скидки на кассе»: whether the server has «Справочники кассы» (the way of a discount to the
+   * cash desk), and their read (GET .../ops/nomenclature?register=settings).
+   */
+  tillAvailable?: () => boolean;
+  till?: () => Promise<RegisterSettingsView>;
 };
 const DRAFT = 'pickchick.backoffice.discount.v1';
+/** The «На кассе» lines come again at most this often while the page is drawn (as the register). */
+const TILL_REFRESH_MS = 30000;
 /** A discount command error in words: the discount reasons first, then the cabinet's text. */
 export function discountErrorText(error: unknown): string {
   if (error instanceof ApiError) {
@@ -134,22 +149,43 @@ export class DiscountsPage {
   private loading = false;
   private loadedFor = '';
   private filter: Filter = 'live';
+  /** The register settings read for the «На кассе» lines; tillFailed when it did not come. */
+  private tillView: RegisterSettingsView | null = null;
+  private tillFailed = false;
+  private loadedAt = 0;
   constructor(private cb: DiscountCallbacks) {}
   clear() {
     this.view = null;
     this.error = '';
     this.loadedFor = '';
     this.filter = 'live';
+    this.tillView = null;
+    this.tillFailed = false;
+    this.loadedAt = 0;
+  }
+  private tillOn() {
+    return Boolean(this.cb.till && this.cb.tillAvailable?.());
   }
   async reload() {
     this.loading = true;
     this.cb.changed();
+    // The register settings come with the list; without them the list still shows.
+    const till = this.tillOn()
+      ? this.cb.till!().then(
+          (v) => v,
+          () => null,
+        )
+      : null;
     try {
       this.view = await this.cb.load();
       this.error = '';
     } catch {
       this.error = 'Скидки не загрузились. Проверьте связь и нажмите «Обновить».';
     } finally {
+      const v = till ? await till : null;
+      this.tillView = v;
+      this.tillFailed = Boolean(till) && !v;
+      this.loadedAt = Date.now();
       this.loading = false;
       this.cb.changed();
     }
@@ -159,13 +195,22 @@ export class DiscountsPage {
     if (this.loadedFor !== scope && !this.loading) {
       this.loadedFor = scope;
       void this.reload();
-    }
+    } else if (
+      !this.loading &&
+      this.loadedAt &&
+      this.tillOn() &&
+      Date.now() - this.loadedAt > TILL_REFRESH_MS &&
+      !document.querySelector('dialog.dc-dialog[open]')
+    )
+      // The receipt of the point server moves the «На кассе» lines: «доставлена», «применена».
+      void this.reload();
     const p = el('section', 'panel discounts');
     p.dataset.testid = 'discounts';
     const banner = el('p', 'notice dc-banner');
     banner.setAttribute('role', 'status');
     banner.dataset.testid = 'dc-banner';
-    banner.append(el('strong', '', DISCOUNT_BANNER));
+    const tillOn = this.tillOn();
+    banner.append(el('strong', '', tillOn ? DISCOUNT_TILL_BANNER : DISCOUNT_BANNER));
     const head = el('div', 'panel-head');
     head.append(el('h2', '', 'Скидки'));
     const tools = el('div', 'op-actions');
@@ -233,6 +278,9 @@ export class DiscountsPage {
       state.dataset.testid = 'dc-state';
       const value = el('span', 'dc-value', valueText(d));
       value.dataset.testid = 'dc-value-text';
+      const receipt = d.receipt_name ? el('span', 'muted', 'В чеке: ' + d.receipt_name) : null;
+      if (receipt) receipt.dataset.testid = 'dc-receipt';
+      const till = tillOn && d.state === 'active' ? this.tillLine(d) : null;
       const actions = el('div', 'op-actions dc-actions');
       if (write && d.state !== 'archived')
         actions.append(button('Изменить', () => this.editor(d), 'button subtle', 'dc-edit'));
@@ -248,7 +296,7 @@ export class DiscountsPage {
           );
       actions.append(button('История', () => void this.history(d), 'button subtle', 'dc-history'));
       return [
-        lines(el('span', 'dc-name', d.name), value),
+        lines(el('span', 'dc-name', d.name), value, ...(receipt ? [receipt] : [])),
         lines(
           scopeText(d.scope, v.catalog, d.unknown_items),
           el('span', 'muted', 'Каналы: ' + channelsText(d.scope.channels)),
@@ -257,6 +305,7 @@ export class DiscountsPage {
         conditionsText(d),
         lines(
           state,
+          ...(till ? [till] : []),
           el(
             'small',
             'muted',
@@ -279,6 +328,21 @@ export class DiscountsPage {
       p.append(el('p', 'op-note', 'Показаны первые 200 скидок: остальные - в архиве.'));
   }
 
+  /** «На кассе: применена, версия 4» and the like, in words and a tone (never colour alone). */
+  private tillLine(d: Discount) {
+    const s = this.tillFailed
+      ? {
+          state: 'unknown',
+          tone: 'bad',
+          text: 'На кассе: не удалось проверить, нажмите «Обновить»',
+        }
+      : tillStatus(d, this.tillView);
+    if (!s) return null;
+    const n = el('span', `dc-till dc-till-${s.tone}`, s.text);
+    n.dataset.testid = 'dc-till';
+    n.dataset.state = s.state;
+    return n;
+  }
   private draftKey(id: string) {
     return `${DRAFT}:${this.cb.scope()}:${id}`;
   }
@@ -327,50 +391,64 @@ export class DiscountsPage {
         { id: 'dc-name', max: NAME_MAX, required: true },
       ),
     );
-    const valueField = field(
-      form.kind === 'percent' ? 'Процент скидки, %' : 'Сумма скидки, ₸',
-      form.value,
-      (value) => change(() => (form.value = value))(),
-      {
-        id: 'dc-value',
-        hint:
-          form.kind === 'percent'
-            ? 'От 1 до 100, например 10 или 12,5.'
-            : 'Сколько тенге снять с подходящих позиций чека, например 500.',
-      },
-    );
+    // «Сумму вводит кассир» has no value here: the cashier types it at the payment.
+    const valueField = (): HTMLElement => {
+      if (form.kind === 'open_amount') {
+        const n = el('p', 'op-note dc-open', 'Сумму скидки кассир введёт при оплате.');
+        n.dataset.testid = 'dc-open-note';
+        return n;
+      }
+      return field(
+        form.kind === 'percent' ? 'Процент скидки, %' : 'Сумма скидки, ₸',
+        form.value,
+        (value) => change(() => (form.value = value))(),
+        {
+          id: 'dc-value',
+          hint:
+            form.kind === 'percent'
+              ? 'От 1 до 100, например 10 или 12,5.'
+              : 'Целое число тенге, например 500.',
+        },
+      );
+    };
     const kind = select(
-      'Вид скидки',
+      'Тип скидки',
       form.kind,
-      [
-        { value: 'percent', label: 'Процент от суммы' },
-        { value: 'amount', label: 'Сумма в тенге' },
-      ],
+      (Object.keys(KIND_LABELS) as DiscountKind[]).map((value) => ({
+        value,
+        label: KIND_LABELS[value],
+      })),
       (value) => {
-        form.kind = value === 'amount' ? 'amount' : 'percent';
+        form.kind = value === 'amount' || value === 'open_amount' ? value : 'percent';
         form.value = '';
         persist();
-        const fresh = field(
-          form.kind === 'percent' ? 'Процент скидки, %' : 'Сумма скидки, ₸',
-          '',
-          (text) => change(() => (form.value = text))(),
-          {
-            id: 'dc-value',
-            hint:
-              form.kind === 'percent'
-                ? 'От 1 до 100, например 10 или 12,5.'
-                : 'Сколько тенге снять с подходящих позиций чека, например 500.',
-          },
-        );
+        const fresh = valueField();
         current.replaceWith(fresh);
         current = fresh;
       },
       'dc-kind',
     );
-    let current = valueField;
+    let current = valueField();
     const row = el('div', 'form-grid');
-    row.append(kind, valueField);
+    row.append(kind, current);
     box.append(row);
+    const extra = el('div', 'form-grid');
+    extra.append(
+      field(
+        'Название в чеке',
+        form.receiptName,
+        (value) => change(() => (form.receiptName = value))(),
+        { id: 'dc-receipt-name', max: RECEIPT_NAME_MAX, hint: RECEIPT_NAME_HINT },
+      ),
+      field(
+        'Минимальная сумма заказа, ₸',
+        form.minOrder,
+        (value) => change(() => (form.minOrder = value))(),
+        { id: 'dc-min-order', hint: 'Пусто - для заказа на любую сумму.' },
+      ),
+    );
+    extra.querySelector<HTMLInputElement>('#dc-min-order')!.inputMode = 'numeric';
+    box.append(extra);
 
     const channels = fieldset('Где действует', 'dc-channels');
     for (const code of DISCOUNT_CHANNELS)
@@ -632,7 +710,11 @@ export class DiscountsPage {
     box.append(error, save);
   }
   private stateDialog(d: Discount, next: DiscountState) {
-    const box = dialog(`${ACTION_LABELS[next]}: ${d.name}`, ACTION_TEXTS[next], 'dc-state-dialog');
+    const box = dialog(
+      `${ACTION_LABELS[next]}: ${d.name}`,
+      actionText(next, this.tillOn()),
+      'dc-state-dialog',
+    );
     let reason = ACTION_REASONS[next];
     box.append(
       field('Причина или комментарий для журнала', reason, (value) => (reason = value), {
