@@ -3,6 +3,41 @@ import type { DatabaseClient } from '@pickchick/database';
 import { BackofficeError as ErrorCode, parse } from './model.js';
 import { decimalText, nomenclatureReady, scaled } from './nomenclature.js';
 import { almatyDay } from './nomenclature-edit.js';
+import {
+  STORE_DOCUMENT_TYPES,
+  avgCostMinor,
+  mulDivRound,
+  replayItemMovements,
+  replayStock,
+  storeGoodsAverageCosts,
+  type BalanceSnapshot,
+  type ItemMovementsReplay,
+  type LineResult,
+  type MovementDirection,
+  type ReplayDocument,
+  type ReplayLine,
+  type ReplayMovementRow,
+  type StockPosition,
+  type StoreDocumentType,
+} from './store-replay.js';
+
+export {
+  STORE_DOCUMENT_TYPES,
+  avgCostMinor,
+  mulDivRound,
+  replayItemMovements,
+  replayStock,
+  storeGoodsAverageCosts,
+  type BalanceSnapshot,
+  type ItemMovementsReplay,
+  type LineResult,
+  type MovementDirection,
+  type ReplayDocument,
+  type ReplayLine,
+  type ReplayMovementRow,
+  type StockPosition,
+  type StoreDocumentType,
+};
 
 /**
  * «Склад как в iiko» (owner 02.12.2026 and 03.12.2026, stage 3; cloud 090,
@@ -25,24 +60,13 @@ import { almatyDay } from './nomenclature-edit.js';
  * Quantities are exact at 9 places of the main unit (numeric(20,9)); money is whole tiyn, one
  * half-up rounding per line.
  *
- * Read: GET .../ops/nomenclature?store=stores|balances|documents|document (the public gateway
- * lists the views, so the stock rides the view of the nomenclature like `menu=dishes`).
+ * Read: GET .../ops/nomenclature?store=stores|balances|documents|document|movements (the public
+ * gateway lists the views, so the stock rides the view of the nomenclature like `menu=dishes`).
  * Commands: store_document_save and store_document_state, rights store_docs.write and (a date
  * before today, new or old) store_docs.write_past.
  */
 type Db = Pick<DatabaseClient, 'query'>;
-const Q = 1_000_000_000n;
 
-export const STORE_DOCUMENT_TYPES = [
-  'incoming_invoice',
-  'outgoing_invoice',
-  'writeoff',
-  'internal_transfer',
-  'processing',
-  'inventory',
-  'sales',
-] as const;
-export type StoreDocumentType = (typeof STORE_DOCUMENT_TYPES)[number];
 /** Typed in the back office; `sales` is written only by the nightly act (stage 3.3). */
 export const MANUAL_DOCUMENT_TYPES = STORE_DOCUMENT_TYPES.filter((t) => t !== 'sales');
 /** iiko's write-off accounts the owner's point uses (live iiko 30.11.2026). */
@@ -99,150 +123,6 @@ export async function storeDocumentsWritable(db: Db) {
   return r.rows[0]?.ok === true;
 }
 
-// ----------------------------------------------------------------------------- replay ----
-
-export type ReplayLine = {
-  line_no: number;
-  item_id: string;
-  /** Scaled by 1e9. */
-  amount: bigint;
-  sum_minor: bigint | null;
-  actual_amount: bigint | null;
-  direction: 'in' | 'out' | null;
-};
-export type ReplayDocument = {
-  id: string;
-  document_type: StoreDocumentType;
-  /** Epoch ms of date_at, then of created_at: the order of posting. */
-  at: number;
-  created: number;
-  store_id: string;
-  store_to_id: string | null;
-  lines: ReplayLine[];
-};
-export type LineResult = {
-  /** Cost of the line in tiyn (absolute), null where the line carries its own money. */
-  cost_minor: bigint | null;
-  /** Inventory: the book amount at the document's moment (scaled). */
-  book_amount: bigint | null;
-};
-type Position = { qty: bigint; value: bigint; lastQty: bigint; lastValue: bigint };
-
-/** a × b / c rounded half up (c > 0; a, b may be negative). */
-export function mulDivRound(a: bigint, b: bigint, c: bigint): bigint {
-  const n = a * b;
-  const neg = n < 0n;
-  const abs = neg ? -n : n;
-  const q = (abs * 2n + c) / (2n * c);
-  return neg ? -q : q;
-}
-const order = (a: ReplayDocument, b: ReplayDocument) =>
-  a.at - b.at || a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-
-/**
- * Replays the posted documents (any order; sorted here) and returns the positions store × item
- * after them and the computed result of every line of every document.
- */
-export function replayStock(documents: ReplayDocument[]) {
-  const positions = new Map<string, Position>();
-  const results = new Map<string, LineResult[]>();
-  const key = (store: string, item: string) => `${store}|${item}`;
-  const pos = (store: string, item: string) => {
-    const k = key(store, item);
-    let p = positions.get(k);
-    if (!p) {
-      p = { qty: 0n, value: 0n, lastQty: 0n, lastValue: 0n };
-      positions.set(k, p);
-    }
-    return p;
-  };
-  /** The cost of `amount` at the average of the position (module comment). */
-  const costOf = (p: Position, amount: bigint) => {
-    if (p.qty > 0n) return mulDivRound(p.value, amount, p.qty);
-    if (p.lastQty > 0n) return mulDivRound(p.lastValue, amount, p.lastQty);
-    return 0n;
-  };
-  const remember = (p: Position) => {
-    if (p.qty > 0n && p.value >= 0n) {
-      p.lastQty = p.qty;
-      p.lastValue = p.value;
-    }
-  };
-  const take = (store: string, item: string, amount: bigint) => {
-    const p = pos(store, item);
-    const cost = costOf(p, amount);
-    p.qty -= amount;
-    p.value = p.qty === 0n ? 0n : p.value - cost;
-    remember(p);
-    return cost;
-  };
-  const put = (store: string, item: string, amount: bigint, value: bigint) => {
-    const p = pos(store, item);
-    p.qty += amount;
-    p.value = p.qty === 0n ? 0n : p.value + value;
-    remember(p);
-  };
-  for (const d of [...documents].sort(order)) {
-    const out: LineResult[] = [];
-    if (d.document_type === 'incoming_invoice') {
-      for (const l of d.lines) {
-        put(d.store_id, l.item_id, l.amount, l.sum_minor ?? 0n);
-        out.push({ cost_minor: null, book_amount: null });
-      }
-    } else if (
-      d.document_type === 'outgoing_invoice' ||
-      d.document_type === 'writeoff' ||
-      d.document_type === 'sales'
-    ) {
-      for (const l of d.lines)
-        out.push({ cost_minor: take(d.store_id, l.item_id, l.amount), book_amount: null });
-    } else if (d.document_type === 'internal_transfer') {
-      for (const l of d.lines) {
-        const cost = take(d.store_id, l.item_id, l.amount);
-        put(d.store_to_id!, l.item_id, l.amount, cost);
-        out.push({ cost_minor: cost, book_amount: null });
-      }
-    } else if (d.document_type === 'processing') {
-      const costs = new Map<number, bigint>();
-      let total = 0n;
-      for (const l of d.lines)
-        if (l.direction === 'out') {
-          const cost = take(d.store_id, l.item_id, l.amount);
-          costs.set(l.line_no, cost);
-          total += cost;
-        }
-      const ins = d.lines.filter((l) => l.direction === 'in');
-      const amountIn = ins.reduce((s, l) => s + l.amount, 0n);
-      let left = total;
-      ins.forEach((l, i) => {
-        const share =
-          i === ins.length - 1 ? left : amountIn > 0n ? mulDivRound(total, l.amount, amountIn) : 0n;
-        left -= share;
-        costs.set(l.line_no, share);
-        put(d.store_id, l.item_id, l.amount, share);
-      });
-      for (const l of d.lines)
-        out.push({ cost_minor: costs.get(l.line_no) ?? 0n, book_amount: null });
-    } else {
-      // inventory
-      for (const l of d.lines) {
-        const p = pos(d.store_id, l.item_id);
-        const book = p.qty;
-        const actual = l.actual_amount ?? 0n;
-        const diff = actual - book;
-        let cost = 0n;
-        if (diff > 0n) {
-          cost = costOf(p, diff);
-          put(d.store_id, l.item_id, diff, cost);
-        } else if (diff < 0n) cost = take(d.store_id, l.item_id, -diff);
-        out.push({ cost_minor: cost, book_amount: book });
-      }
-    }
-    results.set(d.id, out);
-  }
-  return { positions, results };
-}
-
 // ------------------------------------------------------------------------------- reads ----
 
 const Day = z.iso.date();
@@ -258,6 +138,13 @@ export const StoreQuery = z.discriminatedUnion('store', [
     store_id: z.uuid().optional(),
   }),
   z.strictObject({ store: z.literal('document'), id: z.uuid() }),
+  z.strictObject({
+    store: z.literal('movements'),
+    item_id: z.uuid(),
+    from: Day,
+    to: Day,
+    store_id: z.uuid().optional(),
+  }),
 ]);
 /** Is this query of GET .../ops/nomenclature a stock query? */
 export const isStoreQuery = (input: unknown) =>
@@ -349,8 +236,8 @@ const toReplay = (d: DocRow, lines: LineRow[]): ReplayDocument => ({
     direction: l.direction,
   })),
 });
-/** The posted documents of the branch up to `untilMs` (inclusive), ready to replay. */
-async function postedUntil(db: Db, branch: string, untilMs: number | null) {
+/** The posted documents of the branch up to `untilMs` (inclusive), with metadata and replay form. */
+async function postedUntilWithMeta(db: Db, branch: string, untilMs: number | null) {
   const docs = (
     await db.query<DocRow>(
       `SELECT ${DOC_COLUMNS} FROM bo_store_documents d
@@ -363,7 +250,14 @@ async function postedUntil(db: Db, branch: string, untilMs: number | null) {
     db,
     docs.map((d) => d.id),
   );
-  return docs.map((d) => toReplay(d, lines.get(d.id) ?? []));
+  return {
+    docs,
+    replay: docs.map((d) => toReplay(d, lines.get(d.id) ?? [])),
+  };
+}
+/** The posted documents of the branch up to `untilMs` (inclusive), ready to replay. */
+async function postedUntil(db: Db, branch: string, untilMs: number | null) {
+  return (await postedUntilWithMeta(db, branch, untilMs)).replay;
 }
 type ItemInfo = { num: string; name: string; type: string; unit: string };
 async function itemsOf(db: Db, org: string, ids: string[]) {
@@ -430,12 +324,7 @@ export async function readStore(db: Db, branch: string, input: unknown, now: Dat
           unit: i?.unit ?? '',
           amount: decimalText(p.qty, 9),
           sum_minor: p.value.toString(),
-          avg_cost_minor:
-            p.qty > 0n
-              ? mulDivRound(p.value, Q, p.qty).toString()
-              : p.lastQty > 0n
-                ? mulDivRound(p.lastValue, Q, p.lastQty).toString()
-                : '0',
+          avg_cost_minor: avgCostMinor(p).toString(),
         };
       })
       .sort((a, b) => a.store_id.localeCompare(b.store_id) || a.name.localeCompare(b.name, 'ru'));
@@ -483,6 +372,74 @@ export async function readStore(db: Db, branch: string, input: unknown, now: Dat
           ...header(d),
           sum_minor: sum,
           lines: Number(d.lines),
+        };
+      }),
+      truncated,
+    };
+  }
+  if (q.store === 'movements') {
+    if (q.to < q.from) throw new ErrorCode('INVALID_REQUEST');
+    const days = (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 + 1;
+    if (days > STORE_DOCUMENTS_MAX_DAYS) throw new ErrorCode('INVALID_REQUEST');
+    if (q.store_id && !stores.some((s) => s.id === q.store_id)) throw new ErrorCode('NOT_FOUND');
+    const item = (await itemsOf(db, org, [q.item_id])).get(q.item_id);
+    if (!item) throw new ErrorCode('NOT_FOUND');
+    const fromMs = await momentMs(db, `${q.from}T00:00`);
+    const toMs = (await momentMs(db, `${q.to}T23:59`)) + 59_999;
+    const { docs, replay } = await postedUntilWithMeta(db, branch, toMs);
+    const docById = new Map(docs.map((d) => [d.id, d]));
+    const report = replayItemMovements(replay, {
+      item_id: q.item_id,
+      store_id: q.store_id ?? null,
+      fromMs,
+      toMs,
+    });
+    const truncated = report.rows.length > STORE_DOCUMENTS_LIST_MAX;
+    const shown = report.rows.slice(0, STORE_DOCUMENTS_LIST_MAX);
+    return {
+      from: q.from,
+      to: q.to,
+      store_id: q.store_id ?? null,
+      stores,
+      item: { id: q.item_id, ...item },
+      opening: {
+        amount: decimalText(report.opening.qty, 9),
+        sum_minor: report.opening.value.toString(),
+        avg_cost_minor: report.opening.avg_cost_minor.toString(),
+      },
+      closing: {
+        amount: decimalText(report.closing.qty, 9),
+        sum_minor: report.closing.value.toString(),
+        avg_cost_minor: report.closing.avg_cost_minor.toString(),
+      },
+      totals: {
+        in_amount: decimalText(report.totals.in_qty, 9),
+        in_sum_minor: report.totals.in_sum_minor.toString(),
+        out_amount: decimalText(report.totals.out_qty, 9),
+        out_sum_minor: report.totals.out_sum_minor.toString(),
+      },
+      movements: shown.map((r) => {
+        const meta = docById.get(r.document_id);
+        return {
+          document_id: r.document_id,
+          document_type: r.document_type,
+          number: meta?.number ?? '',
+          date_at: meta?.date_at ?? '',
+          line_no: r.line_no,
+          store_id: r.store_id,
+          store_to_id: r.store_to_id,
+          counteragent: meta?.counteragent ?? '',
+          account: meta?.account ?? '',
+          source: meta?.source ?? 'manager',
+          source_day: meta?.source_day ?? null,
+          direction: r.direction,
+          qty_delta: decimalText(r.qty_delta, 9),
+          sum_delta_minor: r.sum_delta_minor.toString(),
+          book_amount: r.book_amount === null ? null : decimalText(r.book_amount, 9),
+          actual_amount: r.actual_amount === null ? null : decimalText(r.actual_amount, 9),
+          balance_after_amount: decimalText(r.balance_after_qty, 9),
+          balance_after_sum_minor: r.balance_after_value.toString(),
+          avg_cost_after_minor: r.avg_cost_after_minor.toString(),
         };
       }),
       truncated,
