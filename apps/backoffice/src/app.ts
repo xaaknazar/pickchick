@@ -30,6 +30,13 @@ import {
   registerSettingsView,
 } from './register-settings-model.js';
 import { RegisterSettingsPage } from './register-settings.js';
+import { AdminUsersPage, InvitePage } from './admin-users.js';
+import {
+  ADMIN_SECTION,
+  adminUsersAvailable,
+  adminView,
+  inviteFromHash,
+} from './admin-users-model.js';
 import { SupplyPage } from './supply.js';
 import { NomenclaturePage } from './nomenclature.js';
 import { MenuDishesPage } from './menu-dishes.js';
@@ -94,6 +101,13 @@ import { openEditor, emptyProduct, type EditorContext } from './editor.js';
 import { renderExternalMenu } from './external-menu.js';
 const root = document.querySelector<HTMLDivElement>('#app')!,
   model = new CatalogModel(transport, window.sessionStorage);
+/**
+ * Cloud 100: the one-time invite link (#invite=<token>). Read once, then removed from the
+ * address bar and the history entry; the token stays only in this variable.
+ */
+let pendingInvite = inviteFromHash(location.hash);
+if (pendingInvite) history.replaceState(null, '', location.pathname + location.search);
+let invitesOn = false;
 let page = sections.some((s) => s[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 /**
  * Phone menu («Разделы кабинета»): open or closed. Kept here and not in the shell: every redraw
@@ -120,6 +134,8 @@ let wantAssignment = location.hash === '#assignment';
 let wantRegister = location.hash === '#register';
 // «Расходы» (cloud077): #expenses opens once the server answers GET expenses/meta for this login.
 let wantExpenses = location.hash === '#expenses';
+// «Администрирование» (cloud 100): #admin opens once the server reports admin_users.
+let wantAdmin = location.hash === '#admin';
 /**
  * The sections of this server: `sections`, plus «Касса» after «Заказы» while pos_day is on,
  * «Справочники кассы» after «Касса» while register_settings is on,
@@ -152,9 +168,12 @@ const allSections = (): readonly (readonly [string, string, string])[] => {
   // «Расходы» takes the place of «Финансы» while the server has it for this login; the former
   // ledger stays readable inside it (tab «Прежние «Финансы»»).
   if (expenses.available) list = list.map((s) => (s[0] === 'finance' ? EXPENSES_SECTION : s));
-  if (!discountsAvailable(operations.data)) return list;
-  const at = list.findIndex((s) => s[0] === 'promo') + 1;
-  return [...list.slice(0, at), DISCOUNTS_SECTION, ...list.slice(at)];
+  if (discountsAvailable(operations.data)) {
+    const at = list.findIndex((s) => s[0] === 'promo') + 1;
+    list = [...list.slice(0, at), DISCOUNTS_SECTION, ...list.slice(at)];
+  }
+  // «Администрирование» last: the owner opens it rarely.
+  return adminUsersAvailable(operations.data) ? [...list, ADMIN_SECTION] : list;
 };
 let cashierJournalOpen = false;
 const operations = new OperationsModel(
@@ -330,6 +349,48 @@ const registerPage = new RegisterSettingsPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
 });
+// «Администрирование» -> «Пользователи» и «Роли» (cloud 100), only with capabilities.admin_users.
+const adminPage = new AdminUsersPage({
+  load: async () => {
+    const branch = operations.branch;
+    return adminView(await model.operations(`branches/${branch}/admin/users`), branch);
+  },
+  send: (reason, command) =>
+    model.operations(`branches/${operations.branch}/admin/commands`, {
+      method: 'POST',
+      body: { reason, command },
+    }),
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+  origin: () => location.origin,
+});
+// The page of the invite link: the person sets the password and is signed in at once.
+const invitePage = pendingInvite
+  ? new InvitePage(
+      pendingInvite,
+      {
+        info: async (invite) => {
+          const out = await staffAuth('invite', { invite });
+          if (typeof out.username !== 'string' || typeof out.name !== 'string')
+            throw new ApiError('INVALID_RESPONSE');
+          return { username: out.username, name: out.name };
+        },
+        accept: async (invite, password, remember) => {
+          await staffAuth('accept', { invite, password, remember });
+          pendingInvite = null;
+          if (model.actor) model.logout();
+          await model.login(JSON.stringify({ token: 'session' }));
+          render();
+        },
+        leave: () => {
+          pendingInvite = null;
+          render();
+        },
+        enabled: () => invitesOn,
+      },
+      () => render(),
+    )
+  : null;
 const discountPage = new DiscountsPage({
   load: (id) => operations.discounts(id),
   // «Скидки на кассе» (04.12): the «На кассе» lines from the register settings read.
@@ -819,6 +880,11 @@ function render() {
   // Lane bo-ui audit fixes: one switch for every view (ui-fixes.ts), and a root class for CSS.
   ui.fixes = Boolean(model.actor) && operations.fixes;
   document.documentElement.classList.toggle('bo-fixes', ui.fixes);
+  if (pendingInvite && invitePage && staffMode !== null) {
+    navigationOpen = false;
+    invitePage.render(root);
+    return;
+  }
   if (!model.actor) {
     navigationOpen = false;
     login();
@@ -861,6 +927,11 @@ function render() {
     wantExpenses = false;
     if (expenses.available) page = 'expenses';
   }
+  if (wantAdmin && operations.data) {
+    wantAdmin = false;
+    if (adminUsersAvailable(operations.data)) page = 'admin';
+  }
+  if (page === 'admin' && operations.data && !adminUsersAvailable(operations.data)) page = 'dash';
   if (page === 'finance' && expenses.available) page = 'expenses';
   if (page === 'expenses' && expenses.available === false) page = 'finance';
   if (page !== shownPage) navigationOpen = false;
@@ -1087,7 +1158,8 @@ function render() {
     page !== 'discounts' &&
     page !== 'supply' &&
     page !== 'assignment' &&
-    page !== 'nomenclature'
+    page !== 'nomenclature' &&
+    page !== 'admin'
   ) {
     const periods = el('div', 'op-periods');
     for (const [id, label] of [
@@ -1334,6 +1406,10 @@ function render() {
       content.append(n);
     }
     discountPage.render(content);
+    return;
+  }
+  if (page === 'admin') {
+    adminPage.render(content);
     return;
   }
   if (page === 'register') {
@@ -1935,6 +2011,7 @@ async function bootAccess() {
   try {
     const session = await staffAuth('session');
     staffMode = session.enabled === true;
+    invitesOn = staffMode && session.invites === true;
     if (staffMode) {
       if (session.authenticated) await model.login(JSON.stringify({ token: 'session' }));
     } else await model.boot();

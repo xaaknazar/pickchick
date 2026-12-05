@@ -361,6 +361,12 @@ export function allowedPath(path: string): boolean {
   // a window (the server checks the 92 days), optionally of one employee or one station.
   if (new RegExp(`^operations/branches/${UUID}/ops/staff-assignments$`).test(pathname))
     return (search?.length ?? 0) <= 200 && assignmentQuery(new URLSearchParams(search ?? ''));
+  // «Администрирование» (cloud 100): the people and the roles, and their commands; no query.
+  if (
+    search === undefined &&
+    new RegExp(`^operations/branches/${UUID}/admin/(?:users|commands)$`).test(pathname)
+  )
+    return true;
   if (new RegExp(`^operations/branches/${UUID}$`).test(pathname)) return reportQuery(search ?? '');
   return (
     search === undefined &&
@@ -385,7 +391,10 @@ function assignmentQuery(q: URLSearchParams) {
     (q.get('station_code') === null || /^[a-z][a-z0-9_]{1,39}$/.test(q.get('station_code') ?? ''))
   );
 }
-export async function staffAuth(action: 'session' | 'login' | 'logout', body?: unknown) {
+export async function staffAuth(
+  action: 'session' | 'login' | 'logout' | 'invite' | 'accept',
+  body?: unknown,
+) {
   const response = await fetch(`/backoffice/auth/${action}`, {
     method: action === 'session' ? 'GET' : 'POST',
     credentials: 'same-origin',
@@ -404,10 +413,23 @@ export async function staffAuth(action: 'session' | 'login' | 'logout', body?: u
         ? 'RATE_LIMITED'
         : response.status === 401
           ? 'LOGIN_FAILED'
-          : 'SERVICE_UNAVAILABLE',
+          : // Cloud 100, the invite link: unknown or used (404), a password the server refused.
+            response.status === 404 && (action === 'invite' || action === 'accept')
+            ? 'NOT_FOUND'
+            : response.status === 400 && action === 'accept'
+              ? 'INVALID_REQUEST'
+              : 'SERVICE_UNAVAILABLE',
       response.status,
     );
-  return (await response.json()) as { enabled?: boolean; authenticated?: boolean; ok?: boolean };
+  return (await response.json()) as {
+    enabled?: boolean;
+    authenticated?: boolean;
+    ok?: boolean;
+    /** Cloud 100: the server signs people in from the cabinet accounts too (invite links). */
+    invites?: boolean;
+    username?: string;
+    name?: string;
+  };
 }
 const errorCodes = [
   'INVALID_REQUEST',

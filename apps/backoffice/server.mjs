@@ -1,4 +1,4 @@
-import { loadStaffAccess, staffError } from './staff-auth.mjs';
+import { loadStaffAccess, sessionDirectory, staffError } from './staff-auth.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, URLSearchParams } from 'node:url';
@@ -497,6 +497,15 @@ export const allowed = (method, path) => {
   }
   if (method === 'GET' && new RegExp(`^/v1/admin/backoffice/branches/${UUID}$`, 'i').test(pathname))
     return reportQuery(search ?? '');
+  // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): one read, one command route.
+  if (
+    search === undefined &&
+    ((method === 'GET' &&
+      new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/users$`, 'i').test(pathname)) ||
+      (method === 'POST' &&
+        new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/commands$`, 'i').test(pathname)))
+  )
+    return true;
   if (search !== undefined) return false;
   // Audit 19.10, finding 4.3: kiosk payment incidents (list for manager/analyst, accept for the
   // branch manager only; the API keeps the role check, the 15-minute guard and the audit).
@@ -653,6 +662,10 @@ const assets = new Map([
     // «Кассовые смены» of «Касса» (stage 4, 04.12, shown with capabilities.pos_day).
     'cash-shifts',
     'cash-shifts-model',
+    // «Администрирование» (cloud 100, shown only with capabilities.admin_users) and the page of
+    // the invite link (only while the server reports invites).
+    'admin-users',
+    'admin-users-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,
@@ -949,7 +962,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     throw new Error('Invalid backoffice port');
   // Per-person accounts file (private permissions checked before it is read).
   const privateFile = process.env.BACKOFFICE_STAFF_FILE;
-  const staffAccess = privateFile ? await loadStaffAccess(privateFile) : null;
+  // Cloud 100: logins of the cloud database after the file (BACKOFFICE_USERS_ENABLED and its key).
+  const staffAccess = privateFile
+    ? await loadStaffAccess(privateFile, {
+        directory: sessionDirectory(process.env, { apiHost: 'pickchick-staging-api-1', apiPort }),
+      })
+    : null;
   createBackofficeServer({
     apiPort,
     staffAccess,

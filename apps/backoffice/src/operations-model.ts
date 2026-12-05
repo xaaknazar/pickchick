@@ -179,7 +179,12 @@ export function commandPermission(command: Data): string {
   }
 }
 /** Role line under the name in the sidebar; null on servers without designations. */
-export function roleTitle(data: { effective_role?: unknown } | null | undefined): string | null {
+export function roleTitle(
+  data: { effective_role?: unknown; role_name?: unknown } | null | undefined,
+): string | null {
+  // Cloud 100: a role of «Администрирование» (the owner or a role of the organization) by name.
+  if (typeof data?.role_name === 'string' && data.role_name.length <= 60)
+    return `Вы: ${data.role_name}`;
   const titles: Record<string, string> = {
     manager: 'Вы: управляющий',
     shift_manager: 'Вы: начальник смены',
@@ -295,7 +300,10 @@ export const stockFixes = (data: { capabilities?: unknown } | null | undefined) 
  * audit fixes also the grant role of servers without them. null: the header has no role line.
  */
 export function headerRole(
-  data: { role?: unknown; effective_role?: unknown; capabilities?: unknown } | null | undefined,
+  data:
+    | { role?: unknown; effective_role?: unknown; role_name?: unknown; capabilities?: unknown }
+    | null
+    | undefined,
 ): string | null {
   const designated = roleTitle(data);
   if (designated) return designated;
