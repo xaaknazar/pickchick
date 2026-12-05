@@ -134,7 +134,7 @@ export class Workforce {
     const window = monthWindow(month);
     const events = (
       await db.query(
-        'SELECT id,employee_id,source,external_id,occurred_at,direction,received_at,payload FROM bo_workforce_events WHERE branch_id=$1 AND occurred_at >= $2 AND occurred_at < $3 ORDER BY occurred_at,id LIMIT 5001',
+        'SELECT id,employee_id,source,external_id,occurred_at,direction,received_at,payload FROM bo_workforce_events WHERE branch_id=$1 AND occurred_at >= $2 AND occurred_at < $3 ORDER BY occurred_at,direction,id LIMIT 5001',
         [branch, new Date(window.start - 86400000), new Date(window.end + 86400000)],
       )
     ).rows;
