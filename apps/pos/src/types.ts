@@ -914,6 +914,20 @@ export type PosRegisterSettings = {
    * for a schema-1 version, or when the list is malformed: the desk then offers no «Скидка».
    */
   discounts?: PosDiscount[];
+  /**
+   * «Настройки точки» (edge 038, a schema-4 version): the address and the receipt texts of the
+   * point, printed on the branded fiscal receipt (apps/pos-desktop/printer.mjs). Absent on an
+   * older edge, for an older version, or when malformed: the printer keeps its built-in lines.
+   */
+  receipt?: PosReceiptTexts;
+};
+export type PosReceiptTexts = {
+  address_kk: string | null;
+  address_ru: string | null;
+  thanks_kk: string[];
+  thanks_ru: string[];
+  footer_kk: string[];
+  footer_ru: string[];
 };
 export const TERMINAL_STATES = [
   'created',
@@ -1102,6 +1116,7 @@ export function registerSettings(value: unknown): PosRegisterSettings | null {
     )
       throw new Error('INVALID_RESPONSE');
     const discounts = r.discounts === undefined ? undefined : posDiscounts(r.discounts);
+    const receipt = r.receipt === undefined ? undefined : receiptTexts(r.receipt);
     return {
       version: integer(r.version),
       payment_names,
@@ -1109,9 +1124,52 @@ export function registerSettings(value: unknown): PosRegisterSettings | null {
       removal_reasons,
       cash_types,
       ...(discounts?.length ? { discounts } : {}),
+      ...(receipt ? { receipt } : {}),
     };
   } catch {
     return null;
+  }
+}
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+const RECEIPT_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/**
+ * The receipt block of pos/config (contracts RegisterReceiptSchema): up to two lines of 48
+ * characters per language, both languages or neither. Malformed: undefined (never a refused
+ * config; the printer keeps its built-in lines).
+ */
+export function receiptTexts(value: unknown): PosReceiptTexts | undefined {
+  try {
+    const r = record(value);
+    const line = (v: unknown, max: number) => {
+      if (
+        typeof v !== 'string' ||
+        !v ||
+        v.length > max ||
+        v !== v.trim() ||
+        RECEIPT_CONTROL.test(v)
+      )
+        throw new Error('INVALID_RESPONSE');
+      return v;
+    };
+    const lines = (v: unknown) => array(v, 2).map((x) => line(x, 48));
+    const address = (v: unknown) => (v === null ? null : line(v, 200));
+    const texts = {
+      address_kk: address(r.address_kk),
+      address_ru: address(r.address_ru),
+      thanks_kk: lines(r.thanks_kk),
+      thanks_ru: lines(r.thanks_ru),
+      footer_kk: lines(r.footer_kk),
+      footer_ru: lines(r.footer_ru),
+    };
+    if (
+      (texts.address_kk === null) !== (texts.address_ru === null) ||
+      !texts.thanks_kk.length !== !texts.thanks_ru.length ||
+      !texts.footer_kk.length !== !texts.footer_ru.length
+    )
+      throw new Error('INVALID_RESPONSE');
+    return texts;
+  } catch {
+    return undefined;
   }
 }
 const CLOCK = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
