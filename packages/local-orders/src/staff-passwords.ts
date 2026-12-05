@@ -8,7 +8,7 @@ import {
 } from '@pickchick/contracts';
 import type { StaffCredential } from '@pickchick/contracts';
 import { transaction } from '@pickchick/database';
-import type { DatabasePool } from '@pickchick/database';
+import type { DatabaseClient, DatabasePool } from '@pickchick/database';
 import { hashToken } from '@pickchick/menu-sync';
 import { audit, authenticateStaff } from './staff.js';
 import type { StaffAuth } from './staff.js';
@@ -180,6 +180,8 @@ export async function setStaffPassword(
   password: unknown,
   replace = false,
   pinMode = false,
+  /** Further logins of the same secret (a PIN under the cloud key, edge 035) no one else may hold. */
+  conflictLogins: readonly string[] = [],
 ) {
   const table = pinMode ? 'local_staff_pins' : 'local_staff_passwords';
   const login = StaffLoginNameSchema.safeParse(loginInput);
@@ -202,8 +204,8 @@ export async function setStaffPassword(
     ]);
     if (!!existing.rowCount !== replace) throw new OrderError('CONFLICT');
     const duplicate = await client.query(
-      `SELECT 1 FROM ${table} WHERE branch_id=$1 AND login=$2 AND staff_id<>$3`,
-      [branchId, login.data, session.staff_id],
+      `SELECT 1 FROM ${table} WHERE branch_id=$1 AND login=ANY($2::text[]) AND staff_id<>$3`,
+      [branchId, [login.data, ...conflictLogins], session.staff_id],
     );
     if (duplicate.rowCount) throw new OrderError('CONFLICT');
     await client.query(
@@ -268,11 +270,47 @@ export async function loginStaff(
   pinMode = false,
   terminalAuth?: TerminalAuth,
 ): Promise<StaffCredential> {
-  const table = pinMode ? 'local_staff_pins' : 'local_staff_passwords';
   const parsed = StaffLoginSchema.safeParse(input);
   if (!parsed.success || !UuidSchema.safeParse(branchId).success)
     throw new OrderError('UNAUTHORIZED');
   const { login, password, terminal_id: terminalId } = parsed.data;
+  return loginCandidates(pool, branchId, [login], password, terminalId, pinMode, terminalAuth);
+}
+
+/**
+ * The account of a secret looked up under each of its logins (a PIN: the local and the cloud
+ * key, edge 035). Exactly one account must answer; two accounts with the same PIN under different
+ * keys answer nobody (the same failure, the same password work, never the wrong person).
+ */
+async function findCandidate(
+  client: DatabaseClient,
+  table: 'local_staff_pins' | 'local_staff_passwords',
+  branchId: string,
+  logins: readonly string[],
+): Promise<{ id: string; login: string } | undefined> {
+  const found = (
+    await client.query<{ id: string; login: string; active: boolean }>(
+      `SELECT s.id, p.login, s.active FROM local_staff s
+       JOIN ${table} p ON p.staff_id=s.id AND p.branch_id=s.branch_id
+       WHERE s.branch_id=$1 AND p.login=ANY($2::text[]) ORDER BY s.id`,
+      [branchId, logins],
+    )
+  ).rows;
+  if (found.length <= 1) return found[0];
+  const active = found.filter((row) => row.active);
+  return active.length === 1 ? active[0] : undefined;
+}
+
+async function loginCandidates(
+  pool: DatabasePool,
+  branchId: string,
+  logins: readonly string[],
+  password: string,
+  terminalId: string,
+  pinMode: boolean,
+  terminalAuth?: TerminalAuth,
+): Promise<StaffCredential> {
+  const table = pinMode ? 'local_staff_pins' : 'local_staff_passwords';
   const backoff = pinMode ? pinBackoffKey(branchId, terminalId) : null;
   // A locked terminal answers every PIN alike, before any lookup or password work.
   const lockedMs = backoff ? pinBackoff.lockedMs(backoff) : 0;
@@ -282,12 +320,9 @@ export async function loginStaff(
   await passwordSlots.acquire();
   try {
     const result = await transaction(pool, async (client) => {
-      const found = await client.query(
-        `SELECT s.id FROM local_staff s JOIN ${table} p ON p.staff_id=s.id AND p.branch_id=s.branch_id
-         WHERE s.branch_id=$1 AND p.login=$2`,
-        [branchId, login],
-      );
-      const staffId = found.rows[0]?.id as string | undefined;
+      const candidate = await findCandidate(client, table, branchId, logins);
+      const staffId = candidate?.id;
+      const login = candidate?.login;
       // Locking the parent serializes password resets, revocations and session renewal.
       const staff = staffId
         ? await client.query(
@@ -406,12 +441,41 @@ export async function logoutStaff(pool: DatabasePool, branchId: string, auth: St
   });
 }
 
-async function pinLoginName(pool: DatabasePool, branchId: string, pin: string) {
-  const key = (
-    await pool.query('SELECT secret FROM local_pin_lookup_keys WHERE branch_id=$1', [branchId])
-  ).rows[0]?.secret;
-  if (!key) throw new OrderError('UNAUTHORIZED');
-  return createHmac('sha256', key).update(pin).digest('hex');
+/**
+ * The lookup keys of the branch: the local one (scripts/staff-pin-setup.mjs, 014) and, from edge
+ * 035, the cloud key of the back-office roster (staff_roster_pin_keys). Before 035, or without
+ * the runtime's read grant, only the local key exists. The same reads for every PIN.
+ */
+async function pinLookupKeys(pool: DatabasePool, branchId: string) {
+  const local = (
+    await pool.query<{ secret: string; cloud: boolean }>(
+      `SELECT (SELECT secret FROM local_pin_lookup_keys WHERE branch_id=$1) AS secret,
+         COALESCE(has_table_privilege(to_regclass('staff_roster_pin_keys'),'SELECT'),false) AS cloud`,
+      [branchId],
+    )
+  ).rows[0];
+  const keys: { source: 'local' | 'cloud'; key: string }[] = local?.secret
+    ? [{ source: 'local', key: local.secret }]
+    : [];
+  if (local?.cloud) {
+    const cloud = (
+      await pool.query<{ pin_key: string }>(
+        'SELECT pin_key FROM staff_roster_pin_keys WHERE branch_id=$1',
+        [branchId],
+      )
+    ).rows[0]?.pin_key;
+    if (cloud) keys.push({ source: 'cloud', key: cloud });
+  }
+  return keys;
+}
+/** The PIN's login under every lookup key of the branch (at least one, else UNAUTHORIZED). */
+async function pinLoginNames(pool: DatabasePool, branchId: string, pin: string) {
+  const keys = await pinLookupKeys(pool, branchId);
+  if (!keys.length) throw new OrderError('UNAUTHORIZED');
+  return keys.map(({ source, key }) => ({
+    source,
+    login: createHmac('sha256', key).update(pin).digest('hex'),
+  }));
 }
 /** Owner-only enrollment, separate from password login. Never ships demo PINs. */
 export async function setStaffPin(
@@ -426,15 +490,18 @@ export async function setStaffPin(
     'INSERT INTO local_pin_lookup_keys(branch_id,secret) VALUES($1,$2) ON CONFLICT DO NOTHING',
     [branchId, randomBytes(32).toString('hex')],
   );
-  const login = await pinLoginName(pool, branchId, pin);
+  const logins = await pinLoginNames(pool, branchId, pin);
+  // The local login is stored; the same PIN of someone else under the cloud key (a back-office
+  // roster PIN, edge 035) is refused like a local duplicate, so a PIN never names two people.
   const result = await setStaffPassword(
     pool,
     branchId,
     bootstrap,
-    login,
+    logins.find((l) => l.source === 'local')!.login,
     'PickChick-PIN:' + pin,
     replace,
     true,
+    logins.filter((l) => l.source === 'cloud').map((l) => l.login),
   );
   return { staff_id: result.staff_id, role: result.role, terminal_id: result.terminal_id };
 }
@@ -450,14 +517,17 @@ export async function loginStaffPin(
     Object.keys(value).some((k) => !['pin', 'terminal_id'].includes(k)) ||
     typeof value.pin !== 'string' ||
     !PIN_FORMAT.test(value.pin) ||
-    !UuidSchema.safeParse(value.terminal_id).success
+    !UuidSchema.safeParse(value.terminal_id).success ||
+    !UuidSchema.safeParse(branchId).success
   )
     throw new OrderError('UNAUTHORIZED');
-  const login = await pinLoginName(pool, branchId, value.pin);
-  return loginStaff(
+  const logins = (await pinLoginNames(pool, branchId, value.pin)).map((l) => l.login);
+  return loginCandidates(
     pool,
     branchId,
-    { login, password: 'PickChick-PIN:' + value.pin, terminal_id: value.terminal_id },
+    logins,
+    'PickChick-PIN:' + value.pin,
+    value.terminal_id as string,
     true,
     terminalAuth,
   );
@@ -490,17 +560,14 @@ export async function verifyStaffPin(
   const backoff = pinBackoffKey(branchId, terminalId);
   const lockedMs = pinBackoff.lockedMs(backoff);
   if (lockedMs > 0) throw new StaffRateLimitError(Math.ceil(lockedMs / 1000));
-  const login = await pinLoginName(pool, branchId, pin);
+  const logins = (await pinLoginNames(pool, branchId, pin)).map((l) => l.login);
   if (!(await reserveAttempt(pool, branchId, terminalId))) throw new OrderError('UNAUTHORIZED');
   await passwordSlots.acquire();
   try {
     const result = await transaction(pool, async (client) => {
-      const found = await client.query(
-        `SELECT s.id FROM local_staff s JOIN local_staff_pins p ON p.staff_id=s.id AND p.branch_id=s.branch_id
-         WHERE s.branch_id=$1 AND p.login=$2`,
-        [branchId, login],
-      );
-      const foundId = found.rows[0]?.id as string | undefined;
+      const candidate = await findCandidate(client, 'local_staff_pins', branchId, logins);
+      const foundId = candidate?.id;
+      const login = candidate?.login;
       const staff = foundId
         ? await client.query(
             'SELECT id,name,role,active FROM local_staff WHERE id=$1 AND branch_id=$2 FOR UPDATE',

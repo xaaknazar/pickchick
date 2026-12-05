@@ -45,7 +45,7 @@ foreach ($name in @('Assert-LocalNtfsPath', 'Open-VerifiedFile', 'Assert-Archive
 
 $FoundationCommit = '0186902b30b995ba49ab69346a2bcc1088bb3fa6'
 $FoundationRelease = 'edge-0186902'
-$HeadSchema = 34
+$HeadSchema = 35
 
 function New-Secret {
     $bytes = [byte[]]::new(32)

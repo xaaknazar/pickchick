@@ -4,6 +4,7 @@ import { loadConfig } from '@pickchick/platform';
 import {
   syncMenuOnce,
   syncRegisterSettingsOnce,
+  syncStaffRosterOnce,
   syncStationPlanOnce,
   localCloudOrigin,
 } from '@pickchick/menu-sync';
@@ -19,6 +20,11 @@ if (!['off', 'report', 'apply'].includes(stationPlanMode))
 const registerSettingsMode = process.env.EDGE_REGISTER_SETTINGS_SYNC_MODE ?? 'off';
 if (!['off', 'apply'].includes(registerSettingsMode))
   throw new Error('EDGE_REGISTER_SETTINGS_SYNC_MODE must be off or apply');
+// Staff roster (edge schema035): off (default) or apply; isolated from menu sync. It pulls only
+// on an edge whose ledger has 035 (syncStaffRosterOnce answers schema_missing before it).
+const staffRosterMode = process.env.EDGE_STAFF_ROSTER_SYNC_MODE ?? 'off';
+if (!['off', 'apply'].includes(staffRosterMode))
+  throw new Error('EDGE_STAFF_ROSTER_SYNC_MODE must be off or apply');
 const pool = createPool(config.databaseUrl);
 const stop = new AbortController();
 const once = process.argv.includes('--once');
@@ -67,6 +73,20 @@ try {
           console.log(JSON.stringify({ event: 'register_settings_sync', ...settings }));
       } catch {
         console.error(JSON.stringify({ event: 'register_settings_sync_failed', retrying: !once }));
+        if (once) process.exitCode = 1;
+      }
+    if (staffRosterMode !== 'off')
+      try {
+        const roster = await syncStaffRosterOnce(
+          pool,
+          config.branchId,
+          origin,
+          await readIdentity(),
+        );
+        if (once || roster.state !== 'idle')
+          console.log(JSON.stringify({ event: 'staff_roster_sync', ...roster }));
+      } catch {
+        console.error(JSON.stringify({ event: 'staff_roster_sync_failed', retrying: !once }));
         if (once) process.exitCode = 1;
       }
     if (once || stop.signal.aborted) break;

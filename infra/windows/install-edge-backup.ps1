@@ -36,11 +36,11 @@ $ErrorActionPreference = 'Stop'
 
 # Reviewed tool bytes (tests/operations/test_windows_edge_backup.py keeps these equal to the repo).
 $script:toolPins = [ordered]@{
-    'edge-backup-lib.mjs'            = '6736c4395204372e566f1d62dae0088c93c546b7b5f53ffa64965cef1d1cde0a'
+    'edge-backup-lib.mjs'            = '91e6fc62e1646ac51a563e0aa967f624b549465d45e8a09cece37d223619d2c5'
     'edge-backup-restore.mjs'        = 'dfc0c798c4190253f0fdf3d0b23347237c30efbb138e543e4c94ec5d5bafc08d'
     'edge-backup-setup.mjs'          = 'bd61834cf87cd5462d4b7f3ae9c7eff8d333fe324bccef7812301e48472bdabe'
     'edge-backup-task.mjs'           = 'c1ec995611196dc0aec8aed8f608e7e3c92caa680487c36c42ad70fb7e9c5ead'
-    'native-edge-backup-ledger.json' = 'a440b63ebbe24f511967849c4aeb1999edb97656852cea5c6bc0dab67f1d3933'
+    'native-edge-backup-ledger.json' = '433a18649ee8b33f177e3947ddc6583bd7662f0096755c14a27143f5ae477e7e'
 }
 $script:trusted = @('S-1-5-18', 'S-1-5-32-544')
 $taskPath = '\PickChick\'

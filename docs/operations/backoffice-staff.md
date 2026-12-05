@@ -148,3 +148,145 @@ on|write|off` (строго по журналу, нужна 096; права то
   сотрудников «Состав кассы»: версия, «На кассе с …», «Ждёт кассу» или причина отказа словами.
 - **Тесты:** `packages/backoffice-core/tests/pos-staff-roster.test.mjs`,
   `tests/integration/staff-roster-cloud.test.mjs`, `tests/backoffice/staff-pins-ui.test.mjs`.
+
+## Сделано на точке (035)
+
+Ветка `agent/staff-edge` (полоса точки; облако 097 и кабинет - полоса облака). Контракт -
+`packages/contracts/src/staff-roster.ts` (схема 1), не менялся.
+
+**Миграция `035_edge_staff_roster.sql`** (SHA-256 `da4bfb4db9ff5df2ecbca9019ca5c84aa416b5a2ea6d3fc499c8c451f3ce27fa`):
+
+- `staff_roster_snapshots` (неизменяемые версии без ключа поиска; ПИН записан только как
+  `{"algorithm":"scrypt-v1"}`), `staff_roster_active` (действующая версия точки),
+  `staff_roster_receipts` (квитанции: применено / отказано с причиной, `reported_at` - облако
+  получило), как справочники кассы (031).
+- `staff_roster_pin_keys` - облачный ключ поиска ПИН точки рядом с локальным ключом
+  (`local_pin_lookup_keys`); его читает только рантайм.
+- `staff_roster_accounts` - какие учётные записи `local_staff` созданы составом (по ним состав
+  отличает «свои» записи от заведённых вручную и общего входа кухни, которые не трогает):
+  `active` - запись состава, `revoked` - отозвана составом (вернётся, если человек снова в
+  составе); `active` при выключенной `local_staff` - отозвана оператором (`revokeStaff`).
+- `staff_roster_apply(jsonb,text,text)` - единственная функция, которая пишет учётные записи,
+  сессии, ПИН, снимок, действующую версию и квитанцию. **Права владельца** (SECURITY DEFINER),
+  владелец - владелец базы, `search_path = pg_catalog, <схема>, pg_temp`, `REVOKE ALL ... FROM
+PUBLIC`; EXECUTE только у воркера меню `pickchick_menu_sync` (выдаёт инструмент шага 034 -> 035
+  или установщик точки). Почему так: воркер по-прежнему не получает прав на `local_staff`,
+  `staff_sessions`, `local_staff_pins` и `local_staff_passwords`, а функция делает ровно
+  проверенное применение и ничего больше (как `edge_restore_fence` и
+  `fulfillment_display_allocate`).
+
+**Применение** (одна транзакция; при отказе фиксируется только квитанция с причиной):
+
+| Состав                                                                                               | Точка                                                                                                      |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| новый человек                                                                                        | `local_staff` с `id = edge_staff_id` и ролью, ПИН из облака (если есть), журнал `staff.roster_provisioned` |
+| сменилась роль (другой `edge_staff_id` того же сотрудника)                                           | старая запись отозвана (сессии, ПИН и пароль удалены), новая создана                                       |
+| сменилось имя                                                                                        | имя обновлено (`staff.roster_renamed`)                                                                     |
+| человека нет в составе / ПИН сброшен (`pin: null`)                                                   | запись отозвана с сессиями / ПИН состава удалён, сессии отозваны                                           |
+| ПИН состава совпал с ПИН записи вне состава                                                          | отказ `PIN_CONFLICT`                                                                                       |
+| запись состава отозвана оператором                                                                   | отказ `ACCOUNT_REVOKED` (вернуть - решение оператора)                                                      |
+| версия не новее действующей                                                                          | отказ `VERSION_NOT_NEWER`                                                                                  |
+| схема не 1 / нарушен формат, `edge_staff_id` не равен `edgeStaffId(employee, role)`, роль не совпала | отказ `SCHEMA_UNSUPPORTED` / `INVALID_ROSTER`                                                              |
+
+Записи вне состава (общий вход кухни, заведённые вручную, записи сотрудников, которых нет ни в
+одной версии) состав не трогает. Отзыв и пересоздание всегда убирают ПИН и пароль отозванной
+записи.
+
+**Вход по ПИН** (`loginStaffPin`, `verifyStaffPin`): ПИН ищется под обоими ключами - локальным
+(ПИН, заданные раньше скриптами, работают как прежде) и облачным (ПИН из кабинета), с теми же
+ограничениями попыток, общим временем ответа и холостым scrypt без кандидата. Если ПИН совпал у
+двух разных записей под разными ключами, вход отказан, как неверный ПИН (пока одна из них не
+отозвана). `setStaffPin` (скрипт) отказывает с `CONFLICT`, если ПИН уже задан составу. Рантайм
+без права чтения `staff_roster_pin_keys` (точка до 035) ищет только под локальным ключом.
+
+**Воркер меню** (`packages/menu-sync/src/staff-roster.ts`, тот же цикл, что справочники кассы):
+`EDGE_STAFF_ROSTER_SYNC_MODE` - `auto` (по умолчанию на Windows), `off`, `apply`
+(`scripts/menu-worker.mjs`: по умолчанию `off`). Состав забирается, только когда в журнале
+ровно строка `035_edge_staff_roster.sql` и у воркера есть права 035; иначе `schema_missing` /
+`grants_missing`, в облако ничего не уходит. `POST /internal/v1/edge/staff-roster/pull`
+(тело `{active: {roster_id, version} | null, accepts: [1]}`, ответ `{delivery}`; 404 - доставка
+выключена, воркер ждёт), `POST /internal/v1/edge/staff-roster/receipt` (ответ
+`{roster_id, recorded: true}`). Квитанция сохраняется до отправки; неотправленная уходит первой.
+
+**Что облако 097 должно выдавать ровно так:** `edge_staff_id = edgeStaffId(employee_id, role)`;
+`pin.login = HMAC-SHA256(pin_key, ПИН)` (hex); `pin.verifier = scrypt("PickChick-PIN:" + ПИН,
+соль 32 байта hex, 32 байта, N 32768, r 8, p 3)`; `checksum = hashJson(roster)`; роли только
+`cashier` и `shift_manager`; не больше 200 человек; один `login` и один `employee_id` в версии.
+
+**Ограничения:** точка не может заранее увидеть, что 4 цифры ПИН из кабинета совпадают с ПИН,
+заданным скриптом записи вне состава (разные ключи): такие двое не войдут по ПИН, пока один из
+ПИН не сменят (облако видит только свои ПИН). Записи, заведённые оператором до первого состава
+для сотрудников, которых нет в составе, не отзываются автоматически.
+
+### Действующая точка: 034 -> 035
+
+Как [033 -> 034](backoffice-wolt.md#действующая-точка-033---034): все команды на сервере точки в
+PowerShell администратора (x64 Windows PowerShell 5.1) из папки `infra\windows` распакованного
+набора точного коммита кандидата. В архиве рантайма есть `infra/windows/staff-roster-upgrade-db.mjs`,
+`staff-roster-grants.mjs` и `native-edge-backup-ledger.json`. Пароли, identity, ключи и ПИН в чат
+не попадают.
+
+Предусловие: рантайм схемы 034, поставленный `update-runtime-head-034.ps1` (каталог
+`EdgeTools\runtime-head-034-<7 знаков>` с `completed.json`, `schema` 34) или чистой установкой
+точки на схеме 034 (`EdgeTools\point-install-<7 знаков>`). Для коммита `-PredecessorCommit` ровно
+одна из этих записей. `EDGE_REGISTER_SETTINGS_SYNC_MODE` и `EDGE_STAFF_ROSTER_SYNC_MODE` воркера
+меню нет или ровно `auto`. Облако 097 может стоять или нет: без него воркер получает 404 и ждёт.
+
+1. **Копия первой.** Инструмент копий этого выпуска (знает 001-035):
+   `.\install-edge-backup.ps1 -Mode Install …`; свежая проверенная копия `schema034`.
+2. Отключить задачу копий, остановить службы, как для 034.
+3. **Схема 035.** Тем же `node.exe`, что у службы сервера точки, с файлом окружения владельца:
+
+   ```powershell
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\staff-roster-upgrade-db.mjs' inspect '<toolsRoot>' '<appRoot>' <uuid точки>
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\staff-roster-upgrade-db.mjs' apply '<toolsRoot>' '<appRoot>' <uuid точки>
+   ```
+
+   `inspect` ничего не меняет: `"migrations":34,"applied":false,"alreadyInstalled":false`.
+   `apply` - одна транзакция под блокировкой: точные байты 035 (SHA-256 `da4bfb4d…`), строка
+   журнала, права воркера меню (чтение действующей версии и квитанций, `UPDATE(reported_at)`,
+   EXECUTE на `staff_roster_apply`) и чтение `staff_roster_pin_keys` рантаймом. Инструмент
+   доказывает, что строки всех прежних таблиц не изменились, права прежних таблиц и функций те
+   же, к новым таблицам и функции есть доступ только у воркера и рантайма ровно с этими правами,
+   функция - права владельца, владелец базы, закреплённый `search_path`, без PUBLIC EXECUTE, у
+   `pickchick_menu_sync` проверенный набор. Ответ `"migrations":35,"applied":true`. Повтор на 035 -
+   проверка без изменений (`"alreadyInstalled":true`, `rosterVersions` - сколько версий состава
+   применено). Отказы ничего не меняют: «Edge services must be stopped», «Expected unchanged
+   schema034 and only reviewed migration035» (не та схема), «Expected the reviewed migration035 and
+   its ledger» (не тот архив), «Existing restricted worker and runtime roles required», «Staff
+   roster objects differ from the ledger», «Staff roster rights differ; inspect», «Privileges
+   changed beyond the reviewed staff roster rights» и «Unexpected role can reach staff roster
+   objects» (чужие правки - разбираться), «Branch differs».
+
+4. Повторный `install-edge-backup.ps1 -Mode Install …`: копия и `health.schema = schema035`.
+5. **Рантайм.** Сначала без `-Apply` (`VERIFIED: …`), затем с `-Apply` (`READY: …`):
+
+   ```powershell
+   .\update-runtime-head-035.ps1 -SourceCommit <sha кандидата> -RuntimeArchive <архив> `
+     -RuntimeSha256 <sha256 архива> -CiProof <CI кандидата> -BranchId <uuid точки> `
+     -PredecessorCommit <sha установленного рантайма 034> -AllowSameDiskBackup
+   ```
+
+   Проверяет то же, что `head-034`, для схемы 035: ровно 35 миграций подряд, 001-034 по байтам
+   равны установленным, журнал равен первым 35 строкам закреплённого журнала (034 - `76c88c2a…`,
+   035 - `da4bfb4d…`), запись предшественника схемы 34 (`runtime-head-034-<7 знаков>` или
+   `point-install-<7 знаков>`), базу ровно 001-035, XML пяти служб, режимы синхронизации
+   справочников и состава (`auto`), остановленные службы, свежую копию `schema035`. Отсутствие
+   KitchenLink допускается, если цепочка началась с чистой установки (прямо или через head-031 ...
+   head-034). Запускает службы, состояние - `EdgeTools\runtime-head-035-<7 знаков>`
+   (`completed.json`, `schema` 35).
+
+6. Запустить `PickChickKitchenLAN` и `PickChickSyncTunnel`, включить задачу копий.
+7. Проверка: в журнале воркера меню `staff_roster_sync` с `unavailable` (облако без 097) или
+   `idle`/`applied`; кассиры входят прежними ПИН. После публикации состава в кабинете - вход по
+   ПИН из карточки, отключённый в кабинете сотрудник не входит.
+
+| Что                      | Как                                                                                                                                                                     |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Шаг 3 отказал            | ничего не изменено: запустить службы шага 2, включить задачу копий                                                                                                      |
+| Шаг 5 отказал до запуска | привязки XML прежние, службы остановлены. База уже 035, состав ещё не применялся, прежний рантайм таблиц 035 не читает: запустить службы                                |
+| Рантайм после запуска    | разбираться вперёд, обратную привязку служб оператор не делает. Чтобы остановить состав без отката: `EDGE_STAFF_ROSTER_SYNC_MODE=off` воркера меню (решение владельца)  |
+| База                     | возврат к 034 - восстановление копии `schema034` шага 1 по [edge-backup.md](../../infra/windows/edge-backup.md); всё после копии (и учётные записи из состава) теряется |
+
+Чистая установка точки этого выпуска (`install-point-server.ps1`) ставит сразу схему 035 с теми же
+правами (`point-server-install-db.mjs`, `HEAD_MIGRATIONS` 35).

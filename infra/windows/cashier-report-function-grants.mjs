@@ -28,9 +28,9 @@ import { fileURLToPath } from 'node:url';
  *   append_cashier_order_report (it writes kitchen reservations that may belong to POS orders).
  *
  * The functions stay invoker: each still runs with the caller's own table rights. One transaction
- * under an advisory lock; the ledger must equal a reviewed prefix of length 016..034: rows 001..028
+ * under an advisory lock; the ledger must equal a reviewed prefix of length 016..035: rows 001..028
  * of native-edge-backup-ledger.json next to this tool, then the reviewed Kaspi 029, pairing 030,
- * register settings 031, POS discounts 032, final withdrawal 033 and Wolt 034 rows pinned here (the cutover ledger ends at 028; the test cashier runs 029,
+ * register settings 031, POS discounts 032, final withdrawal 033, Wolt 034 and staff roster 035 rows pinned here (the cutover ledger ends at 028; the test cashier runs 029,
  * then 030); one branch (EDGE_BRANCH_ID when set); restricted existing roles;
  * the full privilege map of every role must differ by exactly the added (or removed) EXECUTE
  * entries. A replay changes nothing. `revoke` removes only these entries (rollback). Output: role
@@ -58,10 +58,10 @@ export const OWNER_FUNCTIONS = Object.freeze([
   'edge_restore_fence(boolean)',
   'fulfillment_display_allocate(uuid)',
 ]);
-/** Ledger lengths: 016 adds the report functions, 026 the sales helpers; 034 is the reviewed end. */
+/** Ledger lengths: 016 adds the report functions, 026 the sales helpers; 035 is the reviewed end. */
 export const FIRST_SCHEMA = 16;
 export const SALES_SCHEMA = 26;
-export const LAST_SCHEMA = 34;
+export const LAST_SCHEMA = 35;
 /** The shipped cutover ledger ends at 028: a pinned file holds at least that many rows. */
 export const PINNED_MIN = 28;
 /**
@@ -133,7 +133,20 @@ export const WOLT_SCHEMA_ROW = Object.freeze({
   version: '034_edge_wolt_channel.sql',
   checksum: '76c88c2aeba155e67d8538dcea9ae3cbb101e8722655be442d43f07d9ce2c01d',
 });
-const REVIEWED_RANGE = 'Reviewed schema016 to schema034 required';
+/**
+ * 035 (staff roster from the back office, owner 05.12.2026), reviewed by its exact bytes: five
+ * tables, two trigger functions that call built-ins only (trigger functions are not checked for
+ * EXECUTE when they fire) and one new owner-rights function staff_roster_apply(jsonb,text,text)
+ * with no PUBLIC EXECUTE; its one EXECUTE entry goes to the menu sync worker from the upgrade step
+ * (staff-roster-grants.mjs), never from this tool. No new or replaced invoker helper, so 035 needs
+ * exactly the 028 plan. Any other 035 is refused until it is reviewed here.
+ */
+export const STAFF_ROSTER_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '035_edge_staff_roster.sql',
+  checksum: 'da4bfb4db9ff5df2ecbca9019ca5c84aa416b5a2ea6d3fc499c8c451f3ce27fa',
+});
+const REVIEWED_RANGE = 'Reviewed schema016 to schema035 required';
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 const identifier = (name) => {
   if (!NAME.test(name ?? '')) throw Error('Invalid identifier');
@@ -209,8 +222,8 @@ export async function cashierReportFunctionGrants(
       await client.query('SELECT scope,version,checksum FROM schema_migrations ORDER BY version')
     ).rows;
     // Reviewed rows: 001..028 from the pinned file, then the reviewed Kaspi 029, pairing 030,
-    // register settings 031, POS discounts 032, final withdrawal 033 and Wolt 034 rows of this tool
-    // (rows the pinned file may carry in their place are not trusted).
+    // register settings 031, POS discounts 032, final withdrawal 033, Wolt 034 and staff roster 035
+    // rows of this tool (rows the pinned file may carry in their place are not trusted).
     const reviewedRows = [
       ...pinned.slice(0, PINNED_MIN),
       KASPI_SCHEMA_ROW,
@@ -219,6 +232,7 @@ export async function cashierReportFunctionGrants(
       POS_DISCOUNTS_SCHEMA_ROW,
       CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW,
       WOLT_SCHEMA_ROW,
+      STAFF_ROSTER_SCHEMA_ROW,
     ];
     const row = ({ scope, version, checksum }) => JSON.stringify({ scope, version, checksum });
     const reviewed =

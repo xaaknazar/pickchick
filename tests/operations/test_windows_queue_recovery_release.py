@@ -130,7 +130,7 @@ try {
  [IO.File]::WriteAllText((Join-Path $queueDir 'queue-ledger.ps1'),(($ledgerFunctions|ForEach-Object {$_.Extent.Text}) -join "`n"))
  . (Join-Path $queueDir 'queue-ledger.ps1')
  $rows=[Text.Encoding]::UTF8.GetString($ledgerBytes)|ConvertFrom-Json
- Check (@($rows).Count -eq 34) 'The reviewed ledger of this branch has 34 rows'
+ Check (@($rows).Count -eq 35) 'The reviewed ledger of this branch has 35 rows'
  function Copy-LedgerRows($Rows){return @($Rows|ForEach-Object {@{scope=$_.scope;version=$_.version;checksum=$_.checksum}})}
  $candidate=Copy-LedgerRows $rows[0..24]
  Assert-QueueMigrationSet $candidate;Check $true 'A 025 candidate equal to the first 25 reviewed rows is accepted'
