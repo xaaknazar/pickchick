@@ -771,6 +771,48 @@ test('broken sales are refused at commit with nothing left behind', async () => 
         }),
         rejected(/channel, method or order number/),
       );
+      // Edge 034: Wolt as Glovo. Never a hall order, never another aggregator's method, takeaway.
+      const woltHall = await quote(ctx);
+      await assert.rejects(
+        sell(ctx, woltHall, {
+          ref: 'WO-SYN-1',
+          tenders: [{ method: 'aggregator_wolt', amount: woltHall.total_minor }],
+        }),
+        rejected(/channel, method or order number/),
+      );
+      const woltGlovo = await quote(ctx, { channel: 'wolt' });
+      await assert.rejects(
+        sell(ctx, woltGlovo, {
+          channel: 'wolt',
+          ref: 'WO-SYN-2',
+          tenders: [{ method: 'aggregator_glovo', amount: woltGlovo.total_minor }],
+        }),
+        rejected(/channel, method or order number/),
+      );
+      const woltDineIn = await quote(ctx, { channel: 'wolt', serviceMode: 'dine_in' });
+      await assert.rejects(
+        sell(ctx, woltDineIn, {
+          channel: 'wolt',
+          ref: 'WO-SYN-3',
+          tenders: [{ method: 'aggregator_wolt', amount: woltDineIn.total_minor }],
+        }),
+        rejected(/channel, method or order number/),
+      );
+      const woltCashier = await quote(ctx, { channel: 'wolt' });
+      await assert.rejects(
+        sell(ctx, woltCashier, {
+          channel: 'wolt',
+          ref: 'WO-SYN-4',
+          tenders: [
+            {
+              method: 'aggregator_wolt',
+              amount: woltCashier.total_minor,
+              confirmation: 'cashier_attested',
+            },
+          ],
+        }),
+        rejected(/check constraint/),
+      );
       assert.deepEqual(await before(), empty);
       // A tender added after the sale committed breaks its total.
       const q = await quote(ctx);

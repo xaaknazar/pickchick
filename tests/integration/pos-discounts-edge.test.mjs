@@ -7,7 +7,11 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { transaction } from '@pickchick/database';
 import { createEdge } from '@pickchick/edge';
 import {
@@ -114,6 +118,19 @@ function settings(branch, version, discounts) {
     cash_types: [],
     ...(discounts ? { discounts } : {}),
   };
+}
+/** Runs `run` with a migration directory of the edge before 034 (the repo files 001-033). */
+async function before034(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'pickchick-edge-before-034-'));
+  try {
+    const source = fileURLToPath(new URL('../../db/edge/migrations/', import.meta.url));
+    for (const name of await readdir(source))
+      if (/^\d{3}_[a-z_]+\.sql$/.test(name) && name < '034')
+        await copyFile(join(source, name), join(dir, name));
+    return await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 const delivery = (value) => ({ settings: value, checksum: hashJson(value) });
 const code = (expected) => (error) => error.code === expected;
@@ -760,60 +777,72 @@ async function fakeCloud(handler) {
   };
 }
 
+// The pull of an edge 032/033; edge 034 adds settings schema 3 (Wolt) to accepts.
 test('worker: pulls with accepts [1, 2], applies schema 2 and reports its checksum; a cloud before 093 (400) gets a 031 pull', () =>
-  withSyncDatabases(async (c) => {
-    const identity = await provisionDevice(c.cloud.pool, c.device);
-    let offered = null,
-      strict = false;
-    const cloud = await fakeCloud(async ({ path, body }) => {
-      if (path === '/internal/v1/edge/register-settings/pull') {
-        if (strict && 'accepts' in body) return [400, { code: 'INVALID_REQUEST' }];
-        const newer = offered && (body.active?.version ?? 0) < offered.settings.version;
-        return [200, { delivery: newer ? offered : null }];
-      }
-      if (path === '/internal/v1/edge/register-settings/receipt')
-        return [200, { settings_id: body.settings_id, recorded: true }];
-      return [404, {}];
-    });
-    try {
-      offered = delivery(settings(c.branch, 1, [D.order10, D.open]));
-      assert.deepEqual(await syncRegisterSettingsOnce(c.edge.pool, c.branch, cloud.url, identity), {
-        state: 'applied',
-        version: 1,
-      });
-      assert.deepEqual(cloud.calls[0].body, { active: null, accepts: [1, 2] });
-      assert.deepEqual(cloud.calls.at(-1).body, {
-        settings_id: offered.settings.settings_id,
-        branch_id: c.branch,
-        version: 1,
-        checksum: offered.checksum,
-        result: 'applied',
-      });
-      const active = await readActiveRegisterSettings(c.edge.pool, c.branch);
-      assert.deepEqual(
-        active.settings.discounts.map((d) => d.id),
-        [D.order10.id, D.open.id],
-      );
-      // A cloud before 093 refuses the field: the same cycle asks again as a 031 edge.
-      strict = true;
-      offered = delivery(settings(c.branch, 2));
-      const before = cloud.calls.length;
-      assert.deepEqual(await syncRegisterSettingsOnce(c.edge.pool, c.branch, cloud.url, identity), {
-        state: 'applied',
-        version: 2,
-      });
-      assert.deepEqual(
-        cloud.calls.slice(before, before + 2).map((call) => call.body),
-        [
-          { active: { settings_id: active.settings_id, version: 1 }, accepts: [1, 2] },
-          { active: { settings_id: active.settings_id, version: 1 } },
-        ],
-      );
-      assert.equal(
-        (await readActiveRegisterSettings(c.edge.pool, c.branch)).settings.schema_version,
-        1,
-      );
-    } finally {
-      await cloud.close();
-    }
-  }));
+  before034((edgeMigrationDirectory) =>
+    withSyncDatabases(
+      async (c) => {
+        const identity = await provisionDevice(c.cloud.pool, c.device);
+        let offered = null,
+          strict = false;
+        const cloud = await fakeCloud(async ({ path, body }) => {
+          if (path === '/internal/v1/edge/register-settings/pull') {
+            if (strict && 'accepts' in body) return [400, { code: 'INVALID_REQUEST' }];
+            const newer = offered && (body.active?.version ?? 0) < offered.settings.version;
+            return [200, { delivery: newer ? offered : null }];
+          }
+          if (path === '/internal/v1/edge/register-settings/receipt')
+            return [200, { settings_id: body.settings_id, recorded: true }];
+          return [404, {}];
+        });
+        try {
+          offered = delivery(settings(c.branch, 1, [D.order10, D.open]));
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(c.edge.pool, c.branch, cloud.url, identity),
+            {
+              state: 'applied',
+              version: 1,
+            },
+          );
+          assert.deepEqual(cloud.calls[0].body, { active: null, accepts: [1, 2] });
+          assert.deepEqual(cloud.calls.at(-1).body, {
+            settings_id: offered.settings.settings_id,
+            branch_id: c.branch,
+            version: 1,
+            checksum: offered.checksum,
+            result: 'applied',
+          });
+          const active = await readActiveRegisterSettings(c.edge.pool, c.branch);
+          assert.deepEqual(
+            active.settings.discounts.map((d) => d.id),
+            [D.order10.id, D.open.id],
+          );
+          // A cloud before 093 refuses the field: the same cycle asks again as a 031 edge.
+          strict = true;
+          offered = delivery(settings(c.branch, 2));
+          const before = cloud.calls.length;
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(c.edge.pool, c.branch, cloud.url, identity),
+            {
+              state: 'applied',
+              version: 2,
+            },
+          );
+          assert.deepEqual(
+            cloud.calls.slice(before, before + 2).map((call) => call.body),
+            [
+              { active: { settings_id: active.settings_id, version: 1 }, accepts: [1, 2] },
+              { active: { settings_id: active.settings_id, version: 1 } },
+            ],
+          );
+          assert.equal(
+            (await readActiveRegisterSettings(c.edge.pool, c.branch)).settings.schema_version,
+            1,
+          );
+        } finally {
+          await cloud.close();
+        }
+      },
+      { edgeMigrationDirectory },
+    ),
+  ));

@@ -277,6 +277,8 @@ test('027 guards: immutable layouts, append-only journals, audited settings vers
       );
     await insertIncident(incident());
     await insertIncident(incident({ provider: 'other', claimed: null, kind: 'courier_refused' }));
+    // Edge 034: Wolt is the third aggregator of the incident journal.
+    await insertIncident(incident({ provider: 'wolt', claimed: 'W-12' }));
     for (const bad of [
       { provider: 'chocofood' },
       { kind: 'late' },
@@ -328,6 +330,20 @@ test('027 guards: immutable layouts, append-only journals, audited settings vers
     ])
       await assert.rejects(insertHandover(handover(bad)), /violates/, JSON.stringify(bad));
     await insertHandover(handover());
+    // Edge 034: a Wolt handover of another order is accepted by the provider CHECK.
+    const { order: woltOrder } = await f.accepted();
+    await q(
+      `INSERT INTO delivery_handovers(order_id,branch_id,command_id,provider,external_number,number_matched,courier_accepted,photo_taken,station_id,staff_id,terminal_id)
+       VALUES($1,$2,$3,'wolt','W-77',true,true,true,$4,$5,$6)`,
+      [
+        woltOrder.orderId,
+        b,
+        randomUUID(),
+        kdsStationId(b, 'delivery_handover'),
+        f.packer.staff_id,
+        f.packer.terminal_id,
+      ],
+    );
     await fails('UPDATE delivery_handovers SET staff_id=$1', [f.cook.staff_id], '23514');
     await q('UPDATE delivery_handovers SET reported_at=clock_timestamp()');
     await fails('UPDATE delivery_handovers SET reported_at=clock_timestamp()', [], '23514');
@@ -1102,6 +1118,34 @@ test('KDS-4 courier handover: three marks for a delivery order, journal row with
       [{ provider: 'yandex_eda', external_number: 'YA-9', staff_id: f.manager.staff_id }],
     );
     await assertStrictEvents(f.pool);
+  }));
+
+test('KDS Wolt (edge 034): a Wolt delivery is handed over with the three marks, its incident recorded', () =>
+  fixture(async (f) => {
+    const b = f.scope.branchId;
+    const desk = await cashierDesk(f);
+    await writeKdsLayout(f.pool, b, kdsTestLayout(b));
+    await grantStation(f.pool, b, f.packer.staff_id, S(f, 'delivery_handover'));
+    const current = await readyDelivery(f, desk, { provider: 'wolt', externalNumber: 'W-77' });
+    await assert.rejects(handoff(f, current, f.packer), marksRequired);
+    const handed = await handoff(f, current, f.packer, { handover: MARKS });
+    assert.equal(handed.state, 'handed_over');
+    const journal = (await f.pool.query('SELECT provider,external_number FROM delivery_handovers'))
+      .rows;
+    assert.deepEqual(journal, [{ provider: 'wolt', external_number: 'W-77' }]);
+    const incident = await recordIncident(f, f.packer, {
+      orderId: current.orderId,
+      provider: 'wolt',
+      claimedNumber: ' w-78 ',
+      kind: 'number_mismatch',
+      description: 'Номер в приложении Wolt не совпал',
+    });
+    assert.equal(incident.provider, 'wolt');
+    assert.equal(incident.claimedNumber, 'W-78');
+    assert.deepEqual(
+      (await listIncidents(f, f.manager, 'today')).items.map((item) => item.provider),
+      ['wolt'],
+    );
   }));
 
 test('KDS-4 the protocol covers exactly the tickets that show delivery: layout off, hall, rollback', () =>

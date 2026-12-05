@@ -75,10 +75,16 @@ export function paymentTiles(config) {
   methods.splice(last + 1, 0, byCode.get('mixed'));
   return methods;
 }
-const CHANNEL_LABELS = { hall: 'ЗАЛ', yandex_eda: 'ЯНДЕКС ЕДА', glovo: 'GLOVO' };
-/** "в Яндекс Еде", "в Glovo"; "Яндекс Еды", "Glovo". */
-const IN_CHANNEL = { yandex_eda: 'в Яндекс Еде', glovo: 'в Glovo' };
-const OF_CHANNEL = { yandex_eda: 'Яндекс Еды', glovo: 'Glovo' };
+const CHANNEL_LABELS = { hall: 'ЗАЛ', yandex_eda: 'ЯНДЕКС ЕДА', glovo: 'GLOVO', wolt: 'WOLT' };
+/** "в Яндекс Еде", "в Glovo", "в Wolt"; "Яндекс Еды", "Glovo", "Wolt". */
+const IN_CHANNEL = { yandex_eda: 'в Яндекс Еде', glovo: 'в Glovo', wolt: 'в Wolt' };
+const OF_CHANNEL = { yandex_eda: 'Яндекс Еды', glovo: 'Glovo', wolt: 'Wolt' };
+/** Letter and colour of the aggregator payment tile. */
+const AGGREGATOR_TILES = {
+  yandex_eda: ['Я', 'var(--ya)'],
+  glovo: ['G', '#C79A00'],
+  wolt: ['W', '#0078A0'],
+};
 const CODE_KEYS = '1234567890QWERTYUIOPASDFGHJKLZXCVBNM-'.split('');
 const TEXT_KEYS = 'ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ1234567890'.split('');
 const CODE_HINT = 'Латинские буквы, цифры и дефис, от 3 до 40 знаков.';
@@ -556,7 +562,8 @@ export class SaleView {
       aggregator = isAggregator(d.channel),
       empty = !m.state.draft?.items.length;
     const channels = config
-      ? ['hall', 'yandex_eda', 'glovo'].filter((c) => saleChannelEnabled(config, c))
+      ? // Wolt only when pos/config lists its channel and enabled method (edge 034).
+        ['hall', 'yandex_eda', 'glovo', 'wolt'].filter((c) => saleChannelEnabled(config, c))
       : ['hall'];
     const ready = !empty && d.serviceModeChosen && (!aggregator || this.refValid());
     const total = legacy.totalLabel;
@@ -752,14 +759,9 @@ export class SaleView {
       d = this.draft,
       total = BigInt(q.total_minor);
     const tiles = isAggregator(d.channel)
-      ? [
-          [
-            'aggregator',
-            'ОПЛАЧЕНО АГРЕГАТОРОМ',
-            d.channel === 'glovo' ? 'G' : 'Я',
-            d.channel === 'glovo' ? '#C79A00' : 'var(--ya)',
-          ],
-        ].filter(() => methodEnabled(config, aggregatorMethod(d.channel)))
+      ? [['aggregator', 'ОПЛАЧЕНО АГРЕГАТОРОМ', ...AGGREGATOR_TILES[d.channel]]].filter(() =>
+          methodEnabled(config, aggregatorMethod(d.channel)),
+        )
       : paymentTiles(config).filter(([code]) =>
           code === 'mixed' ? mixableMethods(config).length >= 2 : methodEnabled(config, code),
         );

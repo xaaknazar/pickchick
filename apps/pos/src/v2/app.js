@@ -1152,7 +1152,11 @@ function draw() {
     v.dayTotal = ordersCount(listed.length) + (branch.truncated ? ' · первые 2000' : '');
     v.dayEmpty = listed.length === 0;
   }
-  v.dayFilters = dayFilterChips(Boolean(branch) || !m.branchOrdersMissing);
+  v.dayFilters = dayFilterChips(
+    Boolean(branch) || !m.branchOrdersMissing,
+    // Wolt (edge 034): the chip once this point lists the channel, even while it is switched off.
+    Boolean(m.posConfig?.channels.some((c) => c.code === 'wolt')),
+  );
   const stopRows = (m.menu?.items ?? [])
     .flatMap((p) => [
       p,
@@ -1293,6 +1297,7 @@ const HEADER_TITLES = Object.freeze({
 const DAY_CHANNELS = Object.freeze({
   yandex_eda: { filter: 'ya', label: 'ЯНДЕКС', color: '#8A6D00' },
   glovo: { filter: 'glovo', label: 'GLOVO', color: '#007A63' },
+  wolt: { filter: 'wolt', label: 'WOLT', color: '#0078A0' },
 });
 /** «1 заказ», «2 заказа», «5 заказов» (it said «1 заказов»). */
 function ordersCount(n) {
@@ -1326,6 +1331,7 @@ const BRANCH_CHANNELS = Object.freeze({
   kiosk: { filter: 'kiosk', label: 'КИОСК', color: '#B4530A' },
   yandex_eda: DAY_CHANNELS.yandex_eda,
   glovo: DAY_CHANNELS.glovo,
+  wolt: DAY_CHANNELS.wolt,
 });
 const BRANCH_STATES = Object.freeze({
   accepted: 'На кухне',
@@ -1335,8 +1341,11 @@ const BRANCH_STATES = Object.freeze({
   cancel_requested: 'Ожидает отмены',
   cancelled: 'Отменён',
 });
-/** The chips over the list; the app and kiosk ones once the server lists the whole branch. */
-function dayFilterChips(branch) {
+/**
+ * The chips over the list; the app and kiosk ones once the server lists the whole branch, Wolt
+ * once the point has the channel.
+ */
+function dayFilterChips(branch, wolt = false) {
   const s = reference.state;
   return [
     ['all', 'Все'],
@@ -1349,6 +1358,7 @@ function dayFilterChips(branch) {
       : []),
     ['ya', 'Яндекс Еда'],
     ['glovo', 'Glovo'],
+    ...(wolt ? [['wolt', 'Wolt']] : []),
   ].map(([key, label]) => ({
     label,
     bg: s.dayFilter === key ? 'var(--blue)' : '#fff',
@@ -1435,7 +1445,8 @@ function branchDayStats(orders) {
       share: 'Без отменённых заказов',
     };
   };
-  const delivery = (o) => o.channel === 'yandex_eda' || o.channel === 'glovo';
+  const delivery = (o) =>
+    o.channel === 'yandex_eda' || o.channel === 'glovo' || o.channel === 'wolt';
   return [
     stat('ВСЕ ЗАКАЗЫ', live),
     stat(

@@ -145,7 +145,7 @@ export const errorMessage = (error: unknown): string => {
 };
 /** What a sale error refers to, so one edge code can name the right aggregator or ChocoFood. */
 export type SaleErrorContext = {
-  channel?: 'hall' | 'yandex_eda' | 'glovo';
+  channel?: 'hall' | 'yandex_eda' | 'glovo' | 'wolt';
   method?: string;
 };
 /**
@@ -162,7 +162,11 @@ export const saleErrorMessage = (error: unknown, context: SaleErrorContext = {})
     CASH_TENDERED_TOO_LOW: 'Внесено меньше суммы наличными',
     TERMINAL_AMOUNT_NOT_WHOLE: 'На терминале - только целые тенге',
     CHANNEL_PRICE_UNAVAILABLE:
-      context.channel === 'glovo' ? 'Нет в меню Glovo' : 'Нет в меню Яндекс Еды',
+      context.channel === 'glovo'
+        ? 'Нет в меню Glovo'
+        : context.channel === 'wolt'
+          ? 'Нет в меню Wolt'
+          : 'Нет в меню Яндекс Еды',
     EXTERNAL_REF_REQUIRED: chocofood
       ? 'Введите номер заказа ChocoFood'
       : 'Введите номер заказа агрегатора',

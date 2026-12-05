@@ -116,6 +116,10 @@ ADMIN_FILES = (
     # reviewed ledger next to it and imports menu-sync-worker-grants.mjs and the grant module.
     'infra/windows/cash-shift-withdrawal-grants.mjs',
     'infra/windows/cash-shift-withdrawal-upgrade-db.mjs',
+    # Wolt (edge 034, owner 05.12.2026): the guarded edge 033 -> 034 step for a running point
+    # (update-runtime-head-034.ps1 follows); it reads the reviewed ledger next to it and imports
+    # menu-sync-worker-grants.mjs only. 034 needs no new grant.
+    'infra/windows/wolt-upgrade-db.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.

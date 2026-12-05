@@ -15,6 +15,7 @@ import {
   REGISTER_SETTINGS_SCHEMA_ROW,
   POS_DISCOUNTS_SCHEMA_ROW,
   CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW,
+  WOLT_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -30,8 +31,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 34, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema033 required/);
+  for (const length of [15, 35, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema034 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -344,4 +345,30 @@ test('033 is accepted only as the reviewed cash shift withdrawal file: one colum
   assert.doesNotMatch(text, /FUNCTION|TRIGGER|SECURITY DEFINER|GRANT |REVOKE /);
   const tables = [...text.matchAll(/ALTER TABLE (\w+)/g)].map(([, t]) => t);
   assert.deepEqual(tables, ['local_cash_shifts', 'local_cash_shifts']);
+});
+
+test('034 is accepted only as the reviewed Wolt file: CHECKs, one method row, two functions replaced in place, no grant', async () => {
+  assert.deepEqual(Object.keys(WOLT_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(WOLT_SCHEMA_ROW.version, '034_edge_wolt_channel.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('034_')),
+    [WOLT_SCHEMA_ROW.version],
+  );
+  const text = await migration(WOLT_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), WOLT_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 5];
+  assert.deepEqual({ scope, version, checksum }, WOLT_SCHEMA_ROW);
+  assert.doesNotMatch(text, /TRIGGER|SECURITY DEFINER|GRANT |REVOKE |CREATE FUNCTION|CREATE TABLE/);
+  // Only existing functions, replaced in place (same signature: owner and ACL stay).
+  assert.deepEqual(
+    [...text.matchAll(/CREATE OR REPLACE FUNCTION (\w+\([^)]*\))/g)].map(([, f]) => f),
+    [
+      'pos_payment_method_seed(p_branch uuid)',
+      'pos_sale_assert_complete(p_order uuid, p_branch uuid)',
+    ],
+  );
+  assert.ok(SALES_FUNCTIONS.includes('pos_sale_assert_complete(uuid,uuid)'));
 });

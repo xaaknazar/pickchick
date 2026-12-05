@@ -49,14 +49,14 @@ test('backup rejects foreign branch, different service mode and changed migratio
   assert.throws(() => verifyServiceSnapshot(branch, changed, branchId, ledger));
 });
 
-test('pinned ledger is exactly the reviewed edge migrations 001-033 of this repository', async () => {
+test('pinned ledger is exactly the reviewed edge migrations 001-034 of this repository', async () => {
   const dir = fileURLToPath(new URL('../../db/edge/migrations/', import.meta.url));
-  // A later migration (034+) needs its own reviewed allowlist entry; it is not accepted here.
+  // A later migration (035+) needs its own reviewed allowlist entry; it is not accepted here.
   const names = (await readdir(dir))
     .filter((name) => name.endsWith('.sql'))
     .sort()
-    .slice(0, 33);
-  assert.equal(names.length, 33);
+    .slice(0, 34);
+  assert.equal(names.length, 34);
   assert.deepEqual(
     pinned,
     await Promise.all(
@@ -124,7 +124,7 @@ test('pinned ledger is exactly the reviewed edge migrations 001-033 of this repo
   );
 });
 
-test('each reviewed schema014-033 accepts only its own exact ledger', () => {
+test('each reviewed schema014-034 accepts only its own exact ledger', () => {
   assert.deepEqual(Object.keys(SERVICE_BACKUP_SCHEMAS), [
     'schema014',
     'schema015',
@@ -146,6 +146,7 @@ test('each reviewed schema014-033 accepts only its own exact ledger', () => {
     'schema031',
     'schema032',
     'schema033',
+    'schema034',
   ]);
   for (const [mode, length] of Object.entries(SERVICE_BACKUP_SCHEMAS)) {
     const expected = expectedServiceLedger(pinned, mode);

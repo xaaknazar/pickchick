@@ -339,7 +339,8 @@ test('cutover 026: runtime grants hold exactly the reviewed POS sales privileges
       assert.deepEqual(await posSalesGrantees(ctx.pool, { schema: ctx.schema }), [role]);
       assert.equal(
         (await pool.query('SELECT count(*)::int AS n FROM pos_payment_methods')).rows[0].n,
-        8,
+        // Eight from 026 and the disabled aggregator_wolt row of 034.
+        9,
       );
       for (const sql of [
         'UPDATE pos_payment_methods SET enabled=true',

@@ -150,6 +150,8 @@ test('status and enable: refused with every blocker and nothing written until al
         ['marketing', 'not_required'],
         ['kaspi_manual', 'manual_webkassa'],
         ['chocofood', 'not_required'],
+        // Edge 034: the Wolt row, off, with Glovo's policy.
+        ['aggregator_wolt', 'not_required'],
       ],
     );
     // The cash desk is the cashier's terminal; the kitchen login's screen is not one.
@@ -230,11 +232,11 @@ test('status and enable: refused with every blocker and nothing written until al
     // Same request again: nothing to change, nothing written.
     assert.deepEqual((await enable()).changes, []);
     assert.equal((await audit(pool)).length, rows.length);
-    // A smaller set turns the others off.
+    // A smaller set turns the others off (six of the nine with aggregator_wolt, edge 034).
     const fewer = await enable(['cash', 'kaspi_terminal', 'kaspi_manual']);
     assert.deepEqual(enabledMethods(fewer), ['cash', 'kaspi_terminal', 'kaspi_manual']);
-    assert.equal(fewer.changes.length, 5);
-    assert.equal((await audit(pool)).length, rows.length + 5);
+    assert.equal(fewer.changes.length, 6);
+    assert.equal((await audit(pool)).length, rows.length + 6);
   });
 });
 

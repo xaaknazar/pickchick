@@ -96,7 +96,8 @@ test('the edge incident request mirrors CourierIncidentRequestSchema of the cont
     good,
     { provider: 'other', kind: 'courier_refused', description: 'Курьер отказался' },
     { provider: 'glovo', kind: 'no_photo', description: 'abc', claimedNumber: 'G-1' },
-    ...['yandex_eda', 'glovo', 'other', 'chocofood', 'hall', ''].map((provider) => ({
+    { provider: 'wolt', kind: 'no_photo', description: 'abc', claimedNumber: 'W-1' },
+    ...['yandex_eda', 'glovo', 'wolt', 'other', 'chocofood', 'hall', ''].map((provider) => ({
       ...good,
       provider,
     })),

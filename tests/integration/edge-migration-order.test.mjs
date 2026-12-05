@@ -203,6 +203,8 @@ const CUTOVER_EDGE = {
   // «Итоговое изъятие» at cash shift close (backoffice-cash-shifts.md step 3), only after 032.
   '033_edge_cash_shift_final_withdrawal.sql':
     '23ba0b51980ba9fbada91b2e9cf33c225ae0f322cfc32525c35f98946c7a005c',
+  // Wolt, the third aggregator (backoffice-wolt.md «Точка 034»), only after 033.
+  '034_edge_wolt_channel.sql': '76c88c2aeba155e67d8538dcea9ae3cbb101e8722655be442d43f07d9ce2c01d',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {

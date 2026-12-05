@@ -74,6 +74,19 @@ const NAMES = {
 };
 const SEEDED_POLICY = (code) =>
   ['cash', 'kaspi_terminal', 'kaspi_manual'].includes(code) ? 'manual_webkassa' : 'not_required';
+/** Runs `run` with a migration directory of the edge before 034 (the repo files 001-033). */
+async function before034(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'pickchick-edge-before-034-'));
+  try {
+    const source = join(root, 'db', 'edge', 'migrations');
+    for (const name of await readdir(source))
+      if (/^\d{3}_[a-z_]+\.sql$/.test(name) && name < '034')
+        await copyFile(join(source, name), join(dir, name));
+    return await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 const count = async (pool, table, where = 'true', values = []) =>
   Number((await pool.query(`SELECT count(*) FROM ${table} WHERE ${where}`, values)).rows[0].count);
 
@@ -231,7 +244,7 @@ test('apply: snapshot, active version, receipt and the 026 audit row of each cha
     };
     await reject(settings(c.branch, 2, { enabled: ['cash'] }), 'VERSION_NOT_NEWER');
     await reject(settings(c.branch, 1), 'VERSION_NOT_NEWER');
-    await reject(settings(c.branch, 3, { patch: { schema_version: 3 } }), 'SCHEMA_UNSUPPORTED');
+    await reject(settings(c.branch, 3, { patch: { schema_version: 4 } }), 'SCHEMA_UNSUPPORTED');
     // Edge 032: schema 2 is understood, but it needs its discounts list.
     await reject(settings(c.branch, 3, { patch: { schema_version: 2 } }), 'INVALID_SETTINGS');
     const noOther = settings(c.branch, 3);
@@ -345,124 +358,158 @@ async function fakeCloud(handler) {
   };
 }
 
+// The pull of an edge 032/033 (accepts [1, 2]); edge 034 adds settings schema 3 (Wolt).
 test('sync over HTTP as the menu-sync role: 404 unavailable, pull, apply, receipt; a lost receipt is reported next cycle', () =>
-  withSyncDatabases(async (c) => {
-    const identity = await provisionDevice(c.cloud.pool, c.device);
-    const suffix = randomUUID().replaceAll('-', '').slice(0, 20);
-    const role = `rs_menu_${suffix}`,
-      password = randomBytes(32).toString('hex');
-    let restricted;
-    let offered = null,
-      receiptStatus = 200,
-      enabled = false;
-    const cloud = await fakeCloud(async ({ path, body }) => {
-      if (!enabled) return [404, { code: 'NOT_FOUND' }];
-      if (path === '/internal/v1/edge/register-settings/pull')
-        return [
-          200,
-          { delivery: body.active?.version >= (offered?.settings.version ?? 0) ? null : offered },
-        ];
-      if (path === '/internal/v1/edge/register-settings/receipt')
-        return receiptStatus === 200
-          ? [200, { settings_id: body.settings_id, recorded: true }]
-          : [receiptStatus, { code: 'SERVICE_UNAVAILABLE' }];
-      return [404, {}];
-    });
-    try {
-      await c.edge.admin.query(
-        `CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`,
-      );
-      // Without the 031 rights the step stays local and quiet.
-      await c.edge.pool.query(menuSyncWorkerGrants(role, c.edge.schema, { stationPlans: true }));
-      const url = new URL(c.edge.config.databaseUrl);
-      url.username = role;
-      url.password = password;
-      restricted = createPool(url.toString(), 2);
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'grants_missing',
-      });
-      assert.equal(cloud.calls.length, 0);
-      await c.edge.pool.query(
-        menuSyncWorkerGrants(role, c.edge.schema, { stationPlans: true, registerSettings: true }),
-      );
-      const client = await c.edge.pool.connect();
-      try {
-        assert.deepEqual(
-          await assertMenuSyncPrivileges(client, role, c.edge.schema, {
-            databaseDefaultsRevoked: false,
-            stationPlans: true,
-            registerSettings: true,
-          }),
-          { role, schema: c.edge.schema, tables: 20, verified: true },
-        );
-      } finally {
-        client.release();
-      }
-      // The cloud flag is off (404): unavailable, nothing stored.
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'unavailable',
-      });
-      enabled = true;
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'idle',
-      });
-      // Edge 032: the pull lists the settings schemas it applies.
-      assert.deepEqual(cloud.calls.at(-1).body, { active: null, accepts: [1, 2] });
-      assert.equal(cloud.calls.at(-1).headers['x-device-id'], c.device);
-      offered = delivery(settings(c.branch, 1, { enabled: ['cash'] }));
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'applied',
-        version: 1,
-      });
-      assert.deepEqual(cloud.calls.at(-1).body, {
-        settings_id: offered.settings.settings_id,
-        branch_id: c.branch,
-        version: 1,
-        checksum: offered.checksum,
-        result: 'applied',
-      });
-      assert.equal(
-        await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
-        0,
-      );
-      // The method switch went through the 026 guard as the worker role.
-      assert.equal((await methodRows(c.edge.pool, c.branch)).cash.enabled, true);
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'idle',
-      });
-      assert.deepEqual(cloud.calls.at(-1).body, {
-        active: { settings_id: offered.settings.settings_id, version: 1 },
-        accepts: [1, 2],
-      });
-      // A receipt that did not reach the cloud stays durable and goes first next time.
-      offered = delivery(settings(c.branch, 2, { patch: { schema_version: 9 } }));
-      receiptStatus = 503;
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'rejected',
-        version: 2,
-        reason: 'SCHEMA_UNSUPPORTED',
-      });
-      assert.equal(
-        await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
-        1,
-      );
-      receiptStatus = 200;
-      assert.deepEqual(await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity), {
-        state: 'reported',
-        version: 2,
-      });
-      assert.equal(cloud.calls.at(-1).body.reason, 'SCHEMA_UNSUPPORTED');
-      assert.equal(
-        await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
-        0,
-      );
-    } finally {
-      await restricted?.end();
-      await cloud.close();
-      await c.edge.admin.query(`DROP OWNED BY ${role}`).catch(() => {});
-      await c.edge.admin.query(`DROP ROLE IF EXISTS ${role}`);
-    }
-  }));
+  before034((edgeMigrationDirectory) =>
+    withSyncDatabases(
+      async (c) => {
+        const identity = await provisionDevice(c.cloud.pool, c.device);
+        const suffix = randomUUID().replaceAll('-', '').slice(0, 20);
+        const role = `rs_menu_${suffix}`,
+          password = randomBytes(32).toString('hex');
+        let restricted;
+        let offered = null,
+          receiptStatus = 200,
+          enabled = false;
+        const cloud = await fakeCloud(async ({ path, body }) => {
+          if (!enabled) return [404, { code: 'NOT_FOUND' }];
+          if (path === '/internal/v1/edge/register-settings/pull')
+            return [
+              200,
+              {
+                delivery: body.active?.version >= (offered?.settings.version ?? 0) ? null : offered,
+              },
+            ];
+          if (path === '/internal/v1/edge/register-settings/receipt')
+            return receiptStatus === 200
+              ? [200, { settings_id: body.settings_id, recorded: true }]
+              : [receiptStatus, { code: 'SERVICE_UNAVAILABLE' }];
+          return [404, {}];
+        });
+        try {
+          await c.edge.admin.query(
+            `CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`,
+          );
+          // Without the 031 rights the step stays local and quiet.
+          await c.edge.pool.query(
+            menuSyncWorkerGrants(role, c.edge.schema, { stationPlans: true }),
+          );
+          const url = new URL(c.edge.config.databaseUrl);
+          url.username = role;
+          url.password = password;
+          restricted = createPool(url.toString(), 2);
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'grants_missing',
+            },
+          );
+          assert.equal(cloud.calls.length, 0);
+          await c.edge.pool.query(
+            menuSyncWorkerGrants(role, c.edge.schema, {
+              stationPlans: true,
+              registerSettings: true,
+            }),
+          );
+          const client = await c.edge.pool.connect();
+          try {
+            assert.deepEqual(
+              await assertMenuSyncPrivileges(client, role, c.edge.schema, {
+                databaseDefaultsRevoked: false,
+                stationPlans: true,
+                registerSettings: true,
+              }),
+              { role, schema: c.edge.schema, tables: 20, verified: true },
+            );
+          } finally {
+            client.release();
+          }
+          // The cloud flag is off (404): unavailable, nothing stored.
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'unavailable',
+            },
+          );
+          enabled = true;
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'idle',
+            },
+          );
+          // Edge 032: the pull lists the settings schemas it applies.
+          assert.deepEqual(cloud.calls.at(-1).body, { active: null, accepts: [1, 2] });
+          assert.equal(cloud.calls.at(-1).headers['x-device-id'], c.device);
+          offered = delivery(settings(c.branch, 1, { enabled: ['cash'] }));
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'applied',
+              version: 1,
+            },
+          );
+          assert.deepEqual(cloud.calls.at(-1).body, {
+            settings_id: offered.settings.settings_id,
+            branch_id: c.branch,
+            version: 1,
+            checksum: offered.checksum,
+            result: 'applied',
+          });
+          assert.equal(
+            await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
+            0,
+          );
+          // The method switch went through the 026 guard as the worker role.
+          assert.equal((await methodRows(c.edge.pool, c.branch)).cash.enabled, true);
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'idle',
+            },
+          );
+          assert.deepEqual(cloud.calls.at(-1).body, {
+            active: { settings_id: offered.settings.settings_id, version: 1 },
+            accepts: [1, 2],
+          });
+          // A receipt that did not reach the cloud stays durable and goes first next time.
+          offered = delivery(settings(c.branch, 2, { patch: { schema_version: 9 } }));
+          receiptStatus = 503;
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'rejected',
+              version: 2,
+              reason: 'SCHEMA_UNSUPPORTED',
+            },
+          );
+          assert.equal(
+            await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
+            1,
+          );
+          receiptStatus = 200;
+          assert.deepEqual(
+            await syncRegisterSettingsOnce(restricted, c.branch, cloud.url, identity),
+            {
+              state: 'reported',
+              version: 2,
+            },
+          );
+          assert.equal(cloud.calls.at(-1).body.reason, 'SCHEMA_UNSUPPORTED');
+          assert.equal(
+            await count(c.edge.pool, 'register_settings_receipts', 'reported_at IS NULL'),
+            0,
+          );
+        } finally {
+          await restricted?.end();
+          await cloud.close();
+          await c.edge.admin.query(`DROP OWNED BY ${role}`).catch(() => {});
+          await c.edge.admin.query(`DROP ROLE IF EXISTS ${role}`);
+        }
+      },
+      { edgeMigrationDirectory },
+    ),
+  ));
 
 test('an edge before 031 skips quietly: schema_missing, no request', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pickchick-edge-before-031-'));

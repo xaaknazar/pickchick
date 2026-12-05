@@ -477,7 +477,9 @@ export function saleContext(body: Record<string, unknown> | undefined): SaleErro
       ? { channel: 'yandex_eda' as const }
       : first === 'aggregator_glovo'
         ? { channel: 'glovo' as const }
-        : {}),
+        : first === 'aggregator_wolt'
+          ? { channel: 'wolt' as const }
+          : {}),
     ...(typeof first === 'string' ? { method: first } : {}),
   };
 }
@@ -589,7 +591,7 @@ export type BranchOrder = {
   order_id: string;
   number: string | null;
   created_at: string;
-  channel: 'pos' | 'mobile' | 'kiosk' | 'yandex_eda' | 'glovo';
+  channel: 'pos' | 'mobile' | 'kiosk' | 'yandex_eda' | 'glovo' | 'wolt';
   external_number: string | null;
   service_mode: 'takeaway' | 'dine_in';
   display_name: string | null;
@@ -606,7 +608,7 @@ export type BranchOrders = {
   orders: BranchOrder[];
 };
 const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
-const BRANCH_CHANNELS = ['pos', 'mobile', 'kiosk', 'yandex_eda', 'glovo'];
+const BRANCH_CHANNELS = ['pos', 'mobile', 'kiosk', 'yandex_eda', 'glovo', 'wolt'];
 /** GET pos/branch-orders, checked field by field: nothing unexpected reaches the screen. */
 export function parseBranchOrders(value: unknown, from: string, to: string): BranchOrders {
   const v = value as Record<string, unknown>;

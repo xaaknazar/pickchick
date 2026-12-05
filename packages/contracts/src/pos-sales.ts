@@ -115,13 +115,6 @@ export const POS_PAYMENT_METHOD_POLICY: Readonly<
     confirmation: 'aggregator_attested',
     channels: ['glovo'],
   },
-  aggregator_wolt: {
-    requires_approval: false,
-    allow_in_mix: false,
-    fiscal_policy: 'not_required',
-    confirmation: 'aggregator_attested',
-    channels: ['wolt'],
-  },
   staff_meal: {
     requires_approval: true,
     allow_in_mix: false,
@@ -149,6 +142,13 @@ export const POS_PAYMENT_METHOD_POLICY: Readonly<
     fiscal_policy: 'not_required',
     confirmation: 'aggregator_attested',
     channels: ['hall'],
+  },
+  aggregator_wolt: {
+    requires_approval: false,
+    allow_in_mix: false,
+    fiscal_policy: 'not_required',
+    confirmation: 'aggregator_attested',
+    channels: ['wolt'],
   },
 });
 /** Approval token lifetime of POST staff/approvals (edge schema026 CHECK). */
@@ -468,7 +468,10 @@ const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = 
  * REFUND_NOT_SUPPORTED.
  */
 export function posErrorTextRu(code: PosErrorCode, subject?: AggregatorChannel | 'chocofood') {
-  if (code === 'CHANNEL_PRICE_UNAVAILABLE' && (subject === 'yandex_eda' || subject === 'glovo'))
+  if (
+    code === 'CHANNEL_PRICE_UNAVAILABLE' &&
+    (subject === 'yandex_eda' || subject === 'glovo' || subject === 'wolt')
+  )
     return POS_CHANNEL_PRICE_TEXTS_RU[subject];
   if (code === 'EXTERNAL_REF_REQUIRED' && subject === 'chocofood')
     return 'Введите номер заказа ChocoFood';

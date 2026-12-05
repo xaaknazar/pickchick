@@ -517,6 +517,7 @@ test('payment method policy and Russian error texts follow contracts section 00'
     marketing: false,
     kaspi_manual: true,
     chocofood: false,
+    aggregator_wolt: false,
   });
   assert.deepEqual(
     Object.keys(POS_PAYMENT_METHOD_POLICY).filter(
@@ -534,8 +535,11 @@ test('payment method policy and Russian error texts follow contracts section 00'
   assert.equal(POS_PAYMENT_METHOD_POLICY.chocofood.confirmation, 'aggregator_attested');
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.chocofood.channels, ['hall']);
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_glovo.channels, ['glovo']);
-  assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_wolt.channels, ['wolt']);
-  assert.equal(POS_PAYMENT_METHOD_POLICY.aggregator_wolt.confirmation, 'aggregator_attested');
+  // Wolt exactly like Glovo, on its own channel.
+  assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_wolt, {
+    ...POS_PAYMENT_METHOD_POLICY.aggregator_glovo,
+    channels: ['wolt'],
+  });
   assert.equal(PosErrorCodeSchema.options.length, 26);
   for (const code of PosErrorCodeSchema.options) {
     const text = posErrorTextRu(code);

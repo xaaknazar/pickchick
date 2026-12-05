@@ -58,8 +58,9 @@ export type CashShift = Omit<
   payment_processing_available: boolean;
 };
 /** Cutover enums (contracts section 2.1), repeated as values: the browser loads no zod. */
-export const SALES_CHANNELS = ['hall', 'yandex_eda', 'glovo'] as const;
-export const AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo'] as const;
+// Wolt (edge 034): offered only when pos/config lists its channel and method enabled.
+export const SALES_CHANNELS = ['hall', 'yandex_eda', 'glovo', 'wolt'] as const;
+export const AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo', 'wolt'] as const;
 export const POS_SERVICE_MODES = ['payment_required', 'unpaid_service', 'pos_sale'] as const;
 export const PAYMENT_METHODS = [
   'cash',
@@ -70,6 +71,7 @@ export const PAYMENT_METHODS = [
   'marketing',
   'kaspi_manual',
   'chocofood',
+  'aggregator_wolt',
 ] as const;
 /** Section 00 item 1: a mixed payment has exactly two parts of these, at most one in cash. */
 export const MIXABLE_METHODS = ['cash', 'kaspi_terminal', 'kaspi_manual'] as const;
@@ -77,13 +79,18 @@ const CONFIRMATIONS = ['drawer', 'cashier_attested', 'aggregator_attested', 'man
 /** ExternalOrderRefSchema (contracts section 2.1): typed from the aggregator tablet. */
 export const EXTERNAL_ORDER_REF = /^[A-Za-z0-9-]{3,40}$/;
 export const aggregatorMethod = (channel: AggregatorChannel) =>
-  channel === 'yandex_eda' ? ('aggregator_yandex_eda' as const) : ('aggregator_glovo' as const);
+  channel === 'yandex_eda'
+    ? ('aggregator_yandex_eda' as const)
+    : channel === 'glovo'
+      ? ('aggregator_glovo' as const)
+      : ('aggregator_wolt' as const);
 export const isAggregator = (channel: unknown): channel is AggregatorChannel =>
   (AGGREGATOR_CHANNELS as readonly unknown[]).includes(channel);
 export const CHANNEL_NAMES: Record<SalesChannel, string> = {
   hall: 'Зал',
   yandex_eda: 'Яндекс Еда',
   glovo: 'Glovo',
+  wolt: 'Wolt',
 };
 export type FulfillmentState = NonNullable<LocalOrder['fulfillment']>['state'];
 export type Item = MenuSnapshot['items'][number];
@@ -1143,7 +1150,9 @@ export function posDiscounts(value: unknown): PosDiscount[] | undefined {
           throw new Error('INVALID_RESPONSE');
         return { from: w.from, to: w.to };
       });
-      const channels = array(d.channels, 3).map((c) => oneOf(c, SALES_CHANNELS));
+      const channels = array(d.channels, SALES_CHANNELS.length).map((c) =>
+        oneOf(c, SALES_CHANNELS),
+      );
       if (!weekdays.length || !channels.length) throw new Error('INVALID_RESPONSE');
       return {
         id: uuid(d.id),
@@ -1396,13 +1405,14 @@ export const REFUND_REASON_NAMES: Record<RefundReason, string> = {
   cashier_error: 'Ошибка кассира',
   other: 'Другое',
 };
-/** Built-in names of the eight payment methods (contracts section 00). */
+/** Built-in names of the payment methods (contracts section 00; Wolt from edge 034). */
 export const PAYMENT_METHOD_NAMES: Record<PosPaymentMethod, string> = {
   cash: 'Наличные',
   kaspi_terminal: 'Kaspi терминал',
   kaspi_manual: 'Kaspi вручную',
   aggregator_yandex_eda: 'Яндекс Еда',
   aggregator_glovo: 'Glovo',
+  aggregator_wolt: 'Wolt',
   chocofood: 'ChocoFood',
   staff_meal: 'Питание сотрудника',
   marketing: 'Маркетинг',
@@ -1660,7 +1670,7 @@ export function shiftReport(value: unknown): ShiftReport {
   const r = record(value);
   const count = (v: unknown) => integer(v, 0, Number.MAX_SAFE_INTEGER);
   const nullable = <T>(v: unknown, parse: (x: unknown) => T) => (v === null ? null : parse(v));
-  const methods = array(r.methods, 8).map((x) => {
+  const methods = array(r.methods, PAYMENT_METHODS.length).map((x) => {
     const m = record(x);
     return {
       method: oneOf(m.method, PAYMENT_METHODS),
@@ -1669,7 +1679,7 @@ export function shiftReport(value: unknown): ShiftReport {
       count: count(m.count),
     };
   });
-  const channels = array(r.channels, 3).map((x) => {
+  const channels = array(r.channels, SALES_CHANNELS.length).map((x) => {
     const c = record(x);
     return {
       sales_channel: oneOf(c.sales_channel, SALES_CHANNELS),

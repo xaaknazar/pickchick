@@ -145,7 +145,7 @@ function parseDraft(raw: string): IncidentDraft {
     typeof draft.incidentId !== 'string' ||
     !UUID.test(draft.incidentId) ||
     !body ||
-    !['yandex_eda', 'glovo', 'other'].includes(body.provider) ||
+    !['yandex_eda', 'glovo', 'wolt', 'other'].includes(body.provider) ||
     !INCIDENT_KINDS.includes(body.kind) ||
     typeof body.description !== 'string' ||
     (body.orderId !== undefined &&
@@ -182,6 +182,7 @@ export function openIncident(input: {
     ['', 'Выберите агрегатора'],
     ['yandex_eda', providerName.yandex_eda],
     ['glovo', providerName.glovo],
+    ['wolt', providerName.wolt],
     ['other', providerName.other],
   ])
     provider.append(element('option', { value: value!, textContent: text! }));
