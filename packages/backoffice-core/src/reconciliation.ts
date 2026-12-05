@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import { bearerManager, branchAccess } from '@pickchick/catalog-admin';
 import { digest } from '@pickchick/commerce-core';
 import { BackofficeError, parse } from './model.js';
-import { requirePermission, resolveBackofficeRole } from './roles.js';
+import { can, requirePermission, resolveBackofficeRole, roleBase, roleOfUser } from './roles.js';
 import {
   DayString,
   MappingSchema,
@@ -226,13 +226,26 @@ export class Reconciliation {
     if (!/^[a-f0-9]{64}$/.test(token)) fail('UNAUTHORIZED');
     if (!(await db.query("SELECT to_regclass('bo_rec_days') IS NOT NULL ok")).rows[0].ok)
       fail('SERVICE_UNAVAILABLE', 'RECONCILIATION_NOT_INSTALLED');
-    const known = (
-      await db.query<{ id: string; organization_id: string; name: string }>(
-        'SELECT id,organization_id,name FROM catalog_managers WHERE token_hash=$1 AND revoked_at IS NULL FOR SHARE',
-        [catalogHash(token)],
-      )
-    ).rows[0];
+    // A cabinet session too while BACKOFFICE_USERS_ENABLED is on (cloud 100).
+    const known = await bearerManager(db, token);
     if (!known) return fail('UNAUTHORIZED');
+    // Cloud 100: a cabinet role on the point decides by its rights; the operator accountant list
+    // (bo_rec_accountants) applies to the grants only.
+    const access = await branchAccess(db, known.id, known.organization_id, branch, {
+      lock: false,
+    });
+    if (access?.user) {
+      const cabinet = roleOfUser(access.user);
+      requirePermission(cabinet, write ? 'reconciliation.write' : 'reconciliation.read');
+      const role: Role =
+        roleBase(cabinet) === 'manager'
+          ? 'manager'
+          : can(cabinet, 'reconciliation.write')
+            ? 'accountant'
+            : 'analyst';
+      return { ...known, role } as Actor;
+    }
+    if (!access) return fail('FORBIDDEN');
     const grant = (
       await db.query<{ role: 'manager' | 'analyst'; accountant: boolean }>(
         `SELECT g.role,coalesce((SELECT a.enabled FROM bo_rec_accountants a WHERE a.actor_id=g.actor_id

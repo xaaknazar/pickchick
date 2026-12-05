@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import {
+  backofficeUsersEnabled,
+  bearerManager,
+  branchAccess,
+  userRolesReadable,
+} from '@pickchick/catalog-admin';
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_GROUPS,
@@ -220,12 +225,8 @@ export class Expenses {
   private async scope(db: Db, token: string, permission: string): Promise<Actor> {
     if (!this.enabled) fail('SERVICE_UNAVAILABLE');
     if (!/^[a-f0-9]{64}$/.test(token)) fail('UNAUTHORIZED');
-    const m = (
-      await db.query<{ id: string; name: string; organization_id: string }>(
-        'SELECT id,name,organization_id FROM catalog_managers WHERE token_hash=$1 AND revoked_at IS NULL',
-        [catalogHash(token)],
-      )
-    ).rows[0];
+    // A cabinet session too while BACKOFFICE_USERS_ENABLED is on (cloud 100).
+    const m = await bearerManager(db, token, { lock: false });
     if (!m) return fail('UNAUTHORIZED');
     const branches = (
       await db.query<{ id: string; name: string }>(
@@ -248,6 +249,17 @@ export class Expenses {
     ).rows[0];
     if (row) return row.role;
     if (branchCount === 0) return null;
+    // Cloud 100 (flag on): a cabinet role decides per point, as everywhere (catalog-admin access).
+    if (backofficeUsersEnabled() && (await userRolesReadable(db))) {
+      const points = (
+        await db.query<{ id: string }>('SELECT id FROM branches WHERE organization_id=$1', [org])
+      ).rows;
+      let managers = 0;
+      for (const point of points)
+        if ((await branchAccess(db, actor, org, point.id, { lock: false }))?.role === 'manager')
+          managers++;
+      return managers === branchCount ? ('director' as const) : null;
+    }
     const managed = (
       await db.query<{ n: number }>(
         `SELECT count(DISTINCT g.branch_id)::int n FROM bo_access_grants g JOIN branches b ON b.id=g.branch_id

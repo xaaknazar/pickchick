@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
+import type { UserRoleGrant } from '@pickchick/catalog-admin';
 import { BackofficeError, parse, type Command } from './model.js';
 
 /**
@@ -160,8 +161,44 @@ export const BACKOFFICE_P2_PERMISSIONS = [
   'staff.assign_override',
 ] as const;
 export type BackofficeP2Permission = (typeof BACKOFFICE_P2_PERMISSIONS)[number];
+/**
+ * «Администрирование», slice 1 (cloud 100, owner 05.12.2026): the right to invite people, give
+ * them roles per point, disable them and keep the own roles. Only the ready role «Владелец» has it
+ * (never a role of the code matrices below, never an own role); it exists only while
+ * BACKOFFICE_USERS_ENABLED is on, since only a bo_user_roles role carries it.
+ */
+export const BACKOFFICE_ADMIN_PERMISSIONS = ['admin.users'] as const;
+export type BackofficeAdminPermission = (typeof BACKOFFICE_ADMIN_PERMISSIONS)[number];
 export type BackofficeAnyPermission =
-  BackofficePermission | BackofficeP1Permission | BackofficeP2Permission;
+  | BackofficePermission
+  | BackofficeP1Permission
+  | BackofficeP2Permission
+  | BackofficeAdminPermission;
+/** Every right a role may hold, in the order of permissions[] (P0, P1, P2, administration). */
+export const BACKOFFICE_ALL_PERMISSIONS: readonly BackofficeAnyPermission[] = Object.freeze([
+  ...BACKOFFICE_PERMISSIONS,
+  ...BACKOFFICE_P1_PERMISSIONS,
+  ...BACKOFFICE_P2_PERMISSIONS,
+  ...BACKOFFICE_ADMIN_PERMISSIONS,
+]);
+/**
+ * A role of the cabinet (cloud 100) that is not one of the four code roles: the ready role
+ * «Владелец» or an own role of the organization. `base` is the code role it answers as
+ * (effective_role, the older manager/analyst checks); its rights are exactly `permissions`.
+ */
+export type BackofficeCustomRole = Readonly<{
+  id: string;
+  code: string;
+  name: string;
+  base: BackofficeEffectiveRole;
+  permissions: readonly BackofficeAnyPermission[];
+  system: boolean;
+}>;
+/** The role of a person on a point: a code role (as before) or a cabinet role (cloud 100). */
+export type BackofficeRole = BackofficeEffectiveRole | BackofficeCustomRole;
+/** The code role a role answers as (effective_role in the responses). */
+export const roleBase = (role: BackofficeRole): BackofficeEffectiveRole =>
+  typeof role === 'string' ? role : role.base;
 
 /**
  * P0 matrix (contracts 5.10): manager - everything; shift_manager - cancellations of cloud
@@ -269,10 +306,11 @@ export const CALCULATOR_ACCOUNTANT_PERMISSIONS: readonly BackofficeAnyPermission
   'store_docs.write',
 ] as const);
 export function can(
-  role: BackofficeEffectiveRole,
+  role: BackofficeRole,
   permission: BackofficeAnyPermission,
   calculator = false,
 ): boolean {
+  if (typeof role !== 'string') return role.permissions.includes(permission);
   return (
     (ROLE_PERMISSIONS[role] as readonly string[]).includes(permission) ||
     (P1_ROLE_PERMISSIONS[role] as readonly string[]).includes(permission) ||
@@ -286,7 +324,7 @@ export function can(
  * the cloud lane's list).
  */
 export function permissionsOf(
-  role: BackofficeEffectiveRole,
+  role: BackofficeRole,
   p1: readonly BackofficeP1Permission[] = [],
   p2: readonly BackofficeP2Permission[] = [],
   calculator = false,
@@ -299,6 +337,8 @@ export function permissionsOf(
     ...BACKOFFICE_P2_PERMISSIONS.filter(
       (permission) => p2.includes(permission) && can(role, permission, calculator),
     ),
+    // Cloud 100: only a cabinet role can hold admin.users, so a code role lists nothing more.
+    ...BACKOFFICE_ADMIN_PERMISSIONS.filter((permission) => can(role, permission, calculator)),
   ];
 }
 /**
@@ -306,15 +346,80 @@ export function permissionsOf(
  * a designated role is told why (ROLE_FORBIDDEN).
  */
 export function requirePermission(
-  role: BackofficeEffectiveRole,
+  role: BackofficeRole,
   permission: BackofficeAnyPermission,
   calculator = false,
 ): void {
   if (can(role, permission, calculator)) return;
   throw new BackofficeError(
     'FORBIDDEN',
-    role === 'shift_manager' || role === 'accountant' ? 'ROLE_FORBIDDEN' : undefined,
+    typeof role !== 'string' || role === 'shift_manager' || role === 'accountant'
+      ? 'ROLE_FORBIDDEN'
+      : undefined,
   );
+}
+
+/**
+ * The ready roles of cloud 100 (bo_roles, system): code, name and the rights of the code matrices
+ * (P0, P1, P2; «Владелец» = the manager plus admin.users). The migration stores the same lists; a
+ * unit test keeps them equal. The runtime takes these, never the stored copy.
+ */
+export const SYSTEM_ROLE_IDS = Object.freeze({
+  owner: 'b0000100-0000-4000-8000-000000000001',
+  manager: 'b0000100-0000-4000-8000-000000000002',
+  shift_manager: 'b0000100-0000-4000-8000-000000000003',
+  accountant: 'b0000100-0000-4000-8000-000000000004',
+  analyst: 'b0000100-0000-4000-8000-000000000005',
+} as const);
+export type SystemRoleCode = keyof typeof SYSTEM_ROLE_IDS;
+export const SYSTEM_ROLE_NAMES: Readonly<Record<SystemRoleCode, string>> = Object.freeze({
+  owner: 'Владелец',
+  manager: 'Управляющий',
+  shift_manager: 'Старший смены',
+  accountant: 'Бухгалтер',
+  analyst: 'Аналитик',
+});
+const codeRights = (role: BackofficeEffectiveRole): BackofficeAnyPermission[] => [
+  ...ROLE_PERMISSIONS[role],
+  ...P1_ROLE_PERMISSIONS[role],
+  ...P2_ROLE_PERMISSIONS[role],
+];
+export function systemRolePermissions(code: SystemRoleCode): BackofficeAnyPermission[] {
+  return code === 'owner' ? [...codeRights('manager'), 'admin.users'] : codeRights(code);
+}
+const OWNER_ROLE: BackofficeCustomRole = Object.freeze({
+  id: SYSTEM_ROLE_IDS.owner,
+  code: 'owner',
+  name: SYSTEM_ROLE_NAMES.owner,
+  base: 'manager',
+  permissions: Object.freeze(systemRolePermissions('owner')),
+  system: true,
+});
+/**
+ * The role a bo_user_roles row gives (cloud 100): a ready code role is that code role (so its P1
+ * features and the calculator behave exactly as for a grant), «Владелец» is the manager plus
+ * admin.users, an own role has exactly its stored rights (known ones only, never admin.users).
+ */
+export function roleOfUser(user: UserRoleGrant): BackofficeRole {
+  if (user.system) {
+    if (user.code === 'owner') return OWNER_ROLE;
+    if ((BACKOFFICE_EFFECTIVE_ROLES as readonly string[]).includes(user.code))
+      return user.code as BackofficeEffectiveRole;
+    throw new BackofficeError('NOT_READY');
+  }
+  const known = new Set<string>(BACKOFFICE_ALL_PERMISSIONS);
+  return Object.freeze({
+    id: user.id,
+    code: user.code,
+    name: user.name,
+    base: user.base_role === 'owner' ? 'manager' : user.base_role,
+    permissions: Object.freeze(
+      user.permissions.filter(
+        (p): p is BackofficeAnyPermission => known.has(p) && p !== 'admin.users',
+      ),
+    ),
+    system: false,
+  });
 }
 
 /** The permission a POST .../commands command needs (one place, also for the UI matrix test). */
@@ -375,7 +480,8 @@ async function designationInForce(db: Db, actorId: string, branchId: string) {
   const row = (
     await db.query<{ role: BackofficeDesignation | null; current: boolean }>(
       `SELECT d.role,d.created_at > coalesce((SELECT max(a.created_at) FROM bo_access_audit a
-         WHERE a.actor_id=$1 AND a.branch_id=$2 AND a.previous_role IS DISTINCT FROM a.role),
+         WHERE a.actor_id=$1 AND a.branch_id=$2 AND a.previous_role IS DISTINCT FROM a.role
+         AND a.source='trusted_local_setup'),
          '-infinity'::timestamptz) AS current
        FROM bo_role_designations d WHERE d.actor_id=$1 AND d.branch_id=$2 ORDER BY d.id DESC LIMIT 1`,
       [actorId, branchId],
@@ -384,13 +490,15 @@ async function designationInForce(db: Db, actorId: string, branchId: string) {
   return row?.current ? row.role : null;
 }
 export type ResolvedRole = {
-  role: BackofficeEffectiveRole;
+  role: BackofficeRole;
   /** BACKOFFICE_ROLES_ENABLED and cloud074 readable: designations are in force. */
   designations: boolean;
 };
 /**
  * The effective role of an actor whose grant was already checked. With the flag off this never
- * touches the database (a runtime on a schema without 074 behaves exactly as before).
+ * touches the database (a runtime on a schema without 074 behaves exactly as before). A cabinet
+ * role of cloud 100 (`user`, from branchAccess while BACKOFFICE_USERS_ENABLED is on) replaces the
+ * grant and any designation.
  */
 export async function resolveBackofficeRole(
   db: Db,
@@ -398,7 +506,9 @@ export async function resolveBackofficeRole(
   branchId: string,
   grant: BackofficeGrantRole,
   rolesEnabled: boolean,
+  user: UserRoleGrant | null = null,
 ): Promise<ResolvedRole> {
+  if (user) return { role: roleOfUser(user), designations: false };
   if (!rolesEnabled) return { role: grant, designations: false };
   const designations = await roleDesignationsReadable(db);
   const designation =

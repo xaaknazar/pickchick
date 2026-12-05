@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import { bearerManager, branchAccess } from '@pickchick/catalog-admin';
 import { digest } from '@pickchick/commerce-core';
 import { BackofficeError, parse } from './model.js';
 import {
   permissionsOf,
   requirePermission,
   resolveBackofficeRole,
-  type BackofficeEffectiveRole,
+  roleBase,
+  type BackofficeRole,
 } from './roles.js';
 
 export const FINANCE = Symbol('FINANCE');
@@ -194,7 +195,7 @@ type Actor = {
   id: string;
   organization_id: string;
   role: 'manager' | 'analyst';
-  effective: BackofficeEffectiveRole;
+  effective: BackofficeRole;
 };
 
 export class Finance {
@@ -213,19 +214,19 @@ export class Finance {
     if (!this.enabled) fail('SERVICE_UNAVAILABLE');
     parse(z.uuid(), branch);
     if (!/^[a-f0-9]{64}$/.test(token)) fail('UNAUTHORIZED');
-    const actor = (
-      await db.query<Actor>(
-        `SELECT m.id,m.organization_id,g.role FROM catalog_managers m JOIN catalog_manager_branches s ON s.actor_id=m.id AND s.organization_id=m.organization_id JOIN bo_access_grants g ON g.actor_id=m.id AND g.branch_id=s.branch_id WHERE m.token_hash=$1 AND m.revoked_at IS NULL AND s.branch_id=$2 FOR SHARE OF m,s,g`,
-        [catalogHash(token), branch],
-      )
-    ).rows[0];
-    if (!actor) return fail('FORBIDDEN');
+    // A cabinet session and role (cloud 100) only while BACKOFFICE_USERS_ENABLED is on; an
+    // unknown bearer stays FORBIDDEN here as before.
+    const person = await bearerManager(db, token);
+    const access = person && (await branchAccess(db, person.id, person.organization_id, branch));
+    if (!person || !access) return fail('FORBIDDEN');
+    const actor = { id: person.id, organization_id: person.organization_id, role: access.role };
     const { role } = await resolveBackofficeRole(
       db,
       actor.id,
       branch,
       actor.role,
       this.options.rolesEnabled === true,
+      access.user,
     );
     requirePermission(role, write ? 'finance.write' : 'finance.read');
     return { ...actor, effective: role };
@@ -522,8 +523,11 @@ export class Finance {
         branch_id: branch,
         role: actor.role,
         // Cutover CC-5: only with BACKOFFICE_ROLES_ENABLED (an accountant has an analyst grant).
-        ...(this.options.rolesEnabled === true
-          ? { effective_role: actor.effective, permissions: permissionsOf(actor.effective) }
+        ...(this.options.rolesEnabled === true || typeof actor.effective !== 'string'
+          ? {
+              effective_role: roleBase(actor.effective),
+              permissions: permissionsOf(actor.effective),
+            }
           : {}),
         as_of: new Date().toISOString(),
         query: q,

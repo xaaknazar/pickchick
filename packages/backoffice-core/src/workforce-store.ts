@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import { bearerManager, branchAccess } from '@pickchick/catalog-admin';
 import { digest } from '@pickchick/commerce-core';
 import { BackofficeError, parse } from './model.js';
 import { requirePermission, resolveBackofficeRole } from './roles.js';
@@ -161,22 +161,23 @@ export class Workforce {
     if (!this.enabled) return fail('SERVICE_UNAVAILABLE');
     parse(z.uuid(), branch);
     if (!/^[a-f0-9]{64}$/.test(token)) return fail('UNAUTHORIZED');
-    const actor = (
-      await db.query<Actor>(
-        `SELECT m.id,m.organization_id,g.role FROM catalog_managers m
-       JOIN catalog_manager_branches s ON s.actor_id=m.id AND s.organization_id=m.organization_id
-       JOIN bo_access_grants g ON g.actor_id=m.id AND g.branch_id=s.branch_id
-       WHERE m.token_hash=$1 AND m.revoked_at IS NULL AND s.branch_id=$2 FOR SHARE OF m,s,g`,
-        [catalogHash(token), branch],
-      )
-    ).rows[0];
-    if (!actor) return fail('FORBIDDEN');
+    // A cabinet session and role (cloud 100) only while BACKOFFICE_USERS_ENABLED is on; an
+    // unknown bearer stays FORBIDDEN here as before.
+    const person = await bearerManager(db, token);
+    const access = person && (await branchAccess(db, person.id, person.organization_id, branch));
+    if (!person || !access) return fail('FORBIDDEN');
+    const actor: Actor = {
+      id: person.id,
+      organization_id: person.organization_id,
+      role: access.role,
+    };
     const { role } = await resolveBackofficeRole(
       db,
       actor.id,
       branch,
       actor.role,
       this.options.rolesEnabled === true,
+      access.user,
     );
     requirePermission(role, write ? 'workforce.write' : 'workforce.read');
     return actor;

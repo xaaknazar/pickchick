@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { DatabaseClient } from '@pickchick/database';
 import { CatalogAdminError, parseCatalogInput } from './contracts.js';
+import { bearerManager, branchAccess, mayWrite } from './access.js';
 
 export interface CatalogActor {
   id: string;
@@ -27,8 +27,6 @@ export interface CatalogAuthOptions {
   enforceRoles?: boolean;
 }
 
-const tokenHash = (value: string) => createHash('sha256').update(value).digest('hex');
-
 /** Token must be an unrevoked catalog credential. Locks the credential for the transaction. */
 export async function authenticateCatalogActor(
   db: DatabaseClient,
@@ -37,12 +35,8 @@ export async function authenticateCatalogActor(
 ): Promise<CatalogActor> {
   if (!options.enabled) throw new CatalogAdminError('SERVICE_UNAVAILABLE');
   if (!/^[a-f0-9]{64}$/.test(token)) throw new CatalogAdminError('UNAUTHORIZED');
-  const actor = (
-    await db.query<CatalogActor>(
-      'SELECT id,organization_id,name FROM catalog_managers WHERE token_hash=$1 AND revoked_at IS NULL FOR SHARE',
-      [tokenHash(token)],
-    )
-  ).rows[0];
+  // A cabinet session too while BACKOFFICE_USERS_ENABLED is on (access.ts).
+  const actor = await bearerManager(db, token);
   if (!actor) throw new CatalogAdminError('UNAUTHORIZED');
   return actor;
 }
@@ -67,13 +61,9 @@ export async function authorizeCatalogBranch(
   ).rows[0];
   if (!branch) throw new CatalogAdminError('FORBIDDEN');
   if (!options.enforceRoles) return { actor, branch, role: null };
-  const grant = (
-    await db.query<{ role: CatalogRole }>(
-      'SELECT g.role FROM bo_access_grants g JOIN catalog_manager_branches s ON s.actor_id=g.actor_id AND s.branch_id=g.branch_id WHERE g.actor_id=$1 AND g.branch_id=$2 AND s.organization_id=$3 FOR SHARE OF g,s',
-      [actor.id, branch.id, actor.organization_id],
-    )
-  ).rows[0];
-  if (!grant || (access.write && grant.role !== 'manager'))
+  // A role of the cabinet (cloud 100) writes the menu with records.write, as the back office does.
+  const grant = await branchAccess(db, actor.id, actor.organization_id, branch.id);
+  if (!grant || (access.write && !mayWrite(grant, 'records.write')))
     throw new CatalogAdminError('FORBIDDEN');
   return { actor, branch, role: grant.role };
 }

@@ -131,6 +131,18 @@ export const BackofficeErrorReasonSchema = z.enum([
   'STAFF_PIN_NO_ACCESS',
   'STAFF_ROSTER_LIMIT',
   'STAFF_ROSTER_READ_ONLY',
+  // «Администрирование», slice 1 (admin-users.ts, cloud 100, owner 05.12.2026): the login is taken;
+  // the change would leave the organization without an active owner; a person may not disable or
+  // reset himself; a right the issuer lacks; a login of the private staff file (not a cabinet
+  // account); a role name taken; a role changed meanwhile; a ready role is read only.
+  'USERNAME_TAKEN',
+  'LAST_OWNER',
+  'SELF',
+  'RIGHT_NOT_HELD',
+  'NOT_CABINET_ACCOUNT',
+  'ROLE_NAME_TAKEN',
+  'ROLE_STALE',
+  'SYSTEM_ROLE',
 ]);
 export type BackofficeErrorReason = z.infer<typeof BackofficeErrorReasonSchema>;
 export class BackofficeError extends Error {

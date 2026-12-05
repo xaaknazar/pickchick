@@ -3,7 +3,8 @@ import { listRestoreReviews, decideRestoreReview } from './restore-review.js';
 import { assertDeviceRevocation } from './device-access.js';
 import { z } from 'zod';
 import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import { backofficeUsersEnabled, bearerManager, branchAccess } from '@pickchick/catalog-admin';
+import { adminUsersReadable } from './admin-users.js';
 import { CommerceRepository, CommerceError, digest } from '@pickchick/commerce-core';
 import {
   BackofficeError as ErrorCode,
@@ -31,8 +32,9 @@ import {
   permissionsOf,
   requirePermission,
   resolveBackofficeRole,
+  roleBase,
   type BackofficeAnyPermission,
-  type BackofficeEffectiveRole,
+  type BackofficeRole,
 } from './roles.js';
 import { readCosting } from './costing.js';
 import { nomenclatureReady, readNomenclature } from './nomenclature.js';
@@ -188,6 +190,7 @@ export * from './guests.js';
 export * from './splash.js';
 export * from './station-plans.js';
 export * from './roles.js';
+export * from './admin-users.js';
 export * from './costing.js';
 export * from './nomenclature.js';
 export * from './menu-dishes.js';
@@ -227,8 +230,11 @@ type Actor = {
   organization_id: string;
   /** The bo_access_grants role, unchanged in every response (`role`). */
   role: 'manager' | 'analyst';
-  /** Cutover CC-5: equal to `role` unless BACKOFFICE_ROLES_ENABLED and a designation apply. */
-  effective: BackofficeEffectiveRole;
+  /**
+   * Cutover CC-5: equal to `role` unless BACKOFFICE_ROLES_ENABLED and a designation apply; a
+   * cabinet role of cloud 100 while BACKOFFICE_USERS_ENABLED is on.
+   */
+  effective: BackofficeRole;
   /** BACKOFFICE_ROLES_ENABLED and cloud074 readable. */
   designations: boolean;
 };
@@ -304,19 +310,11 @@ export class Backoffice {
     if (!this.enabled) fail('SERVICE_UNAVAILABLE');
     parse(z.uuid(), branch);
     if (!/^[a-f0-9]{64}$/.test(token)) fail('UNAUTHORIZED');
-    const actor = (
-      await db.query<Actor>(
-        'SELECT id,organization_id FROM catalog_managers WHERE token_hash=$1 AND revoked_at IS NULL FOR SHARE',
-        [catalogHash(token)],
-      )
-    ).rows[0];
-    if (!actor) return fail('UNAUTHORIZED');
-    const grant = (
-      await db.query<{ role: Actor['role'] }>(
-        'SELECT g.role FROM bo_access_grants g JOIN catalog_manager_branches s ON s.actor_id=g.actor_id AND s.branch_id=g.branch_id WHERE g.actor_id=$1 AND g.branch_id=$2 AND s.organization_id=$3 FOR SHARE OF g,s',
-        [actor.id, branch, actor.organization_id],
-      )
-    ).rows[0];
+    // A cabinet session and a cabinet role (cloud 100) only while BACKOFFICE_USERS_ENABLED is on.
+    const person = await bearerManager(db, token);
+    if (!person) return fail('UNAUTHORIZED');
+    const actor = { id: person.id, organization_id: person.organization_id };
+    const grant = await branchAccess(db, actor.id, actor.organization_id, branch);
     if (!grant) return fail('FORBIDDEN');
     const resolved = await resolveBackofficeRole(
       db,
@@ -324,6 +322,7 @@ export class Backoffice {
       branch,
       grant.role,
       this.options.rolesEnabled === true,
+      grant.user,
     );
     requirePermission(resolved.role, need, this.options.calculatorEnabled === true);
     return {
@@ -742,10 +741,14 @@ export class Backoffice {
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
       const p2 = await p2Capabilities(db, this.options);
+      // «Администрирование» (cloud 100): with BACKOFFICE_USERS_ENABLED the rights are listed
+      // whatever BACKOFFICE_ROLES_ENABLED says (the cabinet hides what a role may not do).
+      const users = backofficeUsersEnabled() && (await adminUsersReadable(db));
       const roles =
-        this.options.rolesEnabled === true
+        this.options.rolesEnabled === true || users
           ? {
-              effective_role: actor.effective,
+              effective_role: roleBase(actor.effective),
+              ...(typeof actor.effective === 'string' ? {} : { role_name: actor.effective.name }),
               permissions: permissionsOf(
                 actor.effective,
                 [
@@ -952,6 +955,8 @@ export class Backoffice {
           ...(registerSettings ? { register_settings: true } : {}),
           // 05.12: «Сотрудники и ПИН из кабинета» (cloud 097): GET .../ops/staff-roster?delivery=status.
           ...(staffRoster ? { staff_roster: true } : {}),
+          // «Администрирование» (cloud 100): «Пользователи» and «Роли» for admin.users only.
+          ...(users && can(actor.effective, 'admin.users') ? { admin_users: true } : {}),
         },
       };
     });

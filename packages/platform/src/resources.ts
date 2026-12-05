@@ -221,6 +221,29 @@ export class Resources implements OnApplicationShutdown {
               );
               if (!rights.rows[0]?.ok) throw new Error('Staff roster grants unavailable');
             }
+            // «Администрирование», «Пользователи и роли» (cloud100): its schema, the grants of
+            // `admin-users-owner.mjs grants on` and the service key of the cabinet server.
+            const users = process.env['BACKOFFICE_USERS_ENABLED'] ?? 'false';
+            if (!['true', 'false'].includes(users)) throw new Error('Invalid users flag');
+            if (users === 'true') {
+              if (!/^[a-f0-9]{64}$/.test(process.env['BACKOFFICE_USERS_SERVICE_KEY'] ?? ''))
+                throw new Error('BACKOFFICE_USERS_ENABLED requires BACKOFFICE_USERS_SERVICE_KEY');
+              const ledger = await this.pool.query(
+                "SELECT 1 FROM schema_migrations WHERE scope='cloud' AND version='100_cloud_backoffice_users.sql'",
+              );
+              if (ledger.rowCount !== 1) throw new Error('Cabinet users schema unavailable');
+              const rights = await this.pool.query(
+                `SELECT bool_and(has_table_privilege(current_user,t,'SELECT,INSERT')) AND
+                  has_column_privilege(current_user,'bo_cabinet_accounts','state','UPDATE') AND
+                  has_column_privilege(current_user,'bo_cabinet_sessions','revoked_at','UPDATE') AND
+                  has_column_privilege(current_user,'bo_roles','permissions','UPDATE') AND
+                  has_function_privilege(current_user,'bo_cabinet_add_manager(uuid,uuid,text,text)','EXECUTE') AND
+                  has_function_privilege(current_user,'bo_cabinet_add_branch(uuid,uuid,uuid)','EXECUTE') AND
+                  has_function_privilege(current_user,'bo_cabinet_audit(uuid,uuid,uuid,text,text,uuid,text,text,jsonb)','EXECUTE') ok
+                  FROM unnest(ARRAY['bo_roles','bo_user_roles','bo_cabinet_accounts','bo_cabinet_sessions']) t`,
+              );
+              if (!rights.rows[0]?.ok) throw new Error('Cabinet users grants unavailable');
+            }
           }
           if (this.config.testOrderFlowEnabled) {
             for (const migration of [

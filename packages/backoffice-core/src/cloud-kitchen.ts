@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabaseClient, type DatabasePool } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import { bearerManager, branchAccess, mayWrite } from '@pickchick/catalog-admin';
 import { KITCHEN_PRESENCE_SECONDS, digest } from '@pickchick/commerce-core';
 import {
   CloudKitchenError,
@@ -206,20 +206,13 @@ export class CloudKitchenBackoffice {
       throw new BackofficeError('SERVICE_UNAVAILABLE');
     parse(z.uuid(), branch);
     if (!/^[a-f0-9]{64}$/.test(token)) throw new BackofficeError('UNAUTHORIZED');
-    const actor = (
-      await db.query<{ id: string; organization_id: string }>(
-        'SELECT id,organization_id FROM catalog_managers WHERE token_hash=$1 AND revoked_at IS NULL FOR SHARE',
-        [catalogHash(token)],
-      )
-    ).rows[0];
-    if (!actor) throw new BackofficeError('UNAUTHORIZED');
-    const grant = (
-      await db.query<{ role: Actor['role'] }>(
-        'SELECT g.role FROM bo_access_grants g JOIN catalog_manager_branches s ON s.actor_id=g.actor_id AND s.branch_id=g.branch_id WHERE g.actor_id=$1 AND g.branch_id=$2 AND s.organization_id=$3 FOR SHARE OF g,s',
-        [actor.id, branch, actor.organization_id],
-      )
-    ).rows[0];
-    if (!grant || (write && grant.role !== 'manager')) throw new BackofficeError('FORBIDDEN');
+    // A cabinet session and role (cloud 100) only while BACKOFFICE_USERS_ENABLED is on.
+    const person = await bearerManager(db, token);
+    if (!person) throw new BackofficeError('UNAUTHORIZED');
+    const actor = { id: person.id, organization_id: person.organization_id };
+    const grant = await branchAccess(db, actor.id, actor.organization_id, branch);
+    if (!grant || (write && !mayWrite(grant, 'devices.write')))
+      throw new BackofficeError('FORBIDDEN');
     return { ...actor, role: grant.role } satisfies Actor;
   }
   private async run<T>(
