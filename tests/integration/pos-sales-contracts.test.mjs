@@ -217,7 +217,12 @@ test('POS request schemas extend the old ones strictly and reject what contracts
     'hall',
   );
   assert.equal(CartSchema.safeParse({ ...cart, sales_channel: 'glovo' }).success, false);
-  assert.equal(PosQuoteRequestSchema.safeParse({ ...cart, sales_channel: 'wolt' }).success, false);
+  // Wolt is the third aggregator channel (edge 034); an unknown channel is still refused.
+  assert.equal(
+    PosQuoteRequestSchema.parse({ ...cart, sales_channel: 'wolt' }).sales_channel,
+    'wolt',
+  );
+  assert.equal(PosQuoteRequestSchema.safeParse({ ...cart, sales_channel: 'bolt' }).success, false);
   const close = { expected_version: 1, counted_cash_minor: '0', reason: 'Конец смены' };
   assert.deepEqual(PosCashShiftCloseSchema.parse(close), CashShiftCloseSchema.parse(close));
   assert.equal(
@@ -506,6 +511,7 @@ test('payment method policy and Russian error texts follow contracts section 00'
     marketing: false,
     kaspi_manual: true,
     chocofood: false,
+    aggregator_wolt: false,
   });
   assert.deepEqual(
     Object.keys(POS_PAYMENT_METHOD_POLICY).filter(
@@ -523,6 +529,11 @@ test('payment method policy and Russian error texts follow contracts section 00'
   assert.equal(POS_PAYMENT_METHOD_POLICY.chocofood.confirmation, 'aggregator_attested');
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.chocofood.channels, ['hall']);
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_glovo.channels, ['glovo']);
+  // Wolt exactly like Glovo, on its own channel.
+  assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_wolt, {
+    ...POS_PAYMENT_METHOD_POLICY.aggregator_glovo,
+    channels: ['wolt'],
+  });
   assert.equal(PosErrorCodeSchema.options.length, 26);
   for (const code of PosErrorCodeSchema.options) {
     const text = posErrorTextRu(code);
