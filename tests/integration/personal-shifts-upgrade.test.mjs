@@ -401,23 +401,28 @@ test('clean point install at 035 (installer roles and grants): inspect, apply, t
       },
       { edgeMigrationDirectory: dir },
     );
-    // A clean install at 036 (the installer of this release).
-    await withSyncDatabases(async (ctx) => {
-      await install(ctx, 36);
-      const client = await ctx.edge.pool.connect();
-      try {
-        const fresh = await personalShiftsMigration(client, {
-          mode: 'inspect',
-          appRoot,
-          branchId: ctx.branch,
-          schema: ctx.edge.schema,
-        });
-        assert.equal(fresh.alreadyInstalled, true);
-        assert.deepEqual(await state(client, ctx.edge.schema), upgraded);
-      } finally {
-        client.release();
-      }
-    });
+    // A clean install at 036 (the installer of the attendance release; 037 follows with its own
+    // step).
+    const dir036 = await migrationsBefore(root, '037');
+    await withSyncDatabases(
+      async (ctx) => {
+        await install(ctx, 36);
+        const client = await ctx.edge.pool.connect();
+        try {
+          const fresh = await personalShiftsMigration(client, {
+            mode: 'inspect',
+            appRoot,
+            branchId: ctx.branch,
+            schema: ctx.edge.schema,
+          });
+          assert.equal(fresh.alreadyInstalled, true);
+          assert.deepEqual(await state(client, ctx.edge.schema), upgraded);
+        } finally {
+          client.release();
+        }
+      },
+      { edgeMigrationDirectory: dir036 },
+    );
   } finally {
     if (created) {
       const cleanup = createPool(loadConfig('edge').databaseUrl, 1);

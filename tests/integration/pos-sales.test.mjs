@@ -290,9 +290,14 @@ const SALE_TABLES = [
   'fulfillment_tasks',
   'fulfillment_outbox',
 ];
+// The event journal of edge 037 adds an 'audit' event for the order intake, sign-ins and cash
+// actions (docs/operations/backoffice-admin.md «Срез 2»); the sale counts leave those out.
+const NOT_AUDIT = "kind<>'audit'";
+const saleCount = (pool, table) =>
+  count(pool, table, table === 'pos_sale_outbox' ? NOT_AUDIT : 'true');
 const counts = async (pool) =>
   Object.fromEntries(
-    await Promise.all(SALE_TABLES.map(async (table) => [table, await count(pool, table)])),
+    await Promise.all(SALE_TABLES.map(async (table) => [table, await saleCount(pool, table)])),
   );
 /** The posSales events of an order, as the sender reads them (contracts 5.6), strictly parsed. */
 async function saleEvents(pool, orderId) {
@@ -1119,7 +1124,7 @@ test('Idempotency-Key: same body replays without spending again, another body co
     // Another key for the same quote is a second order attempt.
     await assert.rejects(sell(ctx, body), code('CONFLICT'));
     assert.equal(await count(pool, 'pos_sales'), 1);
-    assert.equal(await count(pool, 'pos_sale_outbox'), 2);
+    assert.equal(await count(pool, 'pos_sale_outbox', NOT_AUDIT), 2);
   });
 });
 
@@ -1162,7 +1167,7 @@ test('mode: off outside pos_sale; POST orders refused in pos_sale; open sales sh
         ])
       ).rows;
       assert.equal(kitchen[0].payload.executionMode, 'unpaid_service');
-      assert.equal(await count(ctx.edge.pool, 'pos_sale_outbox'), 0);
+      assert.equal(await count(ctx.edge.pool, 'pos_sale_outbox', NOT_AUDIT), 0);
     },
     { mode: 'unpaid_service' },
   );
@@ -1202,7 +1207,7 @@ test('mode: off outside pos_sale; POST orders refused in pos_sale; open sales sh
       }),
       code('KITCHEN_UNAVAILABLE'),
     );
-    for (const table of SALE_TABLES) assert.equal(await count(pool, table), 0, table);
+    for (const table of SALE_TABLES) assert.equal(await saleCount(pool, table), 0, table);
   });
 });
 
@@ -1246,7 +1251,7 @@ test('method disabled: refused before an approval is asked; config shows methods
       ),
       code('METHOD_DISABLED'),
     );
-    for (const table of SALE_TABLES) assert.equal(await count(pool, table), 0, table);
+    for (const table of SALE_TABLES) assert.equal(await saleCount(pool, table), 0, table);
     // The operator's fiscal policy decides the receipt (kaspi_terminal now needs none).
     const terminal = await sell(
       ctx,
@@ -1297,7 +1302,9 @@ test('two cash desks sell in parallel: each on its own shift, distinct numbers, 
     );
     assert.equal(new Set(results.map((r) => r.sale.display_number)).size, desks.length);
     const sequences = (
-      await pool.query('SELECT sequence,kind FROM pos_sale_outbox ORDER BY sequence')
+      await pool.query(
+        `SELECT sequence,kind FROM pos_sale_outbox WHERE ${NOT_AUDIT} ORDER BY sequence`,
+      )
     ).rows;
     assert.equal(sequences.length, desks.length * 2);
     // Each sale's events are adjacent (sale then receipt): the branch lock serializes sales.
@@ -1792,7 +1799,11 @@ test('a restricted runtime LOGIN with the 5.9 grants sells; any failure leaves n
           await count(
             ctx.edge.pool,
             table,
-            table === 'outbox_events' ? "event_type='order.created'" : 'true',
+            table === 'outbox_events'
+              ? "event_type='order.created'"
+              : table === 'pos_sale_outbox'
+                ? NOT_AUDIT
+                : 'true',
           ),
           0,
           table,
@@ -3039,7 +3050,7 @@ test('sales shift money: opened in pos_sale, expected with sales, change and ref
       counted_cash_minor: '483100',
       terminal_reported_minor: '199500',
     };
-    const before = await count(pool, 'pos_sale_outbox');
+    const before = await count(pool, 'pos_sale_outbox', NOT_AUDIT);
     await assert.rejects(close(shiftId, closing), code('FISCAL_PENDING'));
     const wrong = await grantApproval(ctx, 'shift_close_pending_fiscal', {
       shift_id: shiftId,
@@ -3051,7 +3062,7 @@ test('sales shift money: opened in pos_sale, expected with sales, change and ref
     );
     assert.equal((await readCashShift(pool, ctx.branch, manager, shiftId)).state, 'open');
     assert.equal(await count(pool, 'pos_shift_reports', 'shift_id=$1', [shiftId]), 0);
-    assert.equal(await count(pool, 'pos_sale_outbox'), before);
+    assert.equal(await count(pool, 'pos_sale_outbox', NOT_AUDIT), before);
     // The manager types the PIN in their own session on this desk.
     const approval = await approve(
       ctx,

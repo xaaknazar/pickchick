@@ -210,6 +210,8 @@ const CUTOVER_EDGE = {
   // Attendance from the cash desk (backoffice-staff.md «Сделано на точке (036)»), only after 035.
   '036_edge_personal_shifts.sql':
     'a7e18d93be0bbce5ed99c62a096a0b641dce49b1c021f0ae03c2d86d808b06fb',
+  // Event journal (backoffice-admin.md «Сделано (101/037)»), only after 036.
+  '037_edge_event_journal.sql': '40ad0cfd0c9a6a0fb4760fe08e0c80515277d9b47a971a1cfcec490e618c0965',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {

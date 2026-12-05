@@ -130,6 +130,11 @@ ADMIN_FILES = (
     # to it and imports the grant module (edge-runtime-grants.mjs composes it after 036).
     'infra/windows/personal-shifts-grants.mjs',
     'infra/windows/personal-shifts-upgrade-db.mjs',
+    # Event journal (edge 037, owner 05.12.2026): the guarded edge 036 -> 037 step for a running
+    # point (update-runtime-head-037.ps1 follows); it reads the reviewed ledger next to it and
+    # imports the module that lists the runtime rights the 037 trigger uses (037 grants nothing).
+    'infra/windows/event-journal-grants.mjs',
+    'infra/windows/event-journal-upgrade-db.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.

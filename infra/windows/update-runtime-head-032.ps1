@@ -210,8 +210,8 @@ function Assert-HeadToolPins {
 }
 
 $script:headPins=@{
- 'native-edge-backup-ledger.json'='a33335476e71c6b190e5e3dffabf56b4bb8044860d2e8d2885eccbe87cf74fef'
- 'install-edge-backup.ps1'='c3a99ca35c67654af5a5967116cd45f4dab1b5e427017b6a13f9c7a9330a240d'
+ 'native-edge-backup-ledger.json'='cd56f2b7116eff79a826ea33ed7162d8a0216e3ac2fe4f8e0ee887f52900eb82'
+ 'install-edge-backup.ps1'='d4bf39dee5e1496995d9be4f64bb3a5ce1e978cf66c9988132d057f2c51bdb4b'
 }
 $script:writers=@('PickChickPosSync','PickChickFulfillmentWorker','PickChickMenuSyncWorker','PickChickDeviceAccessWorker','PickChickKitchenLink','PickChickEdge')
 $script:startOrder=@('PickChickEdge','PickChickKitchenLink','PickChickDeviceAccessWorker','PickChickMenuSyncWorker','PickChickFulfillmentWorker','PickChickPosSync')

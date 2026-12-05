@@ -106,8 +106,10 @@ export const SERVICE_BACKUP_SCHEMAS = Object.freeze({
   // Attendance from the cash desk (owner 05.12.2026): the guarded 035 -> 036 upgrade follows a
   // schema035 copy.
   schema036: 36,
+  // Event journal (owner 05.12.2026): the guarded 036 -> 037 upgrade follows a schema036 copy.
+  schema037: 37,
 });
-const PINNED_LEDGER_LENGTH = 36;
+const PINNED_LEDGER_LENGTH = 37;
 
 /** The exact expected ledger for a mode, after validating the shape of the pinned file. */
 export function expectedServiceLedger(pinned, ledgerMode = 'schema014') {

@@ -18,6 +18,7 @@ import {
   WOLT_SCHEMA_ROW,
   STAFF_ROSTER_SCHEMA_ROW,
   PERSONAL_SHIFTS_SCHEMA_ROW,
+  EVENT_JOURNAL_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -33,8 +34,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 37, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema036 required/);
+  for (const length of [15, 38, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema037 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -430,4 +431,29 @@ test('036 is accepted only as the reviewed personal shifts file: two tables, two
     assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
   // The same plan as 028: no helper is added or replaced.
   assert.deepEqual(functionGrantPlan(36), functionGrantPlan(28));
+});
+
+test('037 is accepted only as the reviewed event journal file: one invoker trigger function, its trigger and a wider kind CHECK, no owner-rights function, no helper replaced', async () => {
+  assert.deepEqual(Object.keys(EVENT_JOURNAL_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(EVENT_JOURNAL_SCHEMA_ROW.version, '037_edge_event_journal.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('037_')),
+    [EVENT_JOURNAL_SCHEMA_ROW.version],
+  );
+  const text = await migration(EVENT_JOURNAL_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), EVENT_JOURNAL_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 8];
+  assert.deepEqual({ scope, version, checksum }, EVENT_JOURNAL_SCHEMA_ROW);
+  assert.doesNotMatch(text, /CREATE OR REPLACE|GRANT |REVOKE |SECURITY DEFINER/);
+  assert.deepEqual(
+    [...text.matchAll(/^CREATE FUNCTION (\w+)\(/gm)].map(([, f]) => f),
+    ['enqueue_local_audit_event'],
+  );
+  for (const fn of [...REPORT_FUNCTIONS, ...SALES_FUNCTIONS, ...OWNER_FUNCTIONS])
+    assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
+  // The same plan as 028: no helper is added or replaced.
+  assert.deepEqual(functionGrantPlan(37), functionGrantPlan(28));
 });

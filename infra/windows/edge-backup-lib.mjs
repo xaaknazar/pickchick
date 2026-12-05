@@ -28,7 +28,7 @@ import { dirname, join, win32 } from 'node:path';
  *
  * One run: exclusive run lock, the shared native maintenance lease, the destination must be
  * reachable, a REPEATABLE READ snapshot as the dedicated read-only backup role (cluster identity,
- * reviewed migration ledger 020-036, the one configured branch, row counts), pg_dump of exactly
+ * reviewed migration ledger 020-037, the one configured branch, row counts), pg_dump of exactly
  * that snapshot into the protected local staging folder, `pg_restore --list` must contain the
  * data of every table, then AES-256-GCM encryption straight into a temporary file at the
  * destination, fsync, rename, a full read-back that authenticates and re-hashes every byte, and
@@ -76,6 +76,9 @@ export const EDGE_BACKUP_SCHEMAS = Object.freeze({
   // Attendance from the cash desk (owner 05.12.2026): personal shifts and attendance marks, two
   // invoker trigger guards and a wider posSales kind CHECK. Reviewed by the exact 036 bytes.
   schema036: 36,
+  // Event journal (owner 05.12.2026): one invoker trigger function on local_audit, its trigger and
+  // a wider posSales kind CHECK; no table. Reviewed by the exact 037 bytes.
+  schema037: 37,
 });
 export const EDGE_BACKUP_ERRORS = Object.freeze([
   'CONFIG_INVALID',
@@ -161,7 +164,7 @@ function reviewedLedger(pinned) {
 /**
  * The reviewed schema name of a live migration ledger: it must equal, row for row (file name,
  * SHA-256, scope), the pinned ledger prefix of one reviewed schema. Anything else is refused, so
- * a later migration (037+) stops the backup until it is reviewed here.
+ * a later migration (038+) stops the backup until it is reviewed here.
  */
 export function verifiedSchema(ledger, pinned) {
   const reviewed = reviewedLedger(pinned);
