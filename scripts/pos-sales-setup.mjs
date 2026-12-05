@@ -279,6 +279,8 @@ async function readState(client, branchId, lock = false) {
             items: items.length,
             yandex_eda_prices: priced('yandex_eda'),
             glovo_prices: priced('glovo'),
+            // Wolt (edge 034): only where the point has the method row.
+            ...(methods.has('aggregator_wolt') ? { wolt_prices: priced('wolt') } : {}),
           }
         : null,
       cash_desks: desks.map((desk) => ({
@@ -360,6 +362,8 @@ export async function enablePosSales(pool, branchId, { methods, reason }) {
       );
     for (const code of POS_METHODS) {
       const row = state.methods.get(code);
+      // aggregator_wolt has a row only from edge 034: before it, it is refused only when asked for.
+      if (!row && code === 'aggregator_wolt' && !methods.includes(code)) continue;
       if (!row) throw new PosSalesSetupError('NOT_INSTALLED');
       const change = await setMethod(
         client,

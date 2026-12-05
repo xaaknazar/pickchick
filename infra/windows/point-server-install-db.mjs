@@ -36,14 +36,14 @@ export const SERVICE_ROLES = Object.freeze({
   menuSync: 'pickchick_menu_sync',
 });
 export const BACKUP_ROLE = 'pickchick_edge_backup';
-export const HEAD_MIGRATIONS = 33;
+export const HEAD_MIGRATIONS = 34;
 /**
  * Schemas an installation may be built at: head, 030 as the installer before 031 left it (the
- * test monoblock of 04.12.2026), 031 as the installer before 032 left it and 032 as the installer
- * before 033 left it; the guarded 030 -> 031, 031 -> 032 and 032 -> 033 steps are proven against
- * those.
+ * test monoblock of 04.12.2026), 031 as the installer before 032 left it, 032 as the installer
+ * before 033 left it and 033 as the installer before 034 left it; the guarded 030 -> 031,
+ * 031 -> 032, 032 -> 033 and 033 -> 034 steps are proven against those.
  */
-export const INSTALL_HEADS = Object.freeze([30, 31, 32, HEAD_MIGRATIONS]);
+export const INSTALL_HEADS = Object.freeze([30, 31, 32, 33, HEAD_MIGRATIONS]);
 const installHead = (head) => {
   if (!INSTALL_HEADS.includes(head)) throw new Error('Unsupported installation schema');
   return head;

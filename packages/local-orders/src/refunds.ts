@@ -43,6 +43,7 @@ export const MAX_POS_REFUNDS_PER_SALE = 100;
 const NOT_REFUNDABLE: ReadonlySet<PosPaymentMethod> = new Set([
   'aggregator_yandex_eda',
   'aggregator_glovo',
+  'aggregator_wolt',
   'chocofood',
   'staff_meal',
   'marketing',

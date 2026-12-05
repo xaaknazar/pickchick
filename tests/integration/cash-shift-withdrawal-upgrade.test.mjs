@@ -410,24 +410,29 @@ test('clean point install at 032 (installer roles and grants): inspect, apply, t
       },
       { edgeMigrationDirectory: dir },
     );
-    await withSyncDatabases(async (ctx) => {
-      await install(ctx, 33);
-      const client = await ctx.edge.pool.connect();
-      try {
-        // A clean 033 install is already what the step leaves: a verified no-op.
-        const fresh = await cashShiftWithdrawalMigration(client, {
-          mode: 'inspect',
-          appRoot,
-          branchId: ctx.branch,
-          schema: ctx.edge.schema,
-          databaseDefaultsRevoked: false,
-        });
-        assert.equal(fresh.alreadyInstalled, true);
-        assert.deepEqual(await relationRows(client, ctx.edge.schema), applied032);
-      } finally {
-        client.release();
-      }
-    });
+    // A clean install at 033 (the installer before 034); head moved on to 034 (Wolt).
+    const dir033 = await migrationsBefore(root, '034');
+    await withSyncDatabases(
+      async (ctx) => {
+        await install(ctx, 33);
+        const client = await ctx.edge.pool.connect();
+        try {
+          // A clean 033 install is already what the step leaves: a verified no-op.
+          const fresh = await cashShiftWithdrawalMigration(client, {
+            mode: 'inspect',
+            appRoot,
+            branchId: ctx.branch,
+            schema: ctx.edge.schema,
+            databaseDefaultsRevoked: false,
+          });
+          assert.equal(fresh.alreadyInstalled, true);
+          assert.deepEqual(await relationRows(client, ctx.edge.schema), applied032);
+        } finally {
+          client.release();
+        }
+      },
+      { edgeMigrationDirectory: dir033 },
+    );
   } finally {
     if (created) {
       const cleanup = createPool(loadConfig('edge').databaseUrl, 1);

@@ -34,7 +34,7 @@ const code = (expected) => (error) => error instanceof EdgeBackupError && error.
 const rows = (count) =>
   pinned.slice(0, count).map(({ version, checksum, scope }) => ({ version, checksum, scope }));
 
-test('only the reviewed edge schemas 020-033 are backed up; anything else is refused', () => {
+test('only the reviewed edge schemas 020-034 are backed up; anything else is refused', () => {
   assert.deepEqual(EDGE_BACKUP_SCHEMAS, {
     schema020: 20,
     schema021: 21,
@@ -50,6 +50,7 @@ test('only the reviewed edge schemas 020-033 are backed up; anything else is ref
     schema031: 31,
     schema032: 32,
     schema033: 33,
+    schema034: 34,
   });
   for (const [name, length] of Object.entries(EDGE_BACKUP_SCHEMAS))
     assert.equal(verifiedSchema(rows(length), pinned), name);
@@ -719,6 +720,21 @@ test('schema033 (cash shift final withdrawal) is reviewed by the exact bytes of 
   assert.equal(verifiedSchema(rows(32), pinned), 'schema032');
   assert.throws(
     () => verifiedSchema(rows(32).concat([{ ...pinned[32], checksum: 'e'.repeat(64) }]), pinned),
+    code('UNREVIEWED_SCHEMA'),
+  );
+});
+
+test('schema034 (Wolt) is reviewed by the exact bytes of the edge 034 migration', async () => {
+  const name = '034_edge_wolt_channel.sql';
+  const bytes = await readFile(new URL('../../db/edge/migrations/' + name, import.meta.url));
+  const checksum = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(checksum, '76c88c2aeba155e67d8538dcea9ae3cbb101e8722655be442d43f07d9ce2c01d');
+  assert.deepEqual(pinned[33], { version: name, checksum, scope: 'edge' });
+  assert.equal(verifiedSchema(rows(34), pinned), 'schema034');
+  // A point still on 033 before the 034 step is backed up by the same tool.
+  assert.equal(verifiedSchema(rows(33), pinned), 'schema033');
+  assert.throws(
+    () => verifiedSchema(rows(33).concat([{ ...pinned[33], checksum: 'e'.repeat(64) }]), pinned),
     code('UNREVIEWED_SCHEMA'),
   );
 });

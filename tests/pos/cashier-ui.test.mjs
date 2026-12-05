@@ -1807,6 +1807,111 @@ test('aggregator: channel price from the quote, takeaway forced, number required
   assert.equal(model.state.saleDraft.channel, 'hall', 'the next order starts in the hall');
 });
 
+// Wolt (edge 034): the third aggregator, offered only when pos/config lists it.
+const woltConfig = (enabled = true) => {
+  const config = posConfigFor();
+  config.methods.push({
+    code: 'aggregator_wolt',
+    enabled,
+    requires_approval: false,
+    allow_in_mix: false,
+    fiscal_policy: 'not_required',
+  });
+  config.channels.push({ code: 'wolt', enabled });
+  return config;
+};
+
+test('Wolt: offered only when pos/config lists it on, its number required, paid by Wolt', async () => {
+  // An edge before 034 (eight methods, three channels) and a 034 edge with Wolt off: no Wolt.
+  for (const config of [posConfigFor(), woltConfig(false)]) {
+    const edge = saleEdge({ config });
+    const model = await saleCashier(edge);
+    const { view } = screens(model);
+    assert.deepEqual(
+      view.templateValues(legacyValues).saleChannels.map((c) => c.label),
+      ['ЗАЛ', 'ЯНДЕКС ЕДА', 'GLOVO'],
+    );
+    model.quantity(edge.item.variant_id, 1);
+    model.setChannel('wolt');
+    assert.equal(model.state.error.message, 'METHOD_DISABLED');
+    assert.equal(model.state.saleDraft.channel, 'hall');
+  }
+  const edge = saleEdge({ config: woltConfig() });
+  const model = await saleCashier(edge);
+  const { view } = screens(model);
+  let order = view.templateValues(legacyValues);
+  assert.deepEqual(
+    order.saleChannels.map((c) => c.label),
+    ['ЗАЛ', 'ЯНДЕКС ЕДА', 'GLOVO', 'WOLT'],
+  );
+  model.quantity(edge.item.variant_id, 1);
+  await order.saleChannels[3].pick();
+  assert.equal(model.state.saleDraft.channel, 'wolt');
+  assert.equal(model.state.draft.service_mode, 'takeaway', 'Wolt orders are takeaway');
+  order = view.orderValues(legacyValues);
+  assert.equal(order.saleRefShown, true);
+  assert.equal(order.saleRefTitle, 'Номер заказа Wolt*');
+  assert.equal(order.payBtnLabel, 'Введите номер заказа агрегатора');
+  await model.calculate();
+  const request = edge.calls.findLast((c) => c.path === 'checkout/quotes');
+  assert.equal(request.body.sales_channel, 'wolt');
+  assert.equal(model.state.quote.total_minor, '750000', 'the Wolt price, not the hall price');
+  model.confirmReview();
+  await model.sell({ method: 'aggregator' });
+  assert.equal(model.state.error.message, 'EXTERNAL_REF_REQUIRED');
+  model.setExternalOrderRef(' wo-77 ');
+  model.confirmReview();
+  view.setState({ screen: 'pay', method: 'aggregator' });
+  const values = view.values();
+  assert.deepEqual(
+    values.saleTiles.map((t) => [t.label, t.icon]),
+    [['ОПЛАЧЕНО АГРЕГАТОРОМ', 'W']],
+  );
+  assert.equal(values.saleReviewType, 'ДОСТАВКА · WOLT №WO-77');
+  assert.equal(
+    values.saleAggregatorNote,
+    'Заказ оплачен в Wolt №WO-77 - деньги придут от агрегатора.',
+  );
+  assert.equal(values.salePayLabel, 'Провести заказ Wolt');
+  await model.sell({ method: 'aggregator' });
+  assert.equal(model.state.error, null, String(model.state.error));
+  assert.deepEqual(posted(edge)[0], {
+    quote_id: model.state.order.quote_id,
+    service_mode_confirmed: true,
+    order_repeated: true,
+    external_order_ref: 'WO-77',
+    tenders: [{ method: 'aggregator_wolt', amount_minor: '750000' }],
+  });
+  assert.equal(pickupText(model.state.sale), 'Выдача доставки · Wolt №WO-77');
+  assert.equal(model.state.sale.tenders[0].confirmation, 'aggregator_attested');
+  // X shows the Wolt payment and channel; the paper report names it «Wolt» and prints.
+  model.newDraft();
+  await model.xReport();
+  const x = model.state.shiftReport;
+  assert.deepEqual(
+    x.methods.map((m) => [m.method, m.sales_minor, m.count]),
+    [['aggregator_wolt', '750000', 1]],
+  );
+  assert.deepEqual(
+    x.channels.map((c) => [c.sales_channel, c.total_minor]),
+    [['wolt', '750000']],
+  );
+  const ticket = reportTicket(x, 'Касса');
+  assert.equal(ticket.tenders[0].label, 'Wolt');
+  assert.doesNotThrow(() => parseTicket(JSON.parse(JSON.stringify(ticket))));
+  assert.equal(
+    saleErrorMessage(new ApiError('CHANNEL_PRICE_UNAVAILABLE', 409), { channel: 'wolt' }),
+    'Нет в меню Wolt',
+  );
+  for (const text of [
+    values.saleReviewType,
+    values.saleAggregatorNote,
+    values.salePayLabel,
+    order.saleRefTitle,
+  ])
+    assert.doesNotMatch(text, /[\u2013\u2014]|тест/i, text);
+});
+
 test('aggregator quote must echo its channel; missing channel price shows the channel menu', async () => {
   const edge = saleEdge();
   const model = await saleCashier(edge);
@@ -5560,8 +5665,14 @@ test('GET pos/branch-orders is checked field by field', () => {
   assert.equal(parsed.orders[0].channel, 'mobile');
   assert.equal(parsed.orders[0].lines[0].title, 'Комбо');
   assert.throws(() => parseBranchOrders(ok, '2026-11-02', '2026-11-23'), /INVALID_RESPONSE/);
+  // Wolt (edge 034) is a delivery channel of the branch like Glovo.
+  assert.equal(
+    parseBranchOrders({ ...ok, orders: [branchOrder({ channel: 'wolt' })] }, ok.from, ok.to)
+      .orders[0].channel,
+    'wolt',
+  );
   for (const bad of [
-    { channel: 'wolt' },
+    { channel: 'chocofood' },
     { total_minor: '-1' },
     { total_minor: 12 },
     { created_at: 'вчера' },

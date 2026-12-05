@@ -729,6 +729,23 @@ test('breading view, incident banner, plural and the phone guard of the refusal 
     Date.now(),
   );
   assert.match(banner, /Менеджер вызван<\/strong> · №27 · 3 мин · Курьер отказался забирать/);
+  assert.match(
+    incidentBanner(
+      [
+        {
+          incidentId: id(),
+          provider: 'wolt',
+          claimedNumber: 'W-12',
+          kind: 'number_mismatch',
+          description: 'Номер не совпал',
+          recordedAt: new Date(Date.now() - 60000).toISOString(),
+          displayNumber: '28',
+        },
+      ],
+      Date.now(),
+    ),
+    /Менеджер вызван<\/strong> · W-12 · 1 мин · Номер не совпал/,
+  );
   assert.equal(incidentBanner([], Date.now()), '');
   assert.deepEqual(
     [1, 2, 5, 11, 21, 104].map((n) => plural(n, ['заказ', 'заказа', 'заказов'])),
@@ -822,6 +839,23 @@ test('order source: Касса, Киоск or Приложение on every work
   for (const html of [table2, issue])
     assert.match(html, /ДОСТАВКА · Glovo <span class="nowrap">G-456<\/span>/);
   assert.match(counter, /class="courier-provider">Glovo</);
+  // Wolt (edge 034): the third aggregator, named «Wolt» on the chip and at counter 3.
+  const wolt = { ...f.deliveryOrder, delivery: { provider: 'wolt', externalNumber: 'W-77' } };
+  assert.match(
+    view('issue', stationIds.issue, [
+      {
+        ...wolt,
+        state: 'in_production',
+        createdAt: now,
+        tasks: [kdsTask(stationIds.issue, 'issue')],
+      },
+    ]),
+    /ДОСТАВКА · Wolt <span class="nowrap">W-77<\/span>/,
+  );
+  assert.match(
+    view('delivery_handover', stationIds.counter, [wolt]),
+    /class="courier-provider">Wolt</,
+  );
   for (const html of [table2, issue, counter]) {
     assert.ok(!html.includes('class="channel"'), 'no second source label on a delivery ticket');
     assert.ok(!html.includes('Касса'));

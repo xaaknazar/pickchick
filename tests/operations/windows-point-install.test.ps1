@@ -45,7 +45,7 @@ $short = $SourceCommit.Substring(0, 7)
 try {
     $output = & $installer @arguments
     $result = $output | Select-Object -Last 1 | ConvertFrom-Json
-    if ($result.event -ne 'point_core_installed' -or $result.schema -ne 33 -or $result.sourceCommit -ne $SourceCommit) { throw "Installer result differs: $output" }
+    if ($result.event -ne 'point_core_installed' -or $result.schema -ne 34 -or $result.sourceCommit -ne $SourceCommit) { throw "Installer result differs: $output" }
     Write-Host "installed: $output"
 
     # Services, accounts and loopback listeners.
@@ -74,7 +74,7 @@ try {
     $stage = Get-Content -LiteralPath (Join-Path $tools 'foundation-stage1.json') -Raw | ConvertFrom-Json
     if ($stage.sourceCommit -ne '0186902b30b995ba49ab69346a2bcc1088bb3fa6' -or -not $stage.nodeVersionVerified -or $stage.winSwSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Stage record differs.' }
     $done = Get-Content -LiteralPath (Join-Path $data "EdgeTools\point-install-$short\completed.json") -Raw | ConvertFrom-Json
-    if ($done.schema -ne 33 -or $done.sourceCommit -ne $SourceCommit -or $done.systemIdentifier -ne $state.systemIdentifier) { throw 'Install record differs.' }
+    if ($done.schema -ne 34 -or $done.sourceCommit -ne $SourceCommit -or $done.systemIdentifier -ne $state.systemIdentifier) { throw 'Install record differs.' }
 
     # Private files: protected and never printed.
     foreach ($file in @('foundation-credentials.json', 'service-credentials.json', 'edge-owner.env')) {
@@ -103,7 +103,7 @@ console.log(JSON.stringify({ledger,rows:catalog.length,roles:catalog.filter(r=>r
     try { $OutputEncoding = [Text.UTF8Encoding]::new($false); $read = $probe | & $node ('--env-file=' + (Join-Path $private 'edge-owner.env')) '-' $tools } finally { $OutputEncoding = $saved }
     if ($LASTEXITCODE -ne 0) { throw 'Database probe failed.' }
     $db = $read | ConvertFrom-Json
-    if ($db.ledger -ne 33 -or $db.roles -ne 8) { throw "Database differs: $read" }
+    if ($db.ledger -ne 34 -or $db.roles -ne 8) { throw "Database differs: $read" }
     Write-Host "database: $read"
 
     # A second run on the installed computer is refused before any change.

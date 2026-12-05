@@ -13,6 +13,8 @@ const METHODS = [
   'chocofood',
   'staff_meal',
   'marketing',
+  // Wolt (edge 034).
+  'aggregator_wolt',
 ];
 export const TICKET_KINDS = ['order', 'x_report', 'z_report', 'refund', 'fiscal'];
 const MONEY = /^(0|[1-9][0-9]{0,17})$/;

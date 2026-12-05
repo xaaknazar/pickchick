@@ -99,8 +99,10 @@ export const SERVICE_BACKUP_SCHEMAS = Object.freeze({
   schema032: 32,
   // «Итоговое изъятие» (owner 04.12.2026): the guarded 032 -> 033 upgrade follows a schema032 copy.
   schema033: 33,
+  // Wolt (owner 05.12.2026): the guarded 033 -> 034 upgrade follows a schema033 copy.
+  schema034: 34,
 });
-const PINNED_LEDGER_LENGTH = 33;
+const PINNED_LEDGER_LENGTH = 34;
 
 /** The exact expected ledger for a mode, after validating the shape of the pinned file. */
 export function expectedServiceLedger(pinned, ledgerMode = 'schema014') {

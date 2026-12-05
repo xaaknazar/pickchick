@@ -46,6 +46,126 @@ Wolt - третий агрегатор, во всём как Glovo и Яндек
 Яндекса и Wolt), FreedomSR, KaspiSmartPos и типы «без выручки» кроме питания персонала и
 маркетинга (отдельный шаг «Справочников кассы»).
 
+## Точка 034 и касса
+
+Wolt на точке - как Glovo. Облако выпускается первым, точки переходят по одной, поэтому точка
+без 034 и касса без Wolt работают как раньше.
+
+- **Миграция 034** (`034_edge_wolt_channel.sql`, SHA-256 `76c88c2a…`). CHECK с Glovo в
+  026/027/028 пересозданы под теми же именами и с Wolt: канал продажи (`wolt`), способ тендера
+  продажи и возврата, подтверждение тендера (`aggregator_wolt` - `aggregator_attested`), код
+  способа в `pos_payment_methods`, предмет журнала настроек (`aggregator_wolt`), поставщик
+  передачи курьеру и инцидента курьера (`wolt`). Версия справочников кассы в
+  `register_settings_snapshots` - 1, 2 или 3 (схема 3 «Справочников кассы» с Wolt приходит из
+  облака). `pos_payment_method_seed` для новой точки заводит девять способов.
+  `pos_sale_assert_complete` заменён на месте (та же подпись, владелец и права) и отличается от
+  прежнего одной строкой: зал не платит и `aggregator_wolt`. Каждой точке добавлена строка
+  `aggregator_wolt` **выключенной**, с политикой Glovo: без подтверждения менеджера, не в смешанной
+  оплате, чек `not_required`. Новых таблиц, колонок и прав нет.
+- **`GET pos/config`**: `aggregator_wolt` и канал `wolt` в списках только там, где есть строка
+  способа (точка 034). Канал включён, пока включён его способ. Точка без 034 отвечает побайтно
+  как раньше: восемь способов, три канала. Имя способа берётся из «Справочников кассы», если там
+  его нет - «Wolt».
+- **Продажа.** Расчёт с `sales_channel: wolt` - по цене `aggregator_prices_minor.wolt` меню
+  (нет цены - `CHANNEL_PRICE_UNAVAILABLE`), только с собой. Оплата только `aggregator_wolt`,
+  номер заказа Wolt обязателен (`EXTERNAL_REF_REQUIRED`), пишется заглавными и уникален внутри
+  Wolt (`EXTERNAL_REF_DUPLICATE`; тот же номер в Glovo - другой заказ). Способ выключен или строки
+  нет (точка без 034) - `METHOD_DISABLED`, ничего не пишется. Заказ зала оплатой Wolt -
+  `INVALID_REQUEST`, и это же правило в базе. Тендер `aggregator_attested`, чек `not_required`,
+  кухня получает доставку `{provider: wolt, externalNumber}`.
+- **Отмена и возврат.** Отмена до начала готовки - как у Glovo. Возврат заказа Wolt с кассы -
+  `REFUND_NOT_SUPPORTED`: деньги возвращает Wolt в своём кабинете.
+- **X и Z** на точке 034: строка способа `aggregator_wolt` и канала `wolt` (девять способов и
+  четыре канала), на точке без 034 - как раньше.
+- **Включение.** Владелец в «Справочниках кассы» (версия схемы 3) или оператором:
+  `node scripts/pos-sales-setup.mjs enable --methods <способы>,aggregator_wolt --reason "…"`.
+  Без 034 команда с `aggregator_wolt` отказывает `NOT_INSTALLED`, без него работает как раньше.
+  `status` показывает `wolt_prices` меню, когда у точки есть строка Wolt. Цены Wolt в меню точки
+  приходят, когда воркер меню точки 034 объявляет `wolt_prices` (облачная часть).
+- **Касса.** Кнопка канала «WOLT» и плитка «ОПЛАЧЕНО АГРЕГАТОРОМ» (буква W) - только когда
+  `pos/config` отдаёт канал и включённый способ. Поле «Номер заказа Wolt*» обязательно, кнопка
+  «Провести заказ Wolt», выдача «Выдача доставки · Wolt №…». В «Заказах» фильтр «Wolt» на точке
+  с каналом. X и Z на экране и на бумаге называют способ «Wolt» (или именем из справочников).
+  Журнал кассы и печать pos-desktop принимают `aggregator_wolt` и канал `wolt`.
+- **Кухня.** Карточка доставки «ДОСТАВКА · Wolt W-…», стойка курьеров 3 называет «Wolt»,
+  в форме инцидента курьера есть «Wolt»; журнал передач и инцидентов принимает `wolt`.
+- Тесты: `tests/integration/wolt-edge.test.mjs` (выключен по умолчанию, цена и номер, продажа,
+  отмена без возврата, X, точка без 034), `wolt-upgrade.test.mjs` (033 -> 034, повтор, отказы,
+  чистая 033 + шаг = чистая 034), правила базы в `pos-sales-schema.test.mjs`, цепочка C4 до 034
+  в `windows-cutover-upgrade.test.mjs`, кухня в `packages/edge-fulfillment/tests/kds-postgres.test.mjs`
+  и `apps/kitchen/tests/kds.test.mjs`, касса в `tests/pos/cashier-ui.test.mjs`, оператор в
+  `tests/operations/test_windows_head_034_runtime_release.py`.
+
+## Действующая точка: 033 -> 034
+
+Как [032 -> 033](backoffice-cash-shifts.md#действующая-точка-032---033): все команды на сервере
+точки в PowerShell администратора (x64 Windows PowerShell 5.1) из папки `infra\windows`
+распакованного набора точного коммита кандидата. В архиве рантайма есть
+`infra/windows/wolt-upgrade-db.mjs` и `native-edge-backup-ledger.json`. Пароли, identity и токены
+в чат не попадают.
+
+Предусловие: рантайм схемы 033, поставленный `update-runtime-head-033.ps1` (каталог
+`EdgeTools\runtime-head-033-<7 знаков>` с `completed.json`, `schema` 33) или чистой установкой точки
+на схеме 033 (`EdgeTools\point-install-<7 знаков>` с `completed.json` (`schema` 33),
+`services.json` и `original-0.xml`). Для коммита `-PredecessorCommit` ровно одна из этих записей.
+`EDGE_REGISTER_SETTINGS_SYNC_MODE` воркера меню нет или ровно `auto`, как после head-033. Облако 096
+уже стоит (порядок выпуска ниже).
+
+1. **Копия первой.** Инструмент копий этого выпуска (знает 001-034):
+   `.\install-edge-backup.ps1 -Mode Install …`; свежая проверенная копия `schema033`.
+2. Отключить задачу копий, остановить службы, как в шаге 2 для 033.
+3. **Схема 034.** Тем же `node.exe`, что у службы сервера точки, с файлом окружения владельца:
+
+   ```powershell
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\wolt-upgrade-db.mjs' inspect '<toolsRoot>' '<appRoot>' <uuid точки>
+   & '<node.exe службы>' --env-file='<owner.env>' '<appRoot>\infra\windows\wolt-upgrade-db.mjs' apply '<toolsRoot>' '<appRoot>' <uuid точки>
+   ```
+
+   `inspect` ничего не меняет: `"migrations":33,"applied":false,"alreadyInstalled":false,"woltEnabled":false`.
+   `apply` - одна транзакция под блокировкой: точные байты 034 (SHA-256 `76c88c2a…`) и строка
+   журнала. Инструмент доказывает, что строки всех таблиц не изменились, кроме новых выключенных
+   строк `aggregator_wolt` (по одной на точку), права те же (и у двух заменённых функций - тот же
+   владелец и права), `pos_sale_assert_complete` отличается от 033 только `aggregator_wolt` в
+   правиле зала, у `pickchick_menu_sync` проверенный набор. Ответ `"migrations":34,"applied":true`.
+   Повтор на 034 - проверка без изменений (`"alreadyInstalled":true`, `woltEnabled` - включил ли
+   владелец Wolt). Отказы ничего не меняют: «Edge services must be stopped», «Expected unchanged
+   schema033 and only reviewed migration034» (не та схема), «Expected the reviewed migration034 and
+   its ledger» (не тот архив), «Existing restricted runtime and worker roles required», «Wolt
+   checks or functions differ from the ledger» и «Privileges changed during migration» (чужие
+   правки - разбираться), «Wolt payment method row missing; inspect», «Branch differs».
+
+4. Повторный `install-edge-backup.ps1 -Mode Install …`: копия и `health.schema = schema034`.
+5. **Рантайм.** Сначала без `-Apply` (`VERIFIED: …`), затем с `-Apply` (`READY: …`):
+
+   ```powershell
+   .\update-runtime-head-034.ps1 -SourceCommit <sha кандидата> -RuntimeArchive <архив> `
+     -RuntimeSha256 <sha256 архива> -CiProof <CI кандидата> -BranchId <uuid точки> `
+     -PredecessorCommit <sha установленного рантайма 033> -AllowSameDiskBackup
+   ```
+
+   Проверяет то же, что `head-033`, для схемы 034: ровно 34 миграции подряд, 001-033 по байтам
+   равны установленным, журнал равен первым 34 строкам закреплённого журнала (033 -
+   `23ba0b51…`, 034 - `76c88c2a…`), запись предшественника схемы 33 (`runtime-head-033-<7 знаков>`
+   или `point-install-<7 знаков>`; число 33 принимается и как Int32, и как Int64, текст «33» - нет),
+   базу ровно 001-034, XML пяти служб (каждый - результат `head-033` из его `original-<i>.xml` или
+   привязка чистой установки), режим синхронизации справочников (`auto`), остановленные службы,
+   свежую копию `schema034`. Отсутствие KitchenLink допускается, если цепочка началась с чистой
+   установки (прямо или через head-031, head-032 и head-033, как на тестовом моноблоке). Запускает
+   службы, состояние - `EdgeTools\runtime-head-034-<7 знаков>` (`completed.json`, `schema` 34).
+
+6. Запустить `PickChickKitchenLAN` и `PickChickSyncTunnel`, включить задачу копий.
+7. Проверка: `GET pos/config` кассы отдаёт `aggregator_wolt` и канал `wolt` выключенными, у
+   кассира ничего не изменилось. Владелец включает Wolt в «Справочниках кассы»; кнопка «WOLT»
+   появляется на кассе после обновления `pos/config`; продажа Wolt с номером, отмена, X со строкой
+   Wolt, карточка доставки «Wolt» на кухне.
+
+| Что                      | Как                                                                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Шаг 3 отказал            | ничего не изменено: запустить службы шага 2, включить задачу копий                                                                                |
+| Шаг 5 отказал до запуска | привязки XML прежние, службы остановлены. База уже 034, Wolt выключен, прежний рантайм строку `aggregator_wolt` не читает: запустить службы       |
+| Рантайм после запуска    | разбираться вперёд, как после head-033: обратную привязку служб оператор не делает. Пока Wolt выключен, прежний рантайм на 034 продаёт как раньше |
+| База                     | возврат к 033 - восстановление копии `schema033` шага 1 по [edge-backup.md](../../infra/windows/edge-backup.md); всё после копии теряется         |
+
 ## Порядок выпуска
 
 1. Облако 096 + кабинет (владелец: «выпускай Wolt 096»).

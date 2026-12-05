@@ -157,7 +157,7 @@ export const COURIER_INCIDENT_OPEN_MINUTES = 30;
 interface IncidentRow {
   incident_id: string;
   branch_id: string;
-  provider: 'yandex_eda' | 'glovo' | 'other';
+  provider: 'yandex_eda' | 'glovo' | 'wolt' | 'other';
   claimed_number: string | null;
   kind: 'number_mismatch' | 'not_accepted_in_app' | 'no_photo' | 'courier_refused' | 'other';
   description: string;

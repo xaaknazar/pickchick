@@ -35,7 +35,7 @@ export type TaskKds = {
   unmapped?: true;
 };
 /** Aggregator order of a ticket (snapshot.delivery); only while the KDS layout is on. */
-export type Delivery = { provider: 'yandex_eda' | 'glovo'; externalNumber: string };
+export type Delivery = { provider: 'yandex_eda' | 'glovo' | 'wolt'; externalNumber: string };
 /** GET fulfillment/layout with enabled:true; enabled:false or 404 is today's screen (null). */
 export type KdsLayout = {
   layoutVersion: number;
@@ -63,7 +63,7 @@ export const INCIDENT_KINDS = [
   'other',
 ] as const;
 export type IncidentKind = (typeof INCIDENT_KINDS)[number];
-export type IncidentProvider = 'yandex_eda' | 'glovo' | 'other';
+export type IncidentProvider = 'yandex_eda' | 'glovo' | 'wolt' | 'other';
 export type Incident = {
   incidentId: string;
   provider: IncidentProvider;
@@ -384,7 +384,7 @@ export function delivery(v: unknown): Delivery {
   const d = record(v),
     externalNumber = str(d.externalNumber, 40, 3);
   if (!/^[A-Z0-9-]{3,40}$/.test(externalNumber)) throw new Error('INVALID_RESPONSE');
-  return { provider: choice(d.provider, ['yandex_eda', 'glovo']), externalNumber };
+  return { provider: choice(d.provider, ['yandex_eda', 'glovo', 'wolt']), externalNumber };
 }
 export function taskKds(v: unknown): TaskKds {
   const k = record(v);
@@ -467,7 +467,7 @@ export function incident(v: unknown): Incident {
   const i = record(v);
   return {
     incidentId: uuid(i.incidentId),
-    provider: choice(i.provider, ['yandex_eda', 'glovo', 'other']),
+    provider: choice(i.provider, ['yandex_eda', 'glovo', 'wolt', 'other']),
     claimedNumber: i.claimedNumber === null ? null : str(i.claimedNumber, 40, 1),
     kind: choice(i.kind, INCIDENT_KINDS),
     description: str(i.description, 500, 3),

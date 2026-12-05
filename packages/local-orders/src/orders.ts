@@ -186,7 +186,8 @@ export async function createQuote(
       const settings = await runtimeRegisterSettings(client, branchId);
       const chosen = chosenDiscounts(menu, pricing, {
         choices,
-        available: settings?.schema_version === 2 ? settings.discounts : null,
+        // Schema 2 and every later schema that carries discounts (Wolt schema 3, cloud 096).
+        available: settings && 'discounts' in settings ? settings.discounts : null,
         channel: channel ?? 'hall',
         at: time,
       });
