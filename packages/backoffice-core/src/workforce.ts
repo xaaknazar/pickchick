@@ -7,6 +7,11 @@ import { BackofficeError, parse } from './model.js';
 export const WorkDate = z.iso.date().refine((v) => v >= '2024-03-01' && v <= '2099-12-31');
 export const WorkMonth = WorkDate.refine((v) => v.endsWith('-01'));
 const id = z.uuid();
+/**
+ * Source of the workforce events made from cash desk attendance marks (cloud 098, «Явки с
+ * кассы»): written by the posSales receiver without an actor, never by the import command.
+ */
+export const POS_ATTENDANCE_SOURCE = 'pos';
 const money = z.string().regex(/^(0|[1-9][0-9]{0,11})$/);
 const instant = z.iso
   .datetime({ offset: true })
@@ -170,7 +175,11 @@ export const WorkforceRequest = z.strictObject({
     }),
     z.strictObject({
       type: z.literal('import'),
-      source: z.string().regex(/^[a-z0-9_-]{1,50}$/),
+      // «Явки с кассы» (cloud 098): the source `pos` belongs to the posSales receiver only.
+      source: z
+        .string()
+        .regex(/^[a-z0-9_-]{1,50}$/)
+        .refine((v) => v !== POS_ATTENDANCE_SOURCE),
       events: z.array(WorkPunch).min(1).max(500),
     }),
     z.strictObject({ type: z.literal('generate_payroll'), month: WorkMonth }),

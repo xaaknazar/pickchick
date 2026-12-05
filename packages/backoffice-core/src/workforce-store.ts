@@ -25,6 +25,57 @@ const fail = (code: ConstructorParameters<typeof BackofficeError>[0]): never => 
 };
 type Actor = { id: string; organization_id: string; role: 'manager' | 'analyst' };
 
+/** Marks of unknown cash desk accounts listed at most (newest dropped first). */
+export const POS_UNKNOWN_MARKS_LIMIT = 500;
+export type PosUnknownMark = {
+  attendance_id: string;
+  staff_id: string;
+  direction: 'in' | 'out';
+  occurred_at: string;
+  personal_shift_id: string;
+  terminal_id: string;
+  closed_by_staff_id: string | null;
+};
+/**
+ * «Явки с кассы» (cloud 098): whether this cloud stores cash desk marks, and the marks of the
+ * month whose edge account is no employee card of the branch («неизвестный сотрудник кассы»).
+ * Those have no workforce event: the manager enters the hours of the right person by hand.
+ * Before 098, or without SELECT on its ledger, both are empty.
+ */
+async function posAttendance(
+  db: DatabaseClient,
+  branch: string,
+  window: { start: number; end: number },
+) {
+  const ready =
+    (
+      await db.query<{ ready: boolean }>(
+        `SELECT CASE WHEN to_regclass('cloud_pos_attendance') IS NULL THEN false
+           ELSE has_table_privilege('cloud_pos_attendance','SELECT') END AS ready`,
+      )
+    ).rows[0]?.ready === true;
+  if (!ready)
+    return {
+      pos_attendance: false,
+      pos_unknown_marks: [] as PosUnknownMark[],
+      pos_unknown_truncated: false,
+    };
+  const rows = (
+    await db.query<PosUnknownMark>(
+      `SELECT attendance_id,staff_id,direction,occurred_at,personal_shift_id,terminal_id,
+         closed_by_staff_id FROM cloud_pos_attendance
+       WHERE branch_id=$1 AND employee_id IS NULL AND occurred_at >= $2 AND occurred_at < $3
+       ORDER BY occurred_at,attendance_id LIMIT $4`,
+      [branch, new Date(window.start), new Date(window.end), POS_UNKNOWN_MARKS_LIMIT + 1],
+    )
+  ).rows;
+  return {
+    pos_attendance: true,
+    pos_unknown_marks: rows.slice(0, POS_UNKNOWN_MARKS_LIMIT),
+    pos_unknown_truncated: rows.length > POS_UNKNOWN_MARKS_LIMIT,
+  };
+}
+
 /** Disabled until explicitly wired, migrated, provisioned and accepted. */
 export class Workforce {
   constructor(
@@ -83,7 +134,7 @@ export class Workforce {
     const window = monthWindow(month);
     const events = (
       await db.query(
-        'SELECT id,employee_id,source,external_id,occurred_at,direction,received_at FROM bo_workforce_events WHERE branch_id=$1 AND occurred_at >= $2 AND occurred_at < $3 ORDER BY occurred_at,id LIMIT 5001',
+        'SELECT id,employee_id,source,external_id,occurred_at,direction,received_at,payload FROM bo_workforce_events WHERE branch_id=$1 AND occurred_at >= $2 AND occurred_at < $3 ORDER BY occurred_at,id LIMIT 5001',
         [branch, new Date(window.start - 86400000), new Date(window.end + 86400000)],
       )
     ).rows;
@@ -107,6 +158,7 @@ export class Workforce {
       const t = new Date(e.occurred_at).getTime();
       return t >= window.start && t < window.end && !linked.has(e.id);
     });
+    const pos = await posAttendance(db, branch, window);
     const period = (
       await db.query(
         'SELECT closed,revision,snapshot FROM bo_workforce_periods WHERE branch_id=$1 AND month=$2',
@@ -126,6 +178,7 @@ export class Workforce {
       records,
       events,
       unresolved_events: unresolved.length,
+      ...pos,
       period,
       calculation: calculateWorkforce(month, records),
       audit,
