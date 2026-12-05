@@ -4,8 +4,9 @@ import { z } from 'zod';
  * Cutover 19.11.2026 shared enums (docs/architecture/cutover-2026-11-contracts.md, section 2).
  * Owner: integration (D0). Lanes never edit this file; a change is a contract change request.
  */
-export const SalesChannelSchema = z.enum(['hall', 'yandex_eda', 'glovo']);
-export const AggregatorChannelSchema = z.enum(['yandex_eda', 'glovo']);
+// Wolt (owner 05.12, docs/operations/backoffice-wolt.md): the third aggregator, as in iiko.
+export const SalesChannelSchema = z.enum(['hall', 'yandex_eda', 'glovo', 'wolt']);
+export const AggregatorChannelSchema = z.enum(['yandex_eda', 'glovo', 'wolt']);
 export const PosServiceModeSchema = z.enum(['payment_required', 'unpaid_service', 'pos_sale']);
 export const PosPaymentMethodSchema = z.enum([
   'cash',
@@ -17,6 +18,8 @@ export const PosPaymentMethodSchema = z.enum([
   // Owner decision 05.11 (contracts section 00): full P0 methods, as in iiko without AILILLU.
   'kaspi_manual',
   'chocofood',
+  // Wolt (edge 034, cloud 096): off on a point until the owner enables it in «Справочники кассы».
+  'aggregator_wolt',
 ]);
 export const PosPaymentConfirmationSchema = z.enum([
   'drawer',
@@ -103,8 +106,12 @@ export const ExternalOrderRefSchema = z
   .regex(/^[A-Za-z0-9-]{3,40}$/);
 export const aggregatorPaymentMethod = (
   channel: z.infer<typeof AggregatorChannelSchema>,
-): 'aggregator_yandex_eda' | 'aggregator_glovo' =>
-  channel === 'yandex_eda' ? 'aggregator_yandex_eda' : 'aggregator_glovo';
+): 'aggregator_yandex_eda' | 'aggregator_glovo' | 'aggregator_wolt' =>
+  channel === 'yandex_eda'
+    ? 'aggregator_yandex_eda'
+    : channel === 'glovo'
+      ? 'aggregator_glovo'
+      : 'aggregator_wolt';
 
 export type SalesChannel = z.infer<typeof SalesChannelSchema>;
 export type AggregatorChannel = z.infer<typeof AggregatorChannelSchema>;

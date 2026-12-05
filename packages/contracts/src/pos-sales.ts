@@ -115,6 +115,13 @@ export const POS_PAYMENT_METHOD_POLICY: Readonly<
     confirmation: 'aggregator_attested',
     channels: ['glovo'],
   },
+  aggregator_wolt: {
+    requires_approval: false,
+    allow_in_mix: false,
+    fiscal_policy: 'not_required',
+    confirmation: 'aggregator_attested',
+    channels: ['wolt'],
+  },
   staff_meal: {
     requires_approval: true,
     allow_in_mix: false,
@@ -452,6 +459,7 @@ const POS_ERROR_TEXTS_RU: Readonly<Record<PosErrorCode, string>> = Object.freeze
 const POS_CHANNEL_PRICE_TEXTS_RU: Readonly<Record<AggregatorChannel, string>> = Object.freeze({
   yandex_eda: 'Нет в меню Яндекс Еды',
   glovo: 'Нет в меню Glovo',
+  wolt: 'Нет в меню Wolt',
 });
 /**
  * Russian text of a POS error (contracts 5.1 and section 00). `subject`: the aggregator channel of
