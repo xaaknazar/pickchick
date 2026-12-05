@@ -108,7 +108,13 @@ export const MenuItemKindSchema = z.enum(['item', 'combo', 'set']);
  * advertise the aggregator_prices menu feature; installed edges parse strictly and never get it.
  */
 export const MenuAggregatorPricesSchema = z
-  .strictObject({ yandex_eda: MoneyMinorSchema.optional(), glovo: MoneyMinorSchema.optional() })
+  .strictObject({
+    yandex_eda: MoneyMinorSchema.optional(),
+    glovo: MoneyMinorSchema.optional(),
+    // Wolt (docs/operations/backoffice-wolt.md): sent only to edges with the wolt_prices feature;
+    // an edge without it parses this object strictly and must never see the key.
+    wolt: MoneyMinorSchema.optional(),
+  })
   .refine((prices) => Object.keys(prices).length > 0, 'Empty aggregator prices');
 
 export const MenuItemSchema = z
@@ -367,8 +373,10 @@ export const EdgeMenuStateQuerySchema = z.strictObject({
  * ignore unknown query keys and installed edges never send it; a cloud ignores values it does
  * not know. combo_stops: the edge applies combo_component_variant_ids / linked_variant_id.
  * aggregator_prices: the edge prices aggregator channels from aggregator_prices_minor.
+ * wolt_prices (edge 034): the edge also takes aggregator_prices_minor.wolt; without it the cloud
+ * drops that key (and an item whose only aggregator price is Wolt loses aggregator_prices_minor).
  */
-export const EdgeMenuFeatureSchema = z.enum(['combo_stops', 'aggregator_prices']);
+export const EdgeMenuFeatureSchema = z.enum(['combo_stops', 'aggregator_prices', 'wolt_prices']);
 export const EDGE_MENU_FEATURES_QUERY_KEY = 'menu_features';
 export type EdgeMenuFeature = z.infer<typeof EdgeMenuFeatureSchema>;
 export const AckReceiptSchema = z.strictObject({

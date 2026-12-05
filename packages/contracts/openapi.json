@@ -760,7 +760,8 @@
                     "enum": [
                       "hall",
                       "yandex_eda",
-                      "glovo"
+                      "glovo",
+                      "wolt"
                     ]
                   },
                   "discounts": {
@@ -1966,7 +1967,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "enabled": {
@@ -2007,7 +2009,8 @@
                             "enum": [
                               "hall",
                               "yandex_eda",
-                              "glovo"
+                              "glovo",
+                              "wolt"
                             ]
                           },
                           "enabled": {
@@ -2073,7 +2076,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "additionalProperties": {
@@ -2089,7 +2093,8 @@
                                 "staff_meal",
                                 "marketing",
                                 "kaspi_manual",
-                                "chocofood"
+                                "chocofood",
+                                "aggregator_wolt"
                               ]
                             },
                             "payment_order": {
@@ -2104,7 +2109,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               }
                             },
@@ -2246,7 +2252,8 @@
                                       "enum": [
                                         "hall",
                                         "yandex_eda",
-                                        "glovo"
+                                        "glovo",
+                                        "wolt"
                                       ]
                                     }
                                   },
@@ -2501,7 +2508,8 @@
                             "staff_meal",
                             "marketing",
                             "kaspi_manual",
-                            "chocofood"
+                            "chocofood",
+                            "aggregator_wolt"
                           ]
                         },
                         "amount_minor": {
@@ -2728,7 +2736,8 @@
                               "type": "string",
                               "enum": [
                                 "yandex_eda",
-                                "glovo"
+                                "glovo",
+                                "wolt"
                               ]
                             },
                             "quote_id": {
@@ -3059,7 +3068,8 @@
                           "enum": [
                             "hall",
                             "yandex_eda",
-                            "glovo"
+                            "glovo",
+                            "wolt"
                           ]
                         },
                         "external_order_ref": {
@@ -3136,7 +3146,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -4150,7 +4161,8 @@
                       "enum": [
                         "hall",
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "external_order_ref": {
@@ -4227,7 +4239,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "amount_minor": {
@@ -5014,7 +5027,8 @@
                               "type": "string",
                               "enum": [
                                 "yandex_eda",
-                                "glovo"
+                                "glovo",
+                                "wolt"
                               ]
                             },
                             "quote_id": {
@@ -5345,7 +5359,8 @@
                           "enum": [
                             "hall",
                             "yandex_eda",
-                            "glovo"
+                            "glovo",
+                            "wolt"
                           ]
                         },
                         "external_order_ref": {
@@ -5422,7 +5437,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -5853,7 +5869,8 @@
                       "enum": [
                         "hall",
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "external_order_ref": {
@@ -5930,7 +5947,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "amount_minor": {
@@ -6292,7 +6310,8 @@
                                 "staff_meal",
                                 "marketing",
                                 "kaspi_manual",
-                                "chocofood"
+                                "chocofood",
+                                "aggregator_wolt"
                               ]
                             }
                           },
@@ -6771,7 +6790,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "sales_minor": {
@@ -6808,7 +6828,8 @@
                             "enum": [
                               "hall",
                               "yandex_eda",
-                              "glovo"
+                              "glovo",
+                              "wolt"
                             ]
                           },
                           "total_minor": {
@@ -7125,7 +7146,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "sales_minor": {
@@ -7162,7 +7184,8 @@
                             "enum": [
                               "hall",
                               "yandex_eda",
-                              "glovo"
+                              "glovo",
+                              "wolt"
                             ]
                           },
                           "total_minor": {
@@ -19990,6 +20013,10 @@
                     "glovo": {
                       "type": "string",
                       "pattern": "^(0|[1-9]\\d{0,18})$"
+                    },
+                    "wolt": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
                     }
                   },
                   "additionalProperties": false
@@ -20595,6 +20622,10 @@
                             "glovo": {
                               "type": "string",
                               "pattern": "^(0|[1-9]\\d{0,18})$"
+                            },
+                            "wolt": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             }
                           },
                           "additionalProperties": false
@@ -21068,6 +21099,10 @@
                                       "pattern": "^(0|[1-9]\\d{0,18})$"
                                     },
                                     "glovo": {
+                                      "type": "string",
+                                      "pattern": "^(0|[1-9]\\d{0,18})$"
+                                    },
+                                    "wolt": {
                                       "type": "string",
                                       "pattern": "^(0|[1-9]\\d{0,18})$"
                                     }
@@ -21736,7 +21771,8 @@
             "type": "string",
             "enum": [
               "yandex_eda",
-              "glovo"
+              "glovo",
+              "wolt"
             ]
           },
           "quote_id": {
@@ -22158,7 +22194,8 @@
                 "type": "string",
                 "enum": [
                   "yandex_eda",
-                  "glovo"
+                  "glovo",
+                  "wolt"
                 ]
               },
               "quote_id": {
@@ -22614,7 +22651,8 @@
                       "type": "string",
                       "enum": [
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "quote_id": {
@@ -33117,7 +33155,8 @@
                 "type": "string",
                 "enum": [
                   "yandex_eda",
-                  "glovo"
+                  "glovo",
+                  "wolt"
                 ]
               },
               "externalNumber": {
@@ -33494,7 +33533,8 @@
                 "type": "string",
                 "enum": [
                   "yandex_eda",
-                  "glovo"
+                  "glovo",
+                  "wolt"
                 ]
               },
               "externalNumber": {
@@ -33905,7 +33945,8 @@
                       "type": "string",
                       "enum": [
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "externalNumber": {
@@ -34768,7 +34809,8 @@
                       "type": "string",
                       "enum": [
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "externalNumber": {
@@ -34852,6 +34894,7 @@
             "enum": [
               "yandex_eda",
               "glovo",
+              "wolt",
               "other"
             ]
           },
@@ -34896,6 +34939,7 @@
             "enum": [
               "yandex_eda",
               "glovo",
+              "wolt",
               "other"
             ]
           },
@@ -34965,6 +35009,7 @@
                   "enum": [
                     "yandex_eda",
                     "glovo",
+                    "wolt",
                     "other"
                   ]
                 },
@@ -37119,7 +37164,8 @@
                     "type": "string",
                     "enum": [
                       "yandex_eda",
-                      "glovo"
+                      "glovo",
+                      "wolt"
                     ]
                   },
                   "quote_id": {
@@ -37805,7 +37851,8 @@
                               "type": "string",
                               "enum": [
                                 "yandex_eda",
-                                "glovo"
+                                "glovo",
+                                "wolt"
                               ]
                             },
                             "quote_id": {
@@ -38108,7 +38155,8 @@
                           "enum": [
                             "hall",
                             "yandex_eda",
-                            "glovo"
+                            "glovo",
+                            "wolt"
                           ]
                         },
                         "external_order_ref": {
@@ -38252,7 +38300,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -38436,7 +38485,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -38592,7 +38642,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -38931,7 +38982,8 @@
                                       "staff_meal",
                                       "marketing",
                                       "kaspi_manual",
-                                      "chocofood"
+                                      "chocofood",
+                                      "aggregator_wolt"
                                     ]
                                   },
                                   "sales_minor": {
@@ -38968,7 +39020,8 @@
                                     "enum": [
                                       "hall",
                                       "yandex_eda",
-                                      "glovo"
+                                      "glovo",
+                                      "wolt"
                                     ]
                                   },
                                   "total_minor": {
@@ -39579,8 +39632,8 @@
                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                       },
                       "payment_types": {
-                        "minItems": 8,
-                        "maxItems": 8,
+                        "minItems": 9,
+                        "maxItems": 9,
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -39595,7 +39648,8 @@
                                 "staff_meal",
                                 "marketing",
                                 "kaspi_manual",
-                                "chocofood"
+                                "chocofood",
+                                "aggregator_wolt"
                               ]
                             },
                             "name": {
