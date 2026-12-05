@@ -309,8 +309,9 @@ function registerDiscount(v: unknown): RegisterDiscount {
  */
 export function registerSettingsView(value: unknown, branch: string): RegisterSettingsView {
   if (!isObject(value)) invalid();
-  // Schema 2 (cloud 094) adds the discounts of the version, schema 3 (cloud 096) Wolt.
-  if ('schema_version' in value && ![null, 1, 2, 3].includes(value.schema_version as number))
+  // Schema 2 (cloud 094) adds the discounts of the version, schema 3 (cloud 096) Wolt, schema 4
+  // (cloud 102) the receipt texts of «Настройки точки» (not edited here).
+  if ('schema_version' in value && ![null, 1, 2, 3, 4].includes(value.schema_version as number))
     invalid();
   if ('branch_id' in value && value.branch_id !== branch) invalid();
   const p = value.payload,

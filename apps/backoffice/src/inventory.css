@@ -801,3 +801,103 @@
     display: none;
   }
 }
+/* «Настройки точки» (cloud 102, branch-settings.ts): the point, hours, receipt texts, history. */
+.bs {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+.bs-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+}
+.bs-title {
+  margin: 0 0 12px;
+}
+.bs-subtitle {
+  margin: 16px 0 8px;
+}
+.bs-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 8px;
+}
+.bs-facts dt {
+  color: var(--muted);
+}
+.bs-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.bs-grid textarea {
+  min-height: 64px;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+.bs-hours-table .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bs-hours-table .check input {
+  width: auto;
+  min-height: 0;
+}
+.bs-time {
+  width: 6.5em;
+}
+.bs-card > .field {
+  max-width: 280px;
+}
+.bs-preview {
+  max-width: 48ch;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  background: #fff;
+  color: #111;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 13px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.bs-lead {
+  font-size: 16px;
+  font-weight: 700;
+}
+.bs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.bs-delivery {
+  margin: 12px 0 0;
+}
+@media (max-width: 640px) {
+  .bs-card {
+    padding: 12px;
+  }
+  .bs-facts {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .bs-facts dd {
+    margin-bottom: 6px;
+  }
+  .bs-grid {
+    grid-template-columns: 1fr;
+  }
+  .bs-actions .button {
+    flex: 1 1 auto;
+  }
+  .bs-time {
+    width: 100%;
+  }
+}

@@ -19,6 +19,8 @@ export type SalesReport = {
   start_date: string;
   end_date: string;
   as_of: string;
+  /** «Настройки точки» (cloud 102): «HH:MM» when the business day starts after midnight. */
+  business_day_start?: string;
   coverage: { pos: boolean; cloud: boolean; pos_received_at: string | null; discounts: boolean };
   totals: Data;
   channels: Data[];
@@ -102,6 +104,14 @@ export function salesReport(value: unknown, branch: string): SalesReport {
   if (
     typeof coverage['pos'] !== 'boolean' ||
     !(coverage['pos_received_at'] === null || typeof coverage['pos_received_at'] === 'string')
+  )
+    throw new ApiError('INVALID_RESPONSE');
+  if (
+    'business_day_start' in o &&
+    !(
+      typeof o['business_day_start'] === 'string' &&
+      /^(0[0-5]:[03]0|06:00)$/.test(o['business_day_start'])
+    )
   )
     throw new ApiError('INVALID_RESPONSE');
   const noRevenue = object(o['no_revenue']);

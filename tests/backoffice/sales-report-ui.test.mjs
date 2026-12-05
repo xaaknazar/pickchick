@@ -199,7 +199,16 @@ const report = (change = {}) => ({
 test('parser: only a sales report of this branch with whole tiyn strings', () => {
   const r = salesReport(report(), branch);
   assert.equal(r.methods.length, 9);
+  assert.equal(r.business_day_start, undefined);
+  // «Настройки точки» (cloud 102): the start of the business day after midnight, up to 06:00.
+  assert.equal(
+    salesReport(report({ business_day_start: '04:30' }), branch).business_day_start,
+    '04:30',
+  );
   for (const bad of [
+    report({ business_day_start: '06:30' }),
+    report({ business_day_start: '4:00' }),
+    report({ business_day_start: 240 }),
     report({ branch_id: randomUUID() }),
     report({ view: 'stock' }),
     report({ schema_version: 2 }),

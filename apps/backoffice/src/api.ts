@@ -386,10 +386,11 @@ export function allowedPath(path: string): boolean {
   // a window (the server checks the 92 days), optionally of one employee or one station.
   if (new RegExp(`^operations/branches/${UUID}/ops/staff-assignments$`).test(pathname))
     return (search?.length ?? 0) <= 200 && assignmentQuery(new URLSearchParams(search ?? ''));
-  // «Администрирование» (cloud 100): the people and the roles, and their commands; no query.
+  // «Администрирование» (cloud 100): the people and the roles, and their commands; «Настройки
+  // точки» (cloud 102), saved through the commands of the branch; no query.
   if (
     search === undefined &&
-    new RegExp(`^operations/branches/${UUID}/admin/(?:users|commands)$`).test(pathname)
+    new RegExp(`^operations/branches/${UUID}/admin/(?:users|commands|settings)$`).test(pathname)
   )
     return true;
   // «Журнал событий» (cloud 101): a period of Almaty days and the filters, each at most once.

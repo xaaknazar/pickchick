@@ -8,9 +8,10 @@ import { ApiError, message } from './api.js';
 import { element as el, button, check, field, select } from './dom.js';
 import { labelledCards } from './ui-fixes.js';
 import type { EventJournalView } from './event-journal.js';
+import type { BranchSettingsView } from './branch-settings.js';
 import {
   ADMIN_REASONS,
-  ADMIN_PERMISSION,
+  OWNER_ONLY_PERMISSIONS,
   BASE_ROLE_LABELS,
   PASSWORD_MAX,
   TEMPLATES,
@@ -46,7 +47,10 @@ export type AdminUsersCallbacks = {
   users?: () => boolean;
   /** «Журнал событий» (capabilities.event_journal) and its view. */
   journal?: { shown: () => boolean; view: EventJournalView };
+  /** «Настройки точки» (capabilities.branch_settings, cloud 102) and its view. */
+  settings?: { shown: () => boolean; view: BranchSettingsView };
 };
+type Tab = 'users' | 'roles' | 'journal' | 'settings';
 type Command = Record<string, unknown>;
 const REFRESH_MS = 60_000;
 
@@ -93,12 +97,12 @@ export class AdminUsersPage {
   private loading = false;
   private loadedFor = '';
   private loadedAt = 0;
-  private tab: 'users' | 'roles' | 'journal' = 'users';
+  private tab: Tab = 'users';
   private dialog: HTMLDialogElement | null = null;
   constructor(private readonly cb: AdminUsersCallbacks) {}
 
   get busy() {
-    return Boolean(this.dialog);
+    return Boolean(this.dialog) || Boolean(this.cb.settings?.view.busy);
   }
   async reload() {
     const scope = this.cb.scope();
@@ -121,6 +125,7 @@ export class AdminUsersPage {
   render(host: HTMLElement) {
     const users = this.cb.users?.() ?? true;
     const journal = this.cb.journal?.shown() ? this.cb.journal.view : null;
+    const settings = this.cb.settings?.shown() ? this.cb.settings.view : null;
     const tabs = [
       ...(users
         ? ([
@@ -129,16 +134,18 @@ export class AdminUsersPage {
           ] as const)
         : []),
       ...(journal ? ([['journal', 'Журнал событий']] as const) : []),
+      ...(settings ? ([['settings', 'Настройки точки']] as const) : []),
     ];
     if (!tabs.some(([key]) => key === this.tab) && tabs[0]) this.tab = tabs[0][0];
-    if (this.tab === 'journal' && journal) {
+    const other = this.tab === 'journal' ? journal : this.tab === 'settings' ? settings : null;
+    if (other) {
       const page = el('section', 'panel admin-users');
       page.dataset.testid = 'admin-users';
       host.append(page);
       const head = el('div', 'au-head');
       head.append(this.tabBar(tabs));
       page.append(head);
-      journal.render(page);
+      other.render(page);
       return;
     }
     const scope = this.cb.scope();
@@ -179,7 +186,7 @@ export class AdminUsersPage {
     else this.roles(page, v);
   }
 
-  private tabBar(list: readonly (readonly ['users' | 'roles' | 'journal', string])[]) {
+  private tabBar(list: readonly (readonly [Tab, string])[]) {
     const tabs = el('nav', 'inventory-tabs');
     tabs.setAttribute('aria-label', 'Администрирование');
     for (const [key, label] of list) {
@@ -689,7 +696,8 @@ export class AdminUsersPage {
       set.append(el('legend', '', g.title));
       for (const p of g.permissions) {
         const own = v.me.permissions.includes(p.code);
-        const fixed = readOnly || p.code === 'reports.read' || p.code === ADMIN_PERMISSION || !own;
+        const fixed =
+          readOnly || p.code === 'reports.read' || OWNER_ONLY_PERMISSIONS.includes(p.code) || !own;
         const box = check(
           p.title,
           held.includes(p.code) || p.code === 'reports.read',
@@ -699,7 +707,7 @@ export class AdminUsersPage {
         const input = box.querySelector('input')!;
         input.disabled = fixed;
         if (!readOnly && !own) box.title = 'У вас нет этого права';
-        if (!readOnly && p.code === ADMIN_PERMISSION) box.title = 'Только у владельца';
+        if (!readOnly && OWNER_ONLY_PERMISSIONS.includes(p.code)) box.title = 'Только у владельца';
         set.append(box);
       }
       wrap.append(set);

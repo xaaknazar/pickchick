@@ -523,11 +523,14 @@ export const allowed = (method, path) => {
       one('receipt', /^[1-9]\d{0,8}$/)
     );
   }
-  // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): one read, one command route.
+  // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): one read, one command route;
+  // «Настройки точки» (cloud 102): one read, saved through the commands route of the branch.
   if (
     search === undefined &&
     ((method === 'GET' &&
-      new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/users$`, 'i').test(pathname)) ||
+      new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/(?:users|settings)$`, 'i').test(
+        pathname,
+      )) ||
       (method === 'POST' &&
         new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/commands$`, 'i').test(pathname)))
   )
@@ -696,6 +699,10 @@ const assets = new Map([
     // capabilities.event_journal).
     'event-journal',
     'event-journal-model',
+    // «Настройки точки» of «Администрирование» (cloud 102, shown only with
+    // capabilities.branch_settings).
+    'branch-settings',
+    'branch-settings-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,
