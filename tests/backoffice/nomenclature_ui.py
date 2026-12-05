@@ -205,7 +205,8 @@ with sync_playwright() as pw:
     expect(d).to_contain_text('уже существует')
     d.get_by_test_id('nm-chart-save').click()
     expect(d).not_to_be_attached()
-    assert manager.get_by_test_id('nomenclature-version').count() == 2
+    # The card re-renders after the dialog closes; wait for it instead of counting at once.
+    expect(manager.get_by_test_id('nomenclature-version')).to_have_count(2)
     # Delete the new version: the old one runs again without an end.
     manager.get_by_test_id('nomenclature-version').first.click()
     expect(card).to_contain_text('3 порц')
