@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/database';
 import { backofficeUsersEnabled, bearerManager, branchAccess } from '@pickchick/catalog-admin';
 import { adminUsersReadable } from './admin-users.js';
+import { AUDIT_READ_PERMISSION } from './event-journal.js';
 import { CommerceRepository, CommerceError, digest } from '@pickchick/commerce-core';
 import {
   BackofficeError as ErrorCode,
@@ -191,6 +192,7 @@ export * from './splash.js';
 export * from './station-plans.js';
 export * from './roles.js';
 export * from './admin-users.js';
+export * from './event-journal.js';
 export * from './costing.js';
 export * from './nomenclature.js';
 export * from './menu-dishes.js';
@@ -777,6 +779,10 @@ export class Backoffice {
                   ...(registerSettingsEdit ? ([REGISTER_SETTINGS_PERMISSION] as const) : []),
                   ...(cashShiftsAccept ? ([CASH_SHIFTS_ACCEPT_PERMISSION] as const) : []),
                   ...(staffPins ? ([STAFF_PIN_PERMISSION] as const) : []),
+                  // «Журнал событий» (05.12, cloud 101): while its flag is on.
+                  ...(this.options.eventJournalEnabled === true
+                    ? ([AUDIT_READ_PERMISSION] as const)
+                    : []),
                 ],
                 // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
                 // step 5: the staff assignment, while it is available.
@@ -957,6 +963,11 @@ export class Backoffice {
           ...(staffRoster ? { staff_roster: true } : {}),
           // «Администрирование» (cloud 100): «Пользователи» and «Роли» for admin.users only.
           ...(users && can(actor.effective, 'admin.users') ? { admin_users: true } : {}),
+          // «Журнал событий» (cloud 101): GET .../admin/journal for audit.read, with its flag.
+          ...(this.options.eventJournalEnabled === true &&
+          can(actor.effective, AUDIT_READ_PERMISSION)
+            ? { event_journal: true }
+            : {}),
         },
       };
     });

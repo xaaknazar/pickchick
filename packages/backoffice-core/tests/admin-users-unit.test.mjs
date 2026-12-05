@@ -74,7 +74,13 @@ test('ready roles: the rights of the code, «Владелец» = управля
     assert.equal(row.id, SYSTEM_ROLE_IDS[code]);
     assert.equal(row.name, SYSTEM_ROLE_NAMES[code]);
     assert.equal(row.base, code);
-    assert.deepEqual(row.rights, systemRolePermissions(code), code);
+    // 101 («Журнал событий») gives audit.read to the owner, the manager and the accountant by an
+    // update of the seed (event-journal-unit.test.mjs); the 100 seed is the code without it.
+    assert.deepEqual(
+      row.rights,
+      systemRolePermissions(code).filter((p) => p !== 'audit.read'),
+      code,
+    );
   }
   assert.equal(OWNER_ROLE_ID, SYSTEM_ROLE_IDS.owner);
   const owner = systemRolePermissions('owner');

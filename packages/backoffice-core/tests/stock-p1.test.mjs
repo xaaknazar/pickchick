@@ -101,7 +101,7 @@ test('P1 permission: storno by the manager and the accountant, listed only when 
   // the manager shift and the staff positions, step 7 the discount editor; the calculator
   // (28.11) the stock records and the nomenclature editing (02.12) its three iiko rights; the
   // register settings (04.12) theirs; the acceptance of the cash shifts (04.12) its own; the POS
-  // PINs (05.12) theirs.
+  // PINs (05.12) theirs; the event journal (05.12) audit.read.
   assert.deepEqual(
     [...BACKOFFICE_P1_PERMISSIONS],
     [
@@ -123,6 +123,7 @@ test('P1 permission: storno by the manager and the accountant, listed only when 
       'register.settings',
       'cash_shifts.accept',
       'staff.pin',
+      'audit.read',
     ],
   );
   assert.equal(BACKOFFICE_PERMISSIONS.includes('stock.reverse'), false);
@@ -135,7 +136,7 @@ test('P1 permission: storno by the manager and the accountant, listed only when 
     ),
     { manager: true, shift_manager: false, accountant: true, analyst: false },
   );
-  assert.deepEqual([...P1_ROLE_PERMISSIONS.accountant], ['stock.reverse']);
+  assert.deepEqual([...P1_ROLE_PERMISSIONS.accountant], ['stock.reverse', 'audit.read']);
   // Without P1 features permissions[] is the cloud lane's list.
   assert.deepEqual(permissionsOf('manager'), [...BACKOFFICE_PERMISSIONS]);
   assert.deepEqual(permissionsOf('manager', ['stock.reverse']), [

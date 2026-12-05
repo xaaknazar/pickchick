@@ -135,6 +135,13 @@ export const BACKOFFICE_P1_PERMISSIONS = [
    * API role may write the 097 relations. The manager only, like the positions and the roster.
    */
   'staff.pin',
+  /**
+   * «Администрирование», slice 2 «Журнал событий» (event-journal.ts, cloud 101, owner
+   * 05.12.2026): read the one journal of the cash desk and the office, while
+   * BACKOFFICE_EVENT_JOURNAL_ENABLED is on. The manager and the accountant, so the ready roles
+   * «Владелец», «Управляющий» and «Бухгалтер» (as the iiko «Журнал событий» of the office).
+   */
+  'audit.read',
 ] as const;
 export type BackofficeP1Permission = (typeof BACKOFFICE_P1_PERMISSIONS)[number];
 /**
@@ -244,7 +251,7 @@ export const ROLE_PERMISSIONS: Readonly<
  * by the manager; discounts by the manager only (owner decision 05.11: they are made only in the
  * back office; the shift manager approves one at the cash desk with a PIN, P1); cash shifts
  * accepted by the manager and the shift manager (owner 04.12.2026); POS PINs by the manager
- * only (owner 05.12.2026).
+ * only (owner 05.12.2026); the event journal by the manager and the accountant (owner 05.12.2026).
  */
 export const P1_ROLE_PERMISSIONS: Readonly<
   Record<BackofficeEffectiveRole, readonly BackofficeP1Permission[]>
@@ -258,7 +265,8 @@ export const P1_ROLE_PERMISSIONS: Readonly<
     // Owner 04.12.2026: the shift manager accepts the cash shifts of the point.
     'cash_shifts.accept',
   ] as const),
-  accountant: Object.freeze(['stock.reverse'] as const),
+  // Owner 05.12.2026 (cloud 101): the accountant reads the event journal too.
+  accountant: Object.freeze(['stock.reverse', 'audit.read'] as const),
   analyst: Object.freeze([] as const),
 });
 /**

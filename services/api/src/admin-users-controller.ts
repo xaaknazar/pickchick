@@ -9,12 +9,14 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   UseFilters,
 } from '@nestjs/common';
-import { AdminUsers, BackofficeError } from '@pickchick/backoffice-core';
+import { AdminUsers, BackofficeError, EventJournal } from '@pickchick/backoffice-core';
 import { BackofficeReasonException, BackofficeReasonFilter } from './backoffice-controller.js';
 
 export const ADMIN_USERS_SERVICE = Symbol('ADMIN_USERS_SERVICE');
+export const EVENT_JOURNAL_SERVICE = Symbol('EVENT_JOURNAL_SERVICE');
 const statuses = {
   INVALID_REQUEST: 400,
   UNAUTHORIZED: 401,
@@ -55,6 +57,24 @@ export class AdminUsersController {
     @Headers('authorization') auth?: string,
   ) {
     return run(() => this.service.command(bearer(auth), branch, body));
+  }
+}
+
+/**
+ * «Администрирование» -> «Журнал событий» (cloud 101; docs/operations/backoffice-admin.md «Срез
+ * 2»): 404 unless BACKOFFICE_ENABLED and BACKOFFICE_EVENT_JOURNAL_ENABLED, then audit.read on the
+ * point. Read only; the query is checked by backoffice-core (EventJournalQuery).
+ */
+@Controller('v1/admin/backoffice/branches/:id/admin')
+@UseFilters(BackofficeReasonFilter)
+export class EventJournalController {
+  constructor(@Inject(EVENT_JOURNAL_SERVICE) private readonly service: EventJournal) {}
+  @Get('journal') read(
+    @Param('id') branch: string,
+    @Headers('authorization') auth?: string,
+    @Query() query?: unknown,
+  ) {
+    return run(() => this.service.read(bearer(auth), branch, query ?? {}));
   }
 }
 

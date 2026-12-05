@@ -174,7 +174,11 @@ export const PERMISSION_GROUPS: readonly {
   {
     code: 'admin',
     title: 'Администрирование',
-    permissions: [{ code: 'admin.users', title: 'Пользователи и роли' }],
+    permissions: [
+      { code: 'admin.users', title: 'Пользователи и роли' },
+      // Cloud 101: «Журнал событий» of the cash desk and the office (read only).
+      { code: 'audit.read', title: 'Журнал событий' },
+    ],
   },
 ]);
 

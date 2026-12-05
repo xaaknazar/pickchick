@@ -181,9 +181,9 @@ test('envelope: 4 digits only, the digest input never holds the PIN', () => {
     assert.equal(BackofficeErrorReasonSchema.safeParse(reason).success, true, reason);
 });
 
-test('right staff.pin: the manager only, the last P1 permission; flag from the env', () => {
+test('right staff.pin: the manager only, the P1 permission before audit.read; flag from the env', () => {
   assert.equal(STAFF_PIN_PERMISSION, 'staff.pin');
-  assert.equal(BACKOFFICE_P1_PERMISSIONS.at(-1), 'staff.pin');
+  assert.equal(BACKOFFICE_P1_PERMISSIONS.at(-2), 'staff.pin');
   assert.equal(can('manager', 'staff.pin'), true);
   for (const role of ['shift_manager', 'accountant', 'analyst']) {
     assert.equal(can(role, 'staff.pin'), false, role);

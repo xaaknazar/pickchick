@@ -87,6 +87,7 @@ import { CatalogMediaController, useCatalogAssetBodyParser } from './catalog-med
 import {
   AdminUsers,
   BACKOFFICE,
+  EventJournal,
   Backoffice,
   backofficeUsersEnabled,
   backofficeOptions,
@@ -103,6 +104,8 @@ import {
   ADMIN_USERS_SERVICE,
   AdminSessionsController,
   AdminUsersController,
+  EVENT_JOURNAL_SERVICE,
+  EventJournalController,
 } from './admin-users-controller.js';
 import {
   AppSplashController,
@@ -324,6 +327,8 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): 404 while the flag is off.
       AdminUsersController,
       AdminSessionsController,
+      // «Администрирование» -> «Журнал событий» (cloud 101): 404 while its flag is off.
+      EventJournalController,
       // Video of the app storefront (owner 15.11.2026): answers 404 while the flag is off.
       AppSplashController,
       AppSplashMediaController,
@@ -376,6 +381,17 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
         useFactory: (resources: Resources) =>
           new AdminUsers(resources.pool, {
             enabled: config.backofficeEnabled === true && backofficeUsersEnabled(process.env),
+            rolesEnabled: backofficeOptions(process.env).rolesEnabled === true,
+          }),
+      },
+      {
+        provide: EVENT_JOURNAL_SERVICE,
+        inject: [RESOURCE],
+        useFactory: (resources: Resources) =>
+          new EventJournal(resources.pool, {
+            enabled:
+              config.backofficeEnabled === true &&
+              backofficeOptions(process.env).eventJournalEnabled === true,
             rolesEnabled: backofficeOptions(process.env).rolesEnabled === true,
           }),
       },
