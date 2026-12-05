@@ -159,6 +159,9 @@ export function commandPermission(command: Data): string {
     // «Справочники кассы» (stage 4, 04.12.2026): the whole set as a new version for the cash desk.
     case 'register_settings_publish':
       return 'register.settings';
+    // «Настройки точки» (cloud 102, «Администрирование»): a new version of the point settings.
+    case 'branch_settings_save':
+      return 'admin.settings';
     // «Кассовые смены» (stage 4, 04.12.2026, cloud 095): accept a closed cash shift.
     case 'cash_shift_accept':
       return 'cash_shifts.accept';

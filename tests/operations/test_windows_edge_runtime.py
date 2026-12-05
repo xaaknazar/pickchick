@@ -158,7 +158,9 @@ class WindowsEdgePackageTests(unittest.TestCase):
                  'infra/windows/personal-shifts-grants.mjs',
                  # Event journal: edge 037 upgrade and the module of the runtime rights it uses.
                  'infra/windows/event-journal-upgrade-db.mjs',
-                 'infra/windows/event-journal-grants.mjs']
+                 'infra/windows/event-journal-grants.mjs',
+                 # Receipt texts of the point settings: edge 038 upgrade (no grant).
+                 'infra/windows/receipt-texts-upgrade-db.mjs']
         # Workspace packages of the runtime closure: the build roots and their dependencies.
         workspace = {}
         for manifest in [*repo.glob('packages/*/package.json'), *repo.glob('services/*/package.json')]:
@@ -213,7 +215,8 @@ class WindowsEdgePackageTests(unittest.TestCase):
                               'pos-pairing-upgrade-db.mjs', 'register-settings-upgrade-db.mjs',
                               'pos-discounts-upgrade-db.mjs', 'cash-shift-withdrawal-upgrade-db.mjs',
                               'wolt-upgrade-db.mjs', 'staff-roster-upgrade-db.mjs',
-                              'personal-shifts-upgrade-db.mjs', 'event-journal-upgrade-db.mjs')}
+                              'personal-shifts-upgrade-db.mjs', 'event-journal-upgrade-db.mjs',
+                              'receipt-texts-upgrade-db.mjs')}
         for tool, constant, migration in (
                 ('pos-sales-upgrade-db.mjs', 'POS_SALES_SHA256', '026_edge_pos_sales.sql'),
                 ('kds-upgrade-db.mjs', 'KDS_SHA256', '027_edge_kds_foundation.sql'),
@@ -239,7 +242,9 @@ class WindowsEdgePackageTests(unittest.TestCase):
                 ('personal-shifts-upgrade-db.mjs', 'STAFF_ROSTER_SHA256', '035_edge_staff_roster.sql'),
                 ('personal-shifts-upgrade-db.mjs', 'PERSONAL_SHIFTS_SHA256', '036_edge_personal_shifts.sql'),
                 ('event-journal-upgrade-db.mjs', 'PERSONAL_SHIFTS_SHA256', '036_edge_personal_shifts.sql'),
-                ('event-journal-upgrade-db.mjs', 'EVENT_JOURNAL_SHA256', '037_edge_event_journal.sql')):
+                ('event-journal-upgrade-db.mjs', 'EVENT_JOURNAL_SHA256', '037_edge_event_journal.sql'),
+                ('receipt-texts-upgrade-db.mjs', 'EVENT_JOURNAL_SHA256', '037_edge_event_journal.sql'),
+                ('receipt-texts-upgrade-db.mjs', 'RECEIPT_TEXTS_SHA256', '038_edge_receipt_texts.sql')):
             found = re.search(r'export const ' + constant + r" =\s*'([a-f0-9]{64})'", tools[tool])
             self.assertIsNotNone(found, constant)
             self.assertEqual(pinned[migration], found.group(1), migration)

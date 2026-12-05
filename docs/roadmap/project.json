@@ -2947,6 +2947,10 @@
         {
           "label": "Журнал событий кассы и кабинета (облако 101, точка 037, код готов)",
           "path": "docs/operations/backoffice-admin.md"
+        },
+        {
+          "label": "Настройки точки и тексты чека (облако 102, точка 038, код готов)",
+          "path": "docs/operations/backoffice-admin.md"
         }
       ],
       "acceptance": [

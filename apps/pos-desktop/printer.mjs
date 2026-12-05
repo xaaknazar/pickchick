@@ -31,6 +31,8 @@ export const ESC = Object.freeze({
   boldOn: [0x1b, 0x45, 0x01],
   boldOff: [0x1b, 0x45, 0x00],
   double: [0x1d, 0x21, 0x11],
+  // GS ! 1: double height only (the Kazakh line of a text of the point, «Настройки точки»).
+  tall: [0x1d, 0x21, 0x01],
   normal: [0x1d, 0x21, 0x00],
   // GS V 66 0: feed to the cutter and cut partially.
   cut: [0x1d, 0x56, 0x42, 0x00],
@@ -123,11 +125,39 @@ const itemKind = (kind) => kind === 'order' || kind === 'refund';
  * Webkassa made, line by line as it is (48 columns of an 80 mm printer, spaces kept), Style 1
  * bold, Type 2 the receipt link drawn as the QR matrix the point server computed.
  */
+/**
+ * «Настройки точки» (cloud 102 / edge 038, docs/operations/backoffice-admin.md «Срез 3»): the
+ * receipt texts and the address of the point from the register settings (schema 4), as the POS
+ * names them in GET pos/config. Each text is at most two lines of 48 characters per language,
+ * Kazakh and Russian, both or neither; the address 200 characters per language, both or neither.
+ */
+function receiptLines(value) {
+  return list(value, 2).map((line) => text(line, 48));
+}
+function parseTexts(value) {
+  keys(value, ['address_kk', 'address_ru', 'thanks_kk', 'thanks_ru', 'footer_kk', 'footer_ru']);
+  const address = (v) => (v === null ? null : text(v, 200));
+  const texts = {
+    address_kk: address(value.address_kk),
+    address_ru: address(value.address_ru),
+    thanks_kk: receiptLines(value.thanks_kk),
+    thanks_ru: receiptLines(value.thanks_ru),
+    footer_kk: receiptLines(value.footer_kk),
+    footer_ru: receiptLines(value.footer_ru),
+  };
+  if (
+    (texts.address_kk === null) !== (texts.address_ru === null) ||
+    !texts.thanks_kk.length !== !texts.thanks_ru.length ||
+    !texts.footer_kk.length !== !texts.footer_ru.length
+  )
+    throw new Error('INVALID_TICKET');
+  return texts;
+}
 function parseReceipt(value) {
   keys(
     value,
     ['display_number', 'lines'],
-    ['pickup_text', 'comment', 'cashier', 'cash_tendered_minor', 'change_minor'],
+    ['pickup_text', 'comment', 'cashier', 'cash_tendered_minor', 'change_minor', 'texts'],
   );
   return {
     display_number: text(value.display_number, 12),
@@ -145,6 +175,7 @@ function parseReceipt(value) {
       ? {}
       : { cash_tendered_minor: money(value.cash_tendered_minor) }),
     ...(value.change_minor === undefined ? {} : { change_minor: money(value.change_minor) }),
+    ...(value.texts === undefined ? {} : { texts: parseTexts(value.texts) }),
   };
 }
 function parseFiscal(value) {
@@ -355,6 +386,13 @@ export function brandedFiscalRows(ticket) {
   if (!GENERIC_POINT.test(ticket.terminal_label))
     rows.push({ type: 'center', text: ticket.terminal_label });
   rows.push(...place);
+  // «Настройки точки»: the point's own address from the settings only where the Webkassa form
+  // names none (the fiscal address of the form always wins); Kazakh first and larger.
+  const texts = receipt.texts;
+  if (!place.length && texts?.address_kk && texts.address_ru) {
+    rows.push({ type: 'lead', text: texts.address_kk });
+    rows.push({ type: 'center', text: texts.address_ru });
+  }
   for (const line of header) rows.push({ type: 'small', text: both(line.value) });
   rows.push({ type: 'center', text: 'Тапсырыс / Заказ' });
   rows.push({ type: 'big', text: `№${receipt.display_number}` });
@@ -424,9 +462,21 @@ export function brandedFiscalRows(ticket) {
     }
   }
   rows.push({ type: 'rule' });
-  rows.push({ type: 'center', text: 'PickChick-ті таңдағаныңызға рахмет!' });
-  rows.push({ type: 'center', text: 'Спасибо, что выбрали PickChick!' });
+  // «Настройки точки»: the thanks of the point (Kazakh lines first and larger, then the Russian
+  // ones) instead of the built-in lines, and its bottom line under the site. Without texts the
+  // built-in lines exactly as before.
+  if (texts?.thanks_kk.length) {
+    for (const line of texts.thanks_kk) rows.push({ type: 'lead', text: line });
+    for (const line of texts.thanks_ru) rows.push({ type: 'center', text: line });
+  } else {
+    rows.push({ type: 'center', text: 'PickChick-ті таңдағаныңызға рахмет!' });
+    rows.push({ type: 'center', text: 'Спасибо, что выбрали PickChick!' });
+  }
   rows.push({ type: 'small', text: 'pickchick.kz' });
+  if (texts?.footer_kk.length) {
+    for (const line of texts.footer_kk) rows.push({ type: 'lead', text: line });
+    for (const line of texts.footer_ru) rows.push({ type: 'center', text: line });
+  }
   return rows;
 }
 
@@ -571,7 +621,13 @@ export function qrSvg(matrix) {
  * script, no external resource (the print window also blocks every request).
  */
 export function ticketHtml(ticket) {
-  const body = ticketRows(ticket)
+  const rows = ticketRows(ticket);
+  // The style of the Kazakh line of a text of the point («Настройки точки») only on a receipt
+  // that has one: every other document stays byte for byte as before.
+  const lead = rows.some((row) => row.type === 'lead')
+    ? '\n.lead { text-align: center; font-size: 12.5pt; font-weight: bold; }'
+    : '';
+  const body = rows
     .map((row) => {
       if (row.type === 'rule') return '<hr>';
       if (row.type === 'qr') return `<div class="qr">${qrSvg(row.qr)}</div>`;
@@ -594,7 +650,7 @@ export function ticketHtml(ticket) {
 body { margin: 0; padding: 2mm 2mm; width: 72mm; box-sizing: border-box; overflow-wrap: anywhere; font: 11pt/1.3 Arial, sans-serif; color: #000; }
 .title, .center, .big { text-align: center; }
 .title { font-weight: bold; }
-.big { font-size: 20pt; font-weight: bold; margin: 1mm 0; }
+.big { font-size: 20pt; font-weight: bold; margin: 1mm 0; }${lead}
 .pair { display: flex; justify-content: space-between; gap: 2mm; }
 .pair b { font-weight: normal; white-space: nowrap; }
 .pair.bold, .pair.bold b { font-weight: bold; }
@@ -778,6 +834,11 @@ export function escposBytes(ticket, width = ESCPOS_COLUMNS) {
       out.push(...ESC.center, ...ESC.double);
       for (const l of wrap(value, Math.floor(width / 2))) line(l);
       out.push(...ESC.normal, ...ESC.left);
+    } else if (row.type === 'lead') {
+      // The Kazakh line of a bilingual text of the point: bold and twice as tall, same width.
+      out.push(...ESC.center, ...ESC.tall, ...ESC.boldOn);
+      for (const l of wrap(value, width)) line(l);
+      out.push(...ESC.boldOff, ...ESC.normal, ...ESC.left);
     } else if (row.type === 'center' || row.type === 'small') {
       out.push(...ESC.center);
       for (const l of wrap(value, width)) line(l);

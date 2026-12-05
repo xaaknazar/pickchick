@@ -55,6 +55,7 @@ import { woltMigration } from '../../infra/windows/wolt-upgrade-db.mjs';
 import { staffRosterMigration } from '../../infra/windows/staff-roster-upgrade-db.mjs';
 import { personalShiftsMigration } from '../../infra/windows/personal-shifts-upgrade-db.mjs';
 import { eventJournalMigration } from '../../infra/windows/event-journal-upgrade-db.mjs';
+import { receiptTextsMigration } from '../../infra/windows/receipt-texts-upgrade-db.mjs';
 import { menuSyncWorkerGrants } from '../../infra/windows/menu-sync-worker-grants.mjs';
 import {
   KDS_TABLES,
@@ -1564,7 +1565,22 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             tool(personalShiftsMigration, { mode: 'inspect', ...shifts }),
             /Expected unchanged schema035 and only reviewed migration036/,
           );
-          // The ledger is the reviewed 001-037 of the repository, byte for byte.
+          // Receipt texts (backoffice-admin.md «Сделано (102/038)»): the guarded 038 accepts what
+          // the 037 tool left, widens one CHECK and changes no privilege and no row; no schema 4
+          // snapshot exists yet.
+          assert.equal((await tool(receiptTextsMigration, { mode: 'inspect' })).applied, false);
+          const receipt = await tool(receiptTextsMigration, { mode: 'apply' });
+          assert.deepEqual([receipt.applied, receipt.receiptSnapshots], [true, 0]);
+          assert.equal(
+            (await tool(receiptTextsMigration, { mode: 'inspect' })).alreadyInstalled,
+            true,
+          );
+          // The 037 tool belongs to schema037 and is not run on 038.
+          await assert.rejects(
+            tool(eventJournalMigration, { mode: 'inspect', ...shifts }),
+            /Expected unchanged schema036 and only reviewed migration037/,
+          );
+          // The ledger is the reviewed 001-038 of the repository, byte for byte.
           const pinned = JSON.parse(
             await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
           );
@@ -1572,7 +1588,7 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             await ledger(pool),
             pinned.map(({ version, checksum }) => ({ version, checksum })),
           );
-          assert.equal(pinned.length, 37);
+          assert.equal(pinned.length, 38);
           assert.equal(pinned[30].version, '031_edge_register_settings.sql');
           assert.equal(pinned[31].version, '032_edge_pos_discounts.sql');
           assert.equal(pinned[32].version, '033_edge_cash_shift_final_withdrawal.sql');
@@ -1580,6 +1596,7 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
           assert.equal(pinned[34].version, '035_edge_staff_roster.sql');
           assert.equal(pinned[35].version, '036_edge_personal_shifts.sql');
           assert.equal(pinned[36].version, '037_edge_event_journal.sql');
+          assert.equal(pinned[37].version, '038_edge_receipt_texts.sql');
           // 031 deliberately lets the menu-sync worker reach two 026 relations (payment methods
           // and their audit), so the historical 026 tool, which admits only the runtime and the POS
           // sync worker there, now refuses: it belongs to schema026 and is not run on 031.

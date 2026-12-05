@@ -183,5 +183,10 @@
     "version": "037_edge_event_journal.sql",
     "checksum": "40ad0cfd0c9a6a0fb4760fe08e0c80515277d9b47a971a1cfcec490e618c0965",
     "scope": "edge"
+  },
+  {
+    "version": "038_edge_receipt_texts.sql",
+    "checksum": "a9f05e72413e20ae3c5eff696f9664b8af3509fc17637101fdcef62049886cbe",
+    "scope": "edge"
   }
 ]

@@ -162,24 +162,102 @@ export const RegisterSettingsV3Schema = z
       ctx.addIssue({ code: 'custom', message: 'Discount names are unique' });
   });
 
+/**
+ * «Настройки точки» (cloud 102 / edge 038, docs/operations/backoffice-admin.md «Срез 3»): what
+ * the receipt of the point says besides the Webkassa form. Each text is up to two lines of at
+ * most 48 characters (one line of the 80 mm printer) per language, Kazakh and Russian, both or
+ * neither (the owner rule: Kazakh first and larger, Russian second). The address is the point's
+ * own address in both languages, both or neither.
+ */
+export const REGISTER_RECEIPT_LINE_MAX = 48;
+export const REGISTER_RECEIPT_LINES_MAX = 2;
+export const REGISTER_RECEIPT_ADDRESS_MAX = 200;
+/** No control characters; trimmed (a printer line never starts or ends with spaces). */
+const receiptText = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    // eslint-disable-next-line no-control-regex
+    .refine((v) => v === v.trim() && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v));
+const receiptLines = z
+  .array(receiptText(REGISTER_RECEIPT_LINE_MAX))
+  .max(REGISTER_RECEIPT_LINES_MAX);
+export const RegisterReceiptSchema = z
+  .strictObject({
+    address_kk: receiptText(REGISTER_RECEIPT_ADDRESS_MAX).nullable(),
+    address_ru: receiptText(REGISTER_RECEIPT_ADDRESS_MAX).nullable(),
+    /** Instead of «PickChick-ті таңдағаныңызға рахмет!» / «Спасибо, что выбрали PickChick!». */
+    thanks_kk: receiptLines,
+    thanks_ru: receiptLines,
+    /** The line at the very bottom (for example the Instagram of the point). */
+    footer_kk: receiptLines,
+    footer_ru: receiptLines,
+  })
+  .superRefine((r, ctx) => {
+    if ((r.address_kk === null) !== (r.address_ru === null))
+      ctx.addIssue({ code: 'custom', message: 'Address in both languages or none' });
+    if ((r.thanks_kk.length === 0) !== (r.thanks_ru.length === 0))
+      ctx.addIssue({ code: 'custom', message: 'Thanks in both languages or none' });
+    if ((r.footer_kk.length === 0) !== (r.footer_ru.length === 0))
+      ctx.addIssue({ code: 'custom', message: 'Footer in both languages or none' });
+  });
+/** A receipt block that says something (schema 4 carries only such a block). */
+export const registerReceiptFilled = (r: RegisterReceipt) =>
+  r.address_kk !== null || r.thanks_kk.length > 0 || r.footer_kk.length > 0;
+
+/**
+ * Schema 4 (cloud 102 / edge 038, «Настройки точки»): schema 3 plus `receipt`, the receipt texts
+ * and the address of the point. The cloud makes a schema 4 version only when the point has a
+ * receipt block that says something, and sends it only to an edge whose pull lists 4 in
+ * `accepts`; an edge with [1, 2, 3] (034-037) gets the schema 3 form (receipt left out,
+ * schema_version 3, its own checksum), older edges the older forms as before.
+ */
+export const REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT = 4;
+export const RegisterSettingsV4Schema = z
+  .strictObject({
+    schema_version: z.literal(REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT),
+    ...registerSettingsFields,
+    payment_types: z.array(RegisterPaymentTypeSchema).length(PosPaymentMethodSchema.options.length),
+    discounts: z.array(RegisterDiscountSchema).max(POS_DISCOUNTS_PER_VERSION),
+    receipt: RegisterReceiptSchema,
+  })
+  .superRefine((s, ctx) => {
+    settingsIssues(s, true).forEach((message) => ctx.addIssue({ code: 'custom', message }));
+    if (new Set(s.discounts.map((d) => d.id)).size !== s.discounts.length)
+      ctx.addIssue({ code: 'custom', message: 'Discount ids are unique' });
+    if (new Set(s.discounts.map((d) => d.name.toLowerCase())).size !== s.discounts.length)
+      ctx.addIssue({ code: 'custom', message: 'Discount names are unique' });
+    if (!registerReceiptFilled(s.receipt))
+      ctx.addIssue({ code: 'custom', message: 'Schema 4 carries a receipt block' });
+  });
+
 /** checksum: SHA-256 of the canonical JSON of `settings` (menu-sync protocol v1 canonicalisation). */
 export const RegisterSettingsDeliverySchema = z.strictObject({
   settings: RegisterSettingsSchema,
   checksum,
 });
-/** What a schema-2/3 edge (032, 034) parses: any form, the cloud picks by `accepts`. */
+/** What a schema-2/3/4 edge (032, 034, 038) parses: any form, the cloud picks by `accepts`. */
 export const RegisterSettingsAnyDeliverySchema = z.strictObject({
-  settings: z.union([RegisterSettingsSchema, RegisterSettingsV2Schema, RegisterSettingsV3Schema]),
+  settings: z.union([
+    RegisterSettingsSchema,
+    RegisterSettingsV2Schema,
+    RegisterSettingsV3Schema,
+    RegisterSettingsV4Schema,
+  ]),
   checksum,
 });
 export const RegisterSettingsPullRequestSchema = z.strictObject({
   /** Settings version the edge serves now, or null before the first one. */
   active: z.strictObject({ settings_id: uuid, version }).nullable(),
-  /** Schema versions this edge applies (032: [1, 2]; 034: [1, 2, 3]); absent = [1] (031). */
+  /**
+   * Schema versions this edge applies (032: [1, 2]; 034: [1, 2, 3]; 038: [1, 2, 3, 4]); absent =
+   * [1] (031). A cloud before 102 refuses 4 (400): the edge then asks with [1, 2, 3].
+   */
   accepts: z
-    .array(z.union([z.literal(1), z.literal(2), z.literal(3)]))
+    .array(z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]))
     .min(1)
-    .max(3)
+    .max(4)
     .refine((a) => new Set(a).size === a.length && a.includes(1))
     .optional(),
 });
@@ -240,6 +318,12 @@ export const PosRegisterSettingsSchema = z.strictObject({
   ),
   /** Edge 032 with a schema-2 version: the live discounts (POS 0.6.15 ignores the key). */
   discounts: z.array(PosDiscountSchema).max(POS_DISCOUNTS_PER_VERSION).optional(),
+  /**
+   * Edge 038 with a schema-4 version: the receipt texts and the address of the point («Настройки
+   * точки»); the printer of the cash desk prints them instead of its built-in lines. An older POS
+   * ignores the key.
+   */
+  receipt: RegisterReceiptSchema.optional(),
 });
 
 export type RegisterPaymentType = z.infer<typeof RegisterPaymentTypeSchema>;
@@ -248,6 +332,8 @@ export type RegisterCashType = z.infer<typeof RegisterCashTypeSchema>;
 export type RegisterSettings = z.infer<typeof RegisterSettingsSchema>;
 export type RegisterSettingsV2 = z.infer<typeof RegisterSettingsV2Schema>;
 export type RegisterSettingsV3 = z.infer<typeof RegisterSettingsV3Schema>;
+export type RegisterSettingsV4 = z.infer<typeof RegisterSettingsV4Schema>;
+export type RegisterReceipt = z.infer<typeof RegisterReceiptSchema>;
 export type RegisterSettingsDelivery = z.infer<typeof RegisterSettingsDeliverySchema>;
 export type RegisterSettingsPullRequest = z.infer<typeof RegisterSettingsPullRequestSchema>;
 export type RegisterSettingsReceipt = z.infer<typeof RegisterSettingsReceiptSchema>;

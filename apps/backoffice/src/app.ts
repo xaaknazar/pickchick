@@ -33,6 +33,8 @@ import { RegisterSettingsPage } from './register-settings.js';
 import { AdminUsersPage, InvitePage } from './admin-users.js';
 import { EventJournalView } from './event-journal.js';
 import { eventJournalAvailable, parseJournal } from './event-journal-model.js';
+import { BranchSettingsView } from './branch-settings.js';
+import { branchSettingsAvailable, parseBranchSettings } from './branch-settings-model.js';
 import {
   ADMIN_SECTION,
   adminUsersAvailable,
@@ -364,9 +366,28 @@ const journalView = new EventJournalView({
   changed: () => softRender(),
   manyBranches: () => model.branches.length > 1,
 });
-/** The section shows «Пользователи» и «Роли», «Журнал событий», or both. */
+// «Администрирование» -> «Настройки точки» (cloud 102), only with capabilities.branch_settings.
+const settingsView = new BranchSettingsView({
+  load: async () =>
+    parseBranchSettings(await model.operations(`branches/${operations.branch}/admin/settings`)),
+  execute: async (command, reason) => {
+    try {
+      if (await operations.execute(command, reason)) return null;
+      return operations.error ?? new ApiError('PENDING');
+    } catch (e) {
+      return e;
+    }
+  },
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+});
+/** The section shows «Пользователи» и «Роли», «Журнал событий», «Настройки точки» or several. */
 function adminShown() {
-  return adminUsersAvailable(operations.data) || eventJournalAvailable(operations.data);
+  return (
+    adminUsersAvailable(operations.data) ||
+    eventJournalAvailable(operations.data) ||
+    branchSettingsAvailable(operations.data)
+  );
 }
 // «Администрирование» -> «Пользователи» и «Роли» (cloud 100), only with capabilities.admin_users.
 const adminPage = new AdminUsersPage({
@@ -384,6 +405,7 @@ const adminPage = new AdminUsersPage({
   origin: () => location.origin,
   users: () => adminUsersAvailable(operations.data),
   journal: { shown: () => eventJournalAvailable(operations.data), view: journalView },
+  settings: { shown: () => branchSettingsAvailable(operations.data), view: settingsView },
 });
 // The page of the invite link: the person sets the password and is signed in at once.
 const invitePage = pendingInvite

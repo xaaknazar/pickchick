@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import {
   brandedFiscalRows,
+  encodeCp866,
   escposBytes,
   kazakhPickup,
   parseTicket,
+  printable,
   russian,
   ticketHtml,
   ticketRows,
@@ -308,4 +311,132 @@ test('the real form of receipt 132490612 (order 24, 26.11) gets the branded layo
     'Фискальный чек',
   ])
     assert.ok(texts.includes(kept), kept);
+});
+
+// «Настройки точки» (cloud 102 / edge 038, docs/operations/backoffice-admin.md «Срез 3»): the
+// receipt texts of the point. Without them the paper is byte for byte the paper of before 102
+// (the digests below are of the receipt above as printer.mjs printed it before the texts).
+const BEFORE_102 = {
+  escpos: '019f647569f2f34a963eb5c2ec07b82f822790c791ffddb860481215f5ba9866',
+  html: 'cf9a21fd4bf0e1c632f10d9548ec26e4cbe5a1bbd81aeb7e2794cc09f80cc48a',
+};
+const TEXTS = {
+  address_kk: 'Алматы қ., Абай даңғылы, 1',
+  address_ru: 'г. Алматы, проспект Абая, 1',
+  thanks_kk: ['Келгеніңізге рахмет!', 'Тағы күтеміз'],
+  thanks_ru: ['Спасибо, что пришли!', 'Ждём снова'],
+  footer_kk: ['Instagram: @synthetic.point'],
+  footer_ru: ['Instagram: @synthetic.point'],
+};
+const NONE = {
+  address_kk: null,
+  address_ru: null,
+  thanks_kk: [],
+  thanks_ru: [],
+  footer_kk: [],
+  footer_ru: [],
+};
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+
+test('without receipt texts the paper is byte for byte the paper of before 102', () => {
+  for (const receipt of [RECEIPT, { ...RECEIPT, texts: NONE }]) {
+    assert.equal(digest(escposBytes(ticket(receipt))), BEFORE_102.escpos);
+    assert.equal(digest(ticketHtml(ticket(receipt))), BEFORE_102.html);
+  }
+  const tail = brandedFiscalRows(ticket()).slice(-4);
+  assert.deepEqual(tail, [
+    { type: 'rule' },
+    { type: 'center', text: 'PickChick-ті таңдағаныңызға рахмет!' },
+    { type: 'center', text: 'Спасибо, что выбрали PickChick!' },
+    { type: 'small', text: 'pickchick.kz' },
+  ]);
+});
+
+test('receipt texts of the point: Kazakh lines first and larger, Russian second; the bottom line last', () => {
+  const rows = brandedFiscalRows(ticket({ ...RECEIPT, texts: TEXTS }));
+  assert.deepEqual(rows.slice(-8), [
+    { type: 'rule' },
+    { type: 'lead', text: 'Келгеніңізге рахмет!' },
+    { type: 'lead', text: 'Тағы күтеміз' },
+    { type: 'center', text: 'Спасибо, что пришли!' },
+    { type: 'center', text: 'Ждём снова' },
+    { type: 'small', text: 'pickchick.kz' },
+    { type: 'lead', text: 'Instagram: @synthetic.point' },
+    { type: 'center', text: 'Instagram: @synthetic.point' },
+  ]);
+  const all = rows.map((r) => r.text).join('\n');
+  assert.ok(!all.includes('Спасибо, что выбрали PickChick!'), 'the built-in thanks is replaced');
+  // The form names its fiscal address: the address of the settings is not printed twice.
+  assert.ok(!all.includes('проспект Абая'));
+  // Only the thanks: the bottom line stays absent.
+  const thanks = brandedFiscalRows(
+    ticket({ ...RECEIPT, texts: { ...NONE, thanks_kk: ['Рахмет!'], thanks_ru: ['Спасибо!'] } }),
+  );
+  assert.deepEqual(thanks.slice(-3), [
+    { type: 'lead', text: 'Рахмет!' },
+    { type: 'center', text: 'Спасибо!' },
+    { type: 'small', text: 'pickchick.kz' },
+  ]);
+  // Only the bottom line: the built-in thanks stays.
+  const footer = brandedFiscalRows(
+    ticket({ ...RECEIPT, texts: { ...NONE, footer_kk: ['Сайт'], footer_ru: ['Сайт'] } }),
+  );
+  assert.ok(footer.some((r) => r.text === 'Спасибо, что выбрали PickChick!'));
+  assert.deepEqual(footer.at(-2), { type: 'lead', text: 'Сайт' });
+});
+
+test('the address of the settings is printed only where the Webkassa form names none', () => {
+  const form = FORM.filter((l) => !/Алатау|Рахымов|Алматы/.test(l.value));
+  const rows = brandedFiscalRows(
+    parseTicket({
+      kind: 'fiscal',
+      fiscal_lines: form,
+      printed_at: '2026-11-26T07:01:10Z',
+      terminal_label: 'ТЦ Abay Plaza',
+      receipt: { ...RECEIPT, texts: TEXTS },
+    }),
+  );
+  assert.deepEqual(rows.slice(1, 4), [
+    { type: 'center', text: 'ТЦ Abay Plaza' },
+    { type: 'lead', text: 'Алматы қ., Абай даңғылы, 1' },
+    { type: 'center', text: 'г. Алматы, проспект Абая, 1' },
+  ]);
+  assert.ok(!rows.some((r) => /^(Мекенжай|Адрес)/.test(r.text ?? '')));
+});
+
+test('HTML and ESC/POS print the Kazakh line larger: a bold 12.5pt line, bold double height on paper', () => {
+  const receipt = ticket({ ...RECEIPT, texts: TEXTS });
+  const html = ticketHtml(receipt);
+  assert.match(html, /\.lead \{ text-align: center; font-size: 12\.5pt; font-weight: bold; \}/);
+  assert.match(
+    html,
+    /<div class="lead">Келгеніңізге рахмет!<\/div>\n<div class="lead">Тағы күтеміз<\/div>\n<div class="center">Спасибо, что пришли!<\/div>/,
+  );
+  const bytes = escposBytes(receipt);
+  const lead = Buffer.from([0x1b, 0x61, 0x01, 0x1d, 0x21, 0x01, 0x1b, 0x45, 0x01]);
+  const at = bytes.indexOf(lead);
+  assert.ok(at > 0, 'center, double height, bold');
+  // One block per Kazakh line (two of the thanks, one of the bottom line), each closed by bold
+  // off, normal size and left; the PC866 printer gets the Kazakh letters spelled out.
+  let blocks = 0;
+  for (let i = bytes.indexOf(lead); i >= 0; i = bytes.indexOf(lead, i + 1)) blocks++;
+  assert.equal(blocks, 3);
+  const close = Buffer.from([0x1b, 0x45, 0x00, 0x1d, 0x21, 0x00, 0x1b, 0x61, 0x00]);
+  const first = bytes.subarray(at + lead.length, bytes.indexOf(close, at));
+  assert.deepEqual(first, Buffer.from([...encodeCp866(printable('Келгеніңізге рахмет!')), 0x0a]));
+  assert.notEqual(digest(bytes), BEFORE_102.escpos);
+});
+
+test('receipt texts are validated strictly: two lines of 48, both languages or neither', () => {
+  assert.equal(ticket({ ...RECEIPT, texts: TEXTS }).receipt.texts.thanks_kk.length, 2);
+  for (const texts of [
+    { ...TEXTS, thanks_kk: ['1', '2', '3'] },
+    { ...TEXTS, footer_ru: ['я'.repeat(49)] },
+    { ...TEXTS, thanks_ru: [] },
+    { ...TEXTS, address_ru: null },
+    { ...TEXTS, footer_kk: ['строка\nвторая'] },
+    { ...TEXTS, extra: 'x' },
+    { ...TEXTS, address_kk: 'а'.repeat(201) },
+  ])
+    assert.throws(() => ticket({ ...RECEIPT, texts }), /INVALID_TICKET/);
 });

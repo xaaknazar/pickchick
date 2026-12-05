@@ -135,6 +135,10 @@ ADMIN_FILES = (
     # imports the module that lists the runtime rights the 037 trigger uses (037 grants nothing).
     'infra/windows/event-journal-grants.mjs',
     'infra/windows/event-journal-upgrade-db.mjs',
+    # «Настройки точки» (edge 038, owner 05.12.2026): the guarded edge 037 -> 038 step for a running
+    # point (update-runtime-head-038.ps1 follows); it reads the reviewed ledger next to it (038
+    # grants nothing and creates nothing).
+    'infra/windows/receipt-texts-upgrade-db.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.

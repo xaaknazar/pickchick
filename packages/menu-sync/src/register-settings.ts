@@ -5,12 +5,14 @@ import {
   REGISTER_BUILTIN_REASON_CODES,
   REGISTER_SETTINGS_SCHEMA_VERSION,
   REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS,
+  REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT,
   REGISTER_SETTINGS_SCHEMA_VERSION_WOLT,
   RegisterSettingsReceiptResultSchema,
   RegisterSettingsReceiptSchema,
   RegisterSettingsSchema,
   RegisterSettingsV2Schema,
   RegisterSettingsV3Schema,
+  RegisterSettingsV4Schema,
   UuidSchema,
 } from '@pickchick/contracts';
 import type {
@@ -20,6 +22,7 @@ import type {
   RegisterSettings as RegisterSettingsV1,
   RegisterSettingsV2,
   RegisterSettingsV3,
+  RegisterSettingsV4,
   RegisterSettingsPullRequest,
   RegisterSettingsReceipt,
   RegisterSettingsRejectReason,
@@ -52,10 +55,18 @@ export const POS_DISCOUNTS_MIGRATION = '032_edge_pos_discounts.sql';
  */
 export const WOLT_CHANNEL_MIGRATION = '034_edge_wolt_channel.sql';
 /**
- * A version this edge applies: schema 1, schema 2 with the discounts (edge 032), or schema 3 with
- * the ninth payment method (edge 034).
+ * «Настройки точки» (edge schema038, docs/operations/backoffice-admin.md «Срез 3»): the snapshot
+ * table also holds settings schema 4 (schema 3 plus `receipt`: the address and the receipt texts
+ * of the point). Only with 038 does this edge pull with accepts [1, 2, 3, 4], apply a schema-4
+ * version and name the texts in GET pos/config; before it, exactly as 034-037.
  */
-export type RegisterSettings = RegisterSettingsV1 | RegisterSettingsV2 | RegisterSettingsV3;
+export const RECEIPT_TEXTS_MIGRATION = '038_edge_receipt_texts.sql';
+/**
+ * A version this edge applies: schema 1, schema 2 with the discounts (edge 032), schema 3 with
+ * the ninth payment method (edge 034), or schema 4 with the receipt texts (edge 038).
+ */
+export type RegisterSettings =
+  RegisterSettingsV1 | RegisterSettingsV2 | RegisterSettingsV3 | RegisterSettingsV4;
 
 type Db = Pick<DatabaseClient | DatabasePool, 'query'>;
 
@@ -161,6 +172,7 @@ function checkedSettings(
   raw: Record<string, unknown>,
   discounts: boolean,
   wolt: boolean,
+  receipt: boolean,
 ): RegisterSettings {
   const schema =
     raw.schema_version === REGISTER_SETTINGS_SCHEMA_VERSION
@@ -169,7 +181,9 @@ function checkedSettings(
         ? RegisterSettingsV2Schema
         : wolt && raw.schema_version === REGISTER_SETTINGS_SCHEMA_VERSION_WOLT
           ? RegisterSettingsV3Schema
-          : null;
+          : receipt && raw.schema_version === REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT
+            ? RegisterSettingsV4Schema
+            : null;
   if (!schema) throw new RegisterSettingsRejection('SCHEMA_UNSUPPORTED');
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new RegisterSettingsRejection('INVALID_SETTINGS');
@@ -198,14 +212,27 @@ export async function woltChannelInstalled(db: Db): Promise<boolean> {
   );
 }
 
+/** Edge schema038 is in the ledger: settings schema 4 (the receipt texts) is taken. */
+export async function receiptTextsInstalled(db: Db): Promise<boolean> {
+  return Boolean(
+    (
+      await db.query("SELECT 1 FROM schema_migrations WHERE scope = 'edge' AND version = $1", [
+        RECEIPT_TEXTS_MIGRATION,
+      ])
+    ).rowCount,
+  );
+}
+
 /** Parses a stored version by its own schema (the checksum covers the bytes as delivered). */
 export function parseStoredSettings(payload: unknown): RegisterSettings {
   const version = (payload as { schema_version?: unknown } | null)?.schema_version;
-  return version === REGISTER_SETTINGS_SCHEMA_VERSION_WOLT
-    ? RegisterSettingsV3Schema.parse(payload)
-    : version === REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS
-      ? RegisterSettingsV2Schema.parse(payload)
-      : RegisterSettingsSchema.parse(payload);
+  return version === REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT
+    ? RegisterSettingsV4Schema.parse(payload)
+    : version === REGISTER_SETTINGS_SCHEMA_VERSION_WOLT
+      ? RegisterSettingsV3Schema.parse(payload)
+      : version === REGISTER_SETTINGS_SCHEMA_VERSION_DISCOUNTS
+        ? RegisterSettingsV2Schema.parse(payload)
+        : RegisterSettingsSchema.parse(payload);
 }
 
 async function insertReceipt(db: DatabaseClient, receipt: RegisterSettingsReceipt) {
@@ -298,6 +325,7 @@ export async function applyRegisterSettings(
         raw,
         await posDiscountsInstalled(db),
         await woltChannelInstalled(db),
+        await receiptTextsInstalled(db),
       );
       const active = (
         await db.query<{ version: number }>(
@@ -376,7 +404,7 @@ const bySort = <T extends { sort: number }>(items: readonly T[]) =>
 
 /** A discount of the version as the POS lists it (PosDiscountSchema; edge 032). */
 export function posDiscount(
-  discount: (RegisterSettingsV2 | RegisterSettingsV3)['discounts'][number],
+  discount: (RegisterSettingsV2 | RegisterSettingsV3 | RegisterSettingsV4)['discounts'][number],
 ): PosDiscount {
   return {
     id: discount.id,
@@ -398,7 +426,8 @@ export function posDiscount(
  * What GET pos/config shows the POS (PosRegisterSettingsSchema): payment names and order, the
  * active removal reasons and cash in/out types, each ordered by sort (ties keep version order).
  * A schema-2/3 version (edge 032/034) adds its discounts in version order; schema 1 has no key.
- * payment_names lists the methods of the version: eight, nine with Wolt (schema 3).
+ * payment_names lists the methods of the version: eight, nine with Wolt (schema 3). A schema-4
+ * version (edge 038) adds its receipt block (`receipt`) as it is.
  */
 export function posRegisterSettings(settings: RegisterSettings): PosRegisterSettings {
   const payments = bySort(settings.payment_types);
@@ -419,6 +448,9 @@ export function posRegisterSettings(settings: RegisterSettings): PosRegisterSett
     ),
     ...(settings.schema_version !== REGISTER_SETTINGS_SCHEMA_VERSION
       ? { discounts: settings.discounts.map(posDiscount) }
+      : {}),
+    ...(settings.schema_version === REGISTER_SETTINGS_SCHEMA_VERSION_RECEIPT
+      ? { receipt: settings.receipt }
       : {}),
   };
 }
@@ -479,8 +511,8 @@ export async function registerSettingsReadiness(db: Db): Promise<RegisterSetting
 
 /**
  * What the edge reports on every pull: the version it serves now and, with 032, the settings
- * schemas it applies (accepts [1, 2]; with 034 [1, 2, 3]; a 031 edge sends no accepts and gets
- * schema 1).
+ * schemas it applies (accepts [1, 2]; with 034 [1, 2, 3]; with 038 [1, 2, 3, 4]; a 031 edge sends
+ * no accepts and gets schema 1).
  */
 export async function registerSettingsReport(
   db: Db,
@@ -495,7 +527,13 @@ export async function registerSettingsReport(
   return {
     active: active ? { settings_id: active.settings_id, version: active.version } : null,
     ...((await posDiscountsInstalled(db))
-      ? { accepts: ((await woltChannelInstalled(db)) ? [1, 2, 3] : [1, 2]) as (1 | 2 | 3)[] }
+      ? {
+          accepts: ((await woltChannelInstalled(db))
+            ? (await receiptTextsInstalled(db))
+              ? [1, 2, 3, 4]
+              : [1, 2, 3]
+            : [1, 2]) as (1 | 2 | 3 | 4)[],
+        }
       : {}),
   };
 }
@@ -584,17 +622,24 @@ export async function syncRegisterSettingsOnce(
     try {
       body = await pull(report);
     } catch (error) {
+      // A cloud before «Настройки точки» (102) refuses accepts 4 (400): ask as a 034 edge does.
       // A cloud before the Wolt release (096) refuses accepts 3 (400): ask as a 032 edge does, it
       // then delivers schema 2 at most. A cloud before the discounts release (094) knows no
       // accepts and refuses the field (400): ask as a 031 edge does, it then delivers schema 1.
       if (!report.accepts || httpStatus(error) !== 400) throw error;
       body = undefined;
-      if (report.accepts.includes(3))
+      const fallbacks: (1 | 2 | 3 | 4)[][] = [
+        ...(report.accepts.includes(4) ? [[1, 2, 3] as (1 | 2 | 3 | 4)[]] : []),
+        ...(report.accepts.includes(3) ? [[1, 2] as (1 | 2 | 3 | 4)[]] : []),
+      ];
+      for (const accepts of fallbacks) {
         try {
-          body = await pull({ active: report.active, accepts: [1, 2] });
+          body = await pull({ active: report.active, accepts });
+          break;
         } catch (retry) {
           if (httpStatus(retry) !== 400) throw retry;
         }
+      }
       if (body === undefined) body = await pull({ active: report.active });
     }
     if (!isRecord(body) || Object.keys(body).join(',') !== 'delivery')

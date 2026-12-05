@@ -12,6 +12,12 @@ export const ADMIN_SECTION = [
   'Пользователи кабинета, их роли на точках, права ролей и журнал событий',
 ] as const;
 export const ADMIN_PERMISSION = 'admin.users';
+/**
+ * The rights only the ready role «Владелец» holds (roles.ts BACKOFFICE_ADMIN_PERMISSIONS): the
+ * people and roles (cloud 100) and «Настройки точки» (cloud 102). A role of the owner never
+ * carries them; the server refuses them as well.
+ */
+export const OWNER_ONLY_PERMISSIONS: readonly string[] = [ADMIN_PERMISSION, 'admin.settings'];
 export const REASON_MIN = 3;
 export const REASON_MAX = 500;
 export const PASSWORD_MIN = 16;
@@ -345,7 +351,7 @@ export const manageableBranches = (view: AdminView) => view.branches.filter((b) 
 /** The rights of a template, as a starting point of a new role. */
 export function templateRights(view: AdminView, base: string): string[] {
   const r = view.roles.find((x) => x.system && x.code === base);
-  return r ? r.permissions.filter((p) => p !== ADMIN_PERMISSION) : ['reports.read'];
+  return r ? r.permissions.filter((p) => !OWNER_ONLY_PERMISSIONS.includes(p)) : ['reports.read'];
 }
 /** The command of the role editor; reports.read is always part of a role. */
 export function saveRoleCommand(
@@ -356,7 +362,7 @@ export function saveRoleCommand(
 ) {
   const set = new Set(permissions);
   set.add('reports.read');
-  set.delete(ADMIN_PERMISSION);
+  for (const p of OWNER_ONLY_PERMISSIONS) set.delete(p);
   return {
     type: 'save_role' as const,
     ...(role ? { role_id: role.id, expected_revision: role.revision } : {}),

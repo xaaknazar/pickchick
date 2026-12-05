@@ -173,8 +173,12 @@ export type BackofficeP2Permission = (typeof BACKOFFICE_P2_PERMISSIONS)[number];
  * them roles per point, disable them and keep the own roles. Only the ready role «Владелец» has it
  * (never a role of the code matrices below, never an own role); it exists only while
  * BACKOFFICE_USERS_ENABLED is on, since only a bo_user_roles role carries it.
+ *
+ * Slice 3 (cloud 102, owner 05.12.2026): admin.settings, «Настройки точки» (address, phone,
+ * opening hours, the start of the business day, the receipt texts; branch-settings.ts). The same
+ * rule: only «Владелец», never a code role or an own role.
  */
-export const BACKOFFICE_ADMIN_PERMISSIONS = ['admin.users'] as const;
+export const BACKOFFICE_ADMIN_PERMISSIONS = ['admin.users', 'admin.settings'] as const;
 export type BackofficeAdminPermission = (typeof BACKOFFICE_ADMIN_PERMISSIONS)[number];
 export type BackofficeAnyPermission =
   | BackofficePermission
@@ -369,7 +373,8 @@ export function requirePermission(
 
 /**
  * The ready roles of cloud 100 (bo_roles, system): code, name and the rights of the code matrices
- * (P0, P1, P2; «Владелец» = the manager plus admin.users). The migration stores the same lists; a
+ * (P0, P1, P2; «Владелец» = the manager plus admin.users and, cloud 102, admin.settings). The
+ * migrations store the same lists; a
  * unit test keeps them equal. The runtime takes these, never the stored copy.
  */
 export const SYSTEM_ROLE_IDS = Object.freeze({
@@ -393,7 +398,9 @@ const codeRights = (role: BackofficeEffectiveRole): BackofficeAnyPermission[] =>
   ...P2_ROLE_PERMISSIONS[role],
 ];
 export function systemRolePermissions(code: SystemRoleCode): BackofficeAnyPermission[] {
-  return code === 'owner' ? [...codeRights('manager'), 'admin.users'] : codeRights(code);
+  return code === 'owner'
+    ? [...codeRights('manager'), ...BACKOFFICE_ADMIN_PERMISSIONS]
+    : codeRights(code);
 }
 const OWNER_ROLE: BackofficeCustomRole = Object.freeze({
   id: SYSTEM_ROLE_IDS.owner,
@@ -406,7 +413,8 @@ const OWNER_ROLE: BackofficeCustomRole = Object.freeze({
 /**
  * The role a bo_user_roles row gives (cloud 100): a ready code role is that code role (so its P1
  * features and the calculator behave exactly as for a grant), «Владелец» is the manager plus
- * admin.users, an own role has exactly its stored rights (known ones only, never admin.users).
+ * admin.users (and admin.settings), an own role has exactly its stored rights (known ones only,
+ * never an admin.* right).
  */
 export function roleOfUser(user: UserRoleGrant): BackofficeRole {
   if (user.system) {
@@ -423,7 +431,8 @@ export function roleOfUser(user: UserRoleGrant): BackofficeRole {
     base: user.base_role === 'owner' ? 'manager' : user.base_role,
     permissions: Object.freeze(
       user.permissions.filter(
-        (p): p is BackofficeAnyPermission => known.has(p) && p !== 'admin.users',
+        (p): p is BackofficeAnyPermission =>
+          known.has(p) && !(BACKOFFICE_ADMIN_PERMISSIONS as readonly string[]).includes(p),
       ),
     ),
     system: false,

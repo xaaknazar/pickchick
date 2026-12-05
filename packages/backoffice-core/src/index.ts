@@ -6,6 +6,14 @@ import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/
 import { backofficeUsersEnabled, bearerManager, branchAccess } from '@pickchick/catalog-admin';
 import { adminUsersReadable } from './admin-users.js';
 import { AUDIT_READ_PERMISSION } from './event-journal.js';
+import {
+  BRANCH_SETTINGS_PERMISSION,
+  BranchSettingsRequest,
+  readBranchSettings,
+  saveBranchSettings,
+  type BranchSettingsRequestInput,
+} from './branch-settings.js';
+import { branchSettingsReady, branchSettingsWritable } from './branch-settings-store.js';
 import { CommerceRepository, CommerceError, digest } from '@pickchick/commerce-core';
 import {
   BackofficeError as ErrorCode,
@@ -201,6 +209,8 @@ export * from './store-documents.js';
 export * from './store-sales-acts.js';
 export * from './store-place-rules.js';
 export * from './register-settings.js';
+export * from './branch-settings.js';
+export * from './branch-settings-store.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
@@ -286,6 +296,17 @@ export class Backoffice {
     private enabled = false,
     private options: BackofficeOptions = {},
   ) {}
+  /**
+   * «Администрирование» -> «Настройки точки» (cloud 102, branch-settings.ts): GET .../admin/settings
+   * for admin.settings; NOT_READY without 102 or its read right.
+   */
+  async branchSettings(token: string, branch: string) {
+    return transaction(this.pool, async (db) => {
+      await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      await this.scope(db, token, branch, BRANCH_SETTINGS_PERMISSION);
+      return readBranchSettings(db, branch, { canEdit: true });
+    });
+  }
   async restoreReviews(token: string, branch: string, query: unknown = {}) {
     return transaction(this.pool, async (db) => {
       await this.scope(db, token, branch);
@@ -968,6 +989,11 @@ export class Backoffice {
           can(actor.effective, AUDIT_READ_PERMISSION)
             ? { event_journal: true }
             : {}),
+          // «Настройки точки» (cloud 102): GET .../admin/settings for admin.settings («Владелец»)
+          // while 102 is readable; no flag (only a cabinet role holds the right).
+          ...(can(actor.effective, BRANCH_SETTINGS_PERMISSION) && (await branchSettingsReady(db))
+            ? { branch_settings: true }
+            : {}),
         },
       };
     });
@@ -1466,6 +1492,24 @@ export class Backoffice {
     if (!(STAFF_PIN_COMMANDS as readonly unknown[]).includes(type)) return null;
     return parse(StaffPinRequest, input);
   }
+  /**
+   * «Настройки точки» (branch-settings.ts, cloud 102): branch_settings_save is parsed by its own
+   * envelope (no flag: it needs admin.settings and 102 with its rights, checked in the
+   * transaction; the settings are checked there by their schema, with the path of the refusal).
+   */
+  private branchSettingsRequest(input: unknown): BranchSettingsRequestInput | null {
+    const command =
+      input !== null && typeof input === 'object'
+        ? (input as { command?: unknown }).command
+        : undefined;
+    if (
+      command === null ||
+      typeof command !== 'object' ||
+      (command as { type?: unknown }).type !== 'branch_settings_save'
+    )
+      return null;
+    return parse(BranchSettingsRequest, input);
+  }
   async command(token: string, branch: string, input: unknown) {
     const pinRequest = this.staffPinRequest(input);
     // The scrypt work of a new PIN runs before the command transaction (no lock held), and only
@@ -1481,8 +1525,10 @@ export class Backoffice {
       | P2RequestInput
       | RegisterSettingsRequestInput
       | CashShiftRequestInput
-      | StaffPinRequestInput =
+      | StaffPinRequestInput
+      | BranchSettingsRequestInput =
       pinRequest ??
+      this.branchSettingsRequest(input) ??
       this.registerRequest(input) ??
       this.cashShiftRequest(input) ??
       this.p1Request(input) ??
@@ -1500,16 +1546,18 @@ export class Backoffice {
       ? p2Permissions[0]!
       : c0.type === 'register_settings_publish'
         ? REGISTER_SETTINGS_PERMISSION
-        : c0.type === 'cash_shift_accept'
-          ? CASH_SHIFTS_ACCEPT_PERMISSION
-          : c0.type === 'staff_pin_set' || c0.type === 'staff_pin_clear'
-            ? STAFF_PIN_PERMISSION
-            : c0.type in P1_COMMAND_PERMISSIONS
-              ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
-              : commandPermission(
-                  c0 as z.infer<typeof Request>['command'],
-                  this.options.calculatorEnabled === true,
-                );
+        : c0.type === 'branch_settings_save'
+          ? BRANCH_SETTINGS_PERMISSION
+          : c0.type === 'cash_shift_accept'
+            ? CASH_SHIFTS_ACCEPT_PERMISSION
+            : c0.type === 'staff_pin_set' || c0.type === 'staff_pin_clear'
+              ? STAFF_PIN_PERMISSION
+              : c0.type in P1_COMMAND_PERMISSIONS
+                ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
+                : commandPermission(
+                    c0 as z.infer<typeof Request>['command'],
+                    this.options.calculatorEnabled === true,
+                  );
     try {
       return await transaction(this.pool, async (db) => {
         const actor = await this.scope(db, token, branch, permission);
@@ -1703,6 +1751,19 @@ export class Backoffice {
           // discount editor is available.
           const done = await publishRegisterSettings(db, branch, actor.id, c, {
             discounts: await discountsAvailable(db, this.options),
+          });
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'branch_settings_save') {
+          // «Настройки точки» (branch-settings.ts, owner 05.12.2026): 102 with its rights; the
+          // right admin.settings («Владелец»). The same settings are a no-op; new receipt texts
+          // publish a register settings version (schema 4) in this transaction.
+          if (!(await branchSettingsWritable(db))) throw new ErrorCode('NOT_READY');
+          const done = await saveBranchSettings(db, branch, actor.organization_id, actor.id, {
+            request_id: req.request_id,
+            reason: req.reason,
+            command: c,
           });
           result = done.result;
           before = done.before;

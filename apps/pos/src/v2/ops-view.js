@@ -232,9 +232,11 @@ export function fiscalTicket(
 /**
  * What the branded fiscal receipt adds to the Webkassa form (owner 26.11): the order number,
  * pickup, what the guest chose under each line, the comment, cash received and change, and the
- * shift cashier's first name instead of the Webkassa cabinet owner.
+ * shift cashier's first name instead of the Webkassa cabinet owner. With «Настройки точки» (edge
+ * 038) also the address and the receipt texts of the point (`texts`, pos/config register_settings
+ * receipt); without them the printer keeps its built-in lines.
  */
-export function receiptOf(order, sale, actor) {
+export function receiptOf(order, sale, actor, texts = undefined) {
   const comment = order?.snapshot?.details?.kitchen_comment?.trim();
   const cashier = actor?.name?.trim().split(/\s+/)[0];
   return {
@@ -250,6 +252,7 @@ export function receiptOf(order, sale, actor) {
     ...(cashier ? { cashier: cashier.slice(0, 40) } : {}),
     ...(sale.cash_tendered_minor ? { cash_tendered_minor: sale.cash_tendered_minor } : {}),
     ...(sale.change_minor ? { change_minor: sale.change_minor } : {}),
+    ...(texts ? { texts } : {}),
   };
 }
 /** The non-fiscal order ticket of a paid order (section 5.8): number, pickup, lines, payment. */
@@ -995,7 +998,12 @@ export class OpsView {
       return true;
     }
     const receipt = context
-      ? receiptOf(context.order, context.sale, this.model.state.actor)
+      ? receiptOf(
+          context.order,
+          context.sale,
+          this.model.state.actor,
+          this.model.state.posConfig?.register_settings?.receipt,
+        )
       : undefined;
     await this.print(fiscalTicket(status.print, this.terminalLabel, undefined, receipt));
     return true;
