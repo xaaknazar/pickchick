@@ -738,3 +738,80 @@ export function versionEditable(
 ): boolean {
   return canPast || (canWrite && v.date_from >= today);
 }
+
+export type PrintSheetModel = {
+  title: string;
+  facts: [string, string][];
+  head: string[];
+  rows: string[][];
+  footer: string[];
+  sections: [string, string][];
+  signatures: string;
+};
+
+/** Printable technological card (TTK) for kitchen and accounting, matching iiko's card facts. */
+export function chartPrintModel(
+  card: NomenclatureCard,
+  version: ChartVersion,
+  context: {
+    group?: string;
+    cookingPlace?: string;
+    departments?: Map<string, string>;
+  } = {},
+): PrintSheetModel {
+  const total = versionCost(version);
+  const unit = card.item.unit;
+  const facts: [string, string][] = [
+    ['Артикул', card.item.num || '-'],
+    ['Тип', TYPE_LABELS[card.item.type]],
+    ...(context.group ? ([['Группа', context.group]] as [string, string][]) : []),
+    ...(context.cookingPlace
+      ? ([['Место приготовления', context.cookingPlace]] as [string, string][])
+      : []),
+    ['Действует', periodText(version)],
+    ['Выход', quantityText(version.assembled_amount, unit)],
+    ['Списание', writeoffText(version, context.departments ?? new Map())],
+    [
+      'Себестоимость выхода',
+      `${money(total.total_minor)} ₸${total.complete ? '' : ' (не все цены)'}`,
+    ],
+    [
+      `Себестоимость на ${dmy(card.date)}`,
+      card.item.cost_minor === null
+        ? '-'
+        : `${money(card.item.cost_minor)} ₸${unit ? ` за 1 ${unit}` : ''}`,
+    ],
+  ];
+  if (card.item.type === 'DISH' && BigInt(card.item.sale_price_minor) > 0n) {
+    facts.push(['Цена продажи', `${money(card.item.sale_price_minor)} ₸`]);
+    facts.push(['Фудкост', foodCost(card.item.cost_minor, card.item.sale_price_minor) ?? '-']);
+  }
+  const rows = version.lines.map((l, idx) => [
+    String(idx + 1),
+    l.name ?? 'удалённая позиция',
+    l.unit ?? '-',
+    quantityText(l.amount_in),
+    quantityText(l.amount_middle),
+    quantityText(l.amount_out),
+    l.unit_cost_minor === null ? '-' : money(l.unit_cost_minor),
+    l.cost_minor === null ? '-' : money(l.cost_minor),
+  ]);
+  const sections = (
+    [
+      ['Технология приготовления', version.technology],
+      ['Описание', version.description],
+      ['Внешний вид', version.appearance],
+      ['Органолептика', version.organoleptic],
+      ['Комментарий к выходу', version.output_comment],
+    ] as [string, string][]
+  ).filter(([, text]) => text.trim().length > 0);
+  return {
+    title: `Технологическая карта - ${card.item.name}`,
+    facts,
+    head: ['№', 'Ингредиент', 'Ед.', 'Брутто', 'Нетто', 'Выход', 'Цена за ед., ₸', 'Сумма, ₸'],
+    rows,
+    footer: ['', 'Итого', '', '', '', '', '', `${money(total.total_minor)} ₸`],
+    sections,
+    signatures: 'Составил: ____________________   Утвердил: ____________________',
+  };
+}

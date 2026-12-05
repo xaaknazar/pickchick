@@ -16,11 +16,13 @@ import {
   almatyMoment,
   amountText,
   balanceRows,
+  balancesCsvRows,
   balancesView,
   blankLine,
   commandReason,
   defaultStore,
   documentActions,
+  documentPrintModel,
   documentTitle,
   documentView,
   documentsQuery,
@@ -1138,4 +1140,119 @@ test('«Сформировать акт реализации»: the documents of
       assert.doesNotMatch(salesDocumentText(d), /[—–]/);
       assert.doesNotMatch(salesDocumentText(d).toLowerCase(), /тест/);
     }
+});
+
+test('balancesCsvRows & documentPrintModel: CSV export and printable sheets for 090 documents', () => {
+  const csv = balancesCsvRows('Склад Кухня', '2026-12-04T10:15', [
+    {
+      store_id: KITCHEN,
+      item_id: randomUUID(),
+      num: '00001',
+      name: 'Филе',
+      type: 'GOODS',
+      unit: 'кг',
+      amount: '12.5',
+      sum_minor: '2500000',
+      avg_cost_minor: '200000',
+    },
+  ]);
+  assert.equal(csv.length, 2);
+  assert.equal(csv[0][0], 'Склад');
+  assert.deepEqual(csv[1].slice(0, 9), [
+    'Склад Кухня',
+    '04.12.2026 10:15',
+    '00001',
+    'Филе',
+    'GOODS',
+    '12,5',
+    'кг',
+    '2000,00',
+    '25000,00',
+  ]);
+
+  const stores = [
+    { id: KITCHEN, name: 'Склад Кухня', is_default: true, deleted: false },
+    { id: BAR, name: 'Склад Бар', is_default: false, deleted: false },
+  ];
+  const inv = documentPrintModel(
+    {
+      id: randomUUID(),
+      revision: 1,
+      document_type: 'inventory',
+      date_at: '2026-12-04T10:00',
+      store_id: KITCHEN,
+      store_to_id: '',
+      counteragent: '',
+      account: '',
+      comment: 'Проверка',
+      lines: [
+        {
+          item_id: randomUUID(),
+          amount: '9',
+          sum: '',
+          direction: '',
+          name: 'Филе',
+          num: '00001',
+          unit: 'кг',
+          book_amount: '10',
+          cost_minor: '200000',
+        },
+      ],
+    },
+    null,
+    stores,
+  );
+  assert.equal(inv.title, 'Инвентаризация (черновик)');
+  assert.equal(inv.rows[0][4], '10');
+  assert.equal(inv.rows[0][5], '9');
+  assert.equal(inv.rows[0][6], '-1');
+  assert.match(inv.signatures, /Комиссия/);
+
+  const transfer = documentPrintModel(
+    {
+      id: randomUUID(),
+      revision: 2,
+      document_type: 'internal_transfer',
+      date_at: '2026-12-04T12:00',
+      store_id: KITCHEN,
+      store_to_id: BAR,
+      counteragent: '',
+      account: '',
+      comment: '',
+      lines: [
+        {
+          item_id: randomUUID(),
+          amount: '4',
+          sum: '',
+          direction: '',
+          name: 'Филе',
+          num: '00001',
+          unit: 'кг',
+          book_amount: null,
+          cost_minor: '800000',
+        },
+      ],
+    },
+    {
+      id: randomUUID(),
+      document_type: 'internal_transfer',
+      number: '7',
+      date_at: '2026-12-04T12:00',
+      status: 'processed',
+      store_id: KITCHEN,
+      store_to_id: BAR,
+      counteragent: '',
+      account: '',
+      comment: '',
+      revision: 2,
+      source: 'manager',
+      source_day: null,
+      updated_at: '2026-12-04T07:00:00Z',
+      lines: [],
+    },
+    stores,
+  );
+  assert.equal(transfer.title, 'Внутреннее перемещение № 7');
+  assert.match(transfer.signatures, /Сдал/);
+  assert.doesNotMatch(transfer.title, /[—–]/);
 });
