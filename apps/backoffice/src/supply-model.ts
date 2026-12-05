@@ -830,3 +830,42 @@ export function importCountRows(counts: ImportCounts): [string, string][] {
       counts[key] > 0,
   ).map(([key, label]) => [label, String(counts[key])]);
 }
+
+/** CSV export for the «Поставщики и цены» directory (Excel Russian locale, formula-safe). */
+export function suppliersCsv(view: SuppliersView): string[][] {
+  return [
+    ['Поставщик', 'Вид', 'Цен в прайсе', 'Последняя цена с', 'Состояние'],
+    ...view.suppliers.map((s) => [
+      csvTextCell(s.name),
+      SUPPLIER_KIND_LABELS[s.kind],
+      String(s.prices),
+      s.last_valid_from ? dmy(s.last_valid_from) : '',
+      s.active ? 'Работает' : 'В архиве',
+    ]),
+  ];
+}
+/** CSV export for one supplier's price list (Excel Russian locale, formula-safe). */
+export function supplierPricesCsv(
+  supplier: Pick<Supplier, 'name' | 'kind'>,
+  prices: readonly SupplierPrice[],
+  today: string,
+): string[][] {
+  return [
+    ['Поставщик', csvTextCell(supplier.name), SUPPLIER_KIND_LABELS[supplier.kind]],
+    [],
+    ['Позиция', 'Цена, ₸', 'Единица', 'С какого дня', 'Статус', 'Источник', 'Версия', 'Обновлено'],
+    ...prices.map((p) => {
+      const updated = `${almatyTime(p.updated_at)}${p.updated_by_name ? ', ' + p.updated_by_name : ''}`;
+      return [
+        csvTextCell(p.ingredient_name ?? 'Позиция'),
+        csvTenge(p.price_minor),
+        UNIT_LABELS[p.unit] ?? p.unit,
+        dmy(p.valid_from),
+        p.in_force ? 'В силе' : p.valid_from > today ? 'Будет' : 'Прошлая',
+        p.source === 'import' ? 'Импорт' : 'Вручную',
+        String(p.revision),
+        csvTextCell(updated),
+      ];
+    }),
+  ];
+}

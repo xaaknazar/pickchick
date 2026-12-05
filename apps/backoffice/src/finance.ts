@@ -11,7 +11,13 @@ import {
   type JournalRow,
   type FinanceHistoryEvent,
 } from './finance-model.js';
-import { reportData, percent, type Basis } from './finance-report.js';
+import {
+  financeReportPrintModel,
+  reportData,
+  percent,
+  type Basis,
+  type FinancePrintSheet,
+} from './finance-report.js';
 import { expenseChart, trendChart } from './finance-charts.js';
 
 const kinds: Record<string, string> = {
@@ -59,6 +65,52 @@ function download(name: string, rows: string[][]) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+/** A4 print sheet for «ОПиУ» / «ДДС» (workforce.css @media print, .sp-print-root). */
+function printFinanceReport(sheet: FinancePrintSheet) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'sp-print-root';
+  root.append(el('h1', '', sheet.title));
+  for (const line of sheet.meta) root.append(el('p', '', line));
+  const summary = el('table', 'count-sheet');
+  const sumHead = el('tr');
+  for (const h of ['Показатель', 'Сумма']) sumHead.append(el('th', '', h));
+  summary.append(sumHead);
+  for (const [label, value] of sheet.totals) {
+    const tr = el('tr');
+    tr.append(el('td', '', label), el('td', '', value));
+    summary.append(tr);
+  }
+  root.append(summary);
+  const detail = el('table', 'count-sheet');
+  const detHead = el('tr');
+  for (const h of sheet.headers) detHead.append(el('th', '', h));
+  detail.append(detHead);
+  for (const row of sheet.rows) {
+    const tr = el('tr');
+    for (const text of row.cells) {
+      const td = el('td');
+      if (row.emphasis === 'item') td.textContent = text;
+      else td.append(el('strong', '', text));
+      tr.append(td);
+    }
+    detail.append(tr);
+  }
+  root.append(detail);
+  for (const note of sheet.notes) root.append(el('p', '', note));
+  for (const sig of sheet.signatures) root.append(el('p', '', sig));
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 60000);
 }
 const fresh = (): FinanceEntry => ({
   id: crypto.randomUUID(),
@@ -1174,17 +1226,22 @@ export class FinanceView {
       table(['Статья', 'Сумма', ...(pnl ? ['% выручки'] : [])], rows),
     );
     area.insertBefore(sheet, charts);
-    heading.append(
-      button('Скачать отчёт CSV', () =>
-        download(`pickchick-${basis}-${m.start}-${m.end}.csv`, [
-          ['Отчёт', pnl ? 'ОПиУ' : 'ДДС'],
-          ['Период', m.start, m.end],
-          ['Подразделение', m.center === 'all' ? 'Все' : d.centers[m.center]!],
-          ['Группа', 'Статья', 'Сумма, тиын', ...(pnl ? ['% выручки'] : [])],
-          ...exported,
-        ]),
-      ),
+    const actions = el('div', 'finance-actions');
+    const onCsv = () =>
+      download(`pickchick-${basis}-${m.start}-${m.end}.csv`, [
+        ['Отчёт', pnl ? 'ОПиУ' : 'ДДС'],
+        ['Период', m.start, m.end],
+        ['Подразделение', m.center === 'all' ? 'Все' : d.centers[m.center]!],
+        ['Группа', 'Статья', 'Сумма, тиын', ...(pnl ? ['% выручки'] : [])],
+        ...exported,
+      ]);
+    const onPrint = () =>
+      printFinanceReport(financeReportPrintModel(d, basis, m.start, m.end, m.center));
+    actions.append(
+      button('Скачать отчёт CSV', onCsv),
+      button('Печать', onPrint, 'button subtle', 'finance-report-print'),
     );
+    heading.append(actions);
     if (!r.incoming && !r.outgoing)
       area.append(
         el(

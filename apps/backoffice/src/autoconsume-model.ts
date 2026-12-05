@@ -5,6 +5,7 @@
  * (GET .../ops/consumption). Every text is Russian, quantities in the base unit of the stock item.
  */
 import { almatyDateTime } from './ui-fixes.js';
+import { csvTextCell } from './sales-report-model.js';
 
 /** «2 шт», «0,24 кг», «1,5 л» (the inventory-model format; kept here so the models stay acyclic). */
 export function displayQuantity(value: unknown, base: unknown) {
@@ -494,4 +495,51 @@ export function approveCommand(items: Data[]): Data {
       drafts.map((i) => [String(i['catalog_key']), Number(object(i['link'])['revision'])]),
     ),
   };
+}
+
+/** CSV export of the automatic consumption queue (Excel Russian locale, formula-safe). */
+export function consumptionQueueCsv(view: ConsumptionView): string[][] {
+  return [
+    ['Очередь списания по продажам PickChick', modeText(view.settings)],
+    ['Показано продаж', String(view.items.length)],
+    [],
+    ['Продажа', 'Время продажи', 'Состояние', 'Причина', 'Списание', 'Документ'],
+    ...view.items.map((item) => [
+      csvTextCell(saleLabel(item)),
+      almatyDateTime(item['sold_at']),
+      stateLabel(item['state']),
+      csvTextCell(itemReason(item)),
+      csvTextCell(itemNeeds(item)),
+      csvTextCell(itemDocument(item)),
+    ]),
+  ];
+}
+/** CSV export of the menu-stock links table (filtered rows, formula-safe). */
+export function menuLinksCsv(view: MenuLinksView, filter: LinkFilter = 'all'): string[][] {
+  const products = new Map(
+    view.items
+      .filter((i) => i['kind'] !== 'option')
+      .map((i) => [String(i['catalog_key']), String(i['name_ru'])]),
+  );
+  const rows = filterLinks(view.items, filter);
+  const version = view.catalog ? `Версия ${view.catalog.version}` : 'Не опубликовано';
+  return [
+    ['Связи меню со складом PickChick', version],
+    ['Позиций в выгрузке', String(rows.length)],
+    [],
+    ['Позиция меню', 'В продаже', 'Связь со складом', 'Статус', 'Изменения'],
+    ...rows.map((item) => {
+      const link = item['link'] as Data | null;
+      const who = link
+        ? `${String(link['updated_by_name'] ?? '')}, ${almatyDateTime(link['updated_at'])}${link['approved_by_name'] ? `. Утвердил: ${String(link['approved_by_name'])}` : ''}`
+        : '-';
+      return [
+        csvTextCell(itemTitle(item)),
+        item['listed'] === true ? 'Да' : 'Нет',
+        csvTextCell(linkText(link)),
+        csvTextCell(linkStatus(item, products)),
+        csvTextCell(who),
+      ];
+    }),
+  ];
 }

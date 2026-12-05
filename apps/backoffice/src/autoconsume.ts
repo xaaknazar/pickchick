@@ -1,7 +1,9 @@
 import { element as el, button, field, select } from './dom.js';
 import { almatyDateTime, labelledCards } from './ui-fixes.js';
+import { salesCsvText } from './sales-report-model.js';
 import {
   CONSUMPTION_STATES,
+  consumptionQueueCsv,
   coverageText,
   coverageWarning,
   filterLinks,
@@ -12,6 +14,7 @@ import {
   itemTitle,
   linkStatus,
   linkText,
+  menuLinksCsv,
   modeText,
   needsLink,
   queueActions,
@@ -42,6 +45,16 @@ export type AutoconsumeCallbacks = {
   /** The branch mode as soon as it is known (the stock page notice follows it). */
   onMode?: (view: ConsumptionView) => void;
 };
+function download(name: string, rows: string[][]) {
+  const url = URL.createObjectURL(
+    new Blob([salesCsvText(rows)], { type: 'text/csv;charset=utf-8' }),
+  );
+  const a = el('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 function table(head: string[], rows: (string | Node)[][], empty: string) {
   const wrap = el('div', 'inventory-table'),
     t = el('table', 'op-table'),
@@ -232,6 +245,13 @@ export class AutoconsumeView {
       ),
       button('Показать', () => this.reload(), 'button', 'autoconsume-filter'),
     );
+    const onQueueCsv = () => {
+      const suffix = [this.date, this.state].filter(Boolean).join('-') || 'all';
+      download(`pickchick-autoconsume-queue-${suffix}.csv`, consumptionQueueCsv(v));
+    };
+    const queueCsv = button('Скачать CSV', onQueueCsv, 'button subtle', 'autoconsume-queue-csv');
+    queueCsv.disabled = v.items.length === 0;
+    filters.append(queueCsv);
     const mode = v.settings.autoconsume_mode;
     const rows = v.items.map((item) => {
       const actions = el('div', 'autoconsume-actions');
@@ -336,8 +356,16 @@ export class AutoconsumeView {
           'autoconsume-approve-all',
         ),
       );
+    const filtered = filterLinks(v.items, this.filter);
+    const onLinksCsv = () => {
+      const file = `pickchick-menu-links-${this.filter}.csv`;
+      download(file, menuLinksCsv(v, this.filter));
+    };
+    const linksCsv = button('Скачать CSV', onLinksCsv, 'button subtle', 'autoconsume-links-csv');
+    linksCsv.disabled = filtered.length === 0;
+    filters.append(linksCsv);
     const rights = !c.editLink ? c.rights('menu_links.write') : null;
-    const rows = filterLinks(v.items, this.filter).map((item) => {
+    const rows = filtered.map((item) => {
       const link = item['link'] as Data | null;
       const name = el('div');
       name.append(el('strong', '', itemTitle(item)));
