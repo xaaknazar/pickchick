@@ -44,6 +44,15 @@ import {
   hours,
   localDateTime,
   intervalSeconds,
+  attendanceProposals,
+  intervalsText,
+  markLine,
+  markTime,
+  MARK_DIRECTIONS,
+  MARK_ISSUES,
+  POS_SOURCE,
+  type MarkProposal,
+  type WorkforceSnapshot,
 } from './workforce-model.js';
 
 type Data = Record<string, unknown>;
@@ -90,6 +99,16 @@ type Form = {
   revision: number;
   values: Record<string, string>;
   active: boolean;
+  /**
+   * «Явки с кассы»: a time entry opened from marks keeps their ids and the exact intervals (to
+   * the second) while its date and intervals text stay as proposed.
+   */
+  marks?: {
+    ids: string[];
+    intervals: { start: string; end: string }[];
+    text: string;
+    date: string;
+  };
 };
 const labels: Record<string, string> = {
   staff: 'Сотрудник',
@@ -782,14 +801,16 @@ export class WorkforceView {
         ),
       );
       root.append(bar);
-      if (this.tab === 'time')
+      if (this.tab === 'time') {
         root.append(
           el(
             'p',
             'wf-note',
-            `BioCheck пока не подключён. Вводите фактические часы или интервалы вручную. Пустая ячейка не означает выходной. ${data.period.closed ? 'Месячный табель закрыт.' : 'Табель открыт.'}`,
+            `${data.pos_attendance ? 'Отметки с кассы приходят сами, проверьте их ниже. ' : ''}BioCheck пока не подключён. Вводите фактические часы или интервалы вручную. Пустая ячейка не означает выходной. ${data.period.closed ? 'Месячный табель закрыт.' : 'Табель открыт.'}`,
           ),
         );
+        this.marksSection(root, data);
+      }
       // Step 5: the stations of the day from «Расстановка» (only with the staff assignment).
       const stations = this.tab === 'time' && this.assignments() !== null;
       const placement = stations ? this.placementOf() : null;
@@ -1190,7 +1211,7 @@ export class WorkforceView {
       problems.forEach((i) =>
         box.append(el('p', '', `${this.name(i.employee_id)}: ${issues[i.code] ?? i.code}`)),
       );
-      if (unresolved) box.append(el('p', '', `Не разобрано отметок устройства: ${unresolved}`));
+      if (unresolved) box.append(el('p', '', `Не разобрано отметок: ${unresolved}`));
       breakdown.append(box);
     }
     const rows = lines.map((r) => [
@@ -1530,6 +1551,106 @@ export class WorkforceView {
     this.formError = '';
     this.changed();
     this.focusEditor();
+  }
+  /**
+   * «Явки с кассы» (cloud 098): the marks of the month not yet in an approved entry, proposed as
+   * intervals («с кассы» or «с устройства»), and the marks of cash desk accounts that are no card.
+   */
+  private marksSection(root: HTMLElement, data: WorkforceSnapshot) {
+    const proposals = attendanceProposals(data.events ?? [], data.records, this.model.month).filter(
+      (p) => !this.employee || p.employee_id === this.employee,
+    );
+    const unknown = this.employee ? [] : (data.pos_unknown_marks ?? []);
+    if (!proposals.length && !unknown.length) return;
+    const box = el('section', 'wf-marks');
+    box.dataset.testid = 'wf-marks';
+    if (proposals.length)
+      box.append(
+        el('h2', '', 'Отметки для проверки'),
+        el(
+          'p',
+          'muted',
+          'Отметки с кассы и устройства предлагают оплачиваемый интервал. Подтвердите его или исправьте с причиной.',
+        ),
+        this.table(
+          ['Дата', 'Сотрудник', 'Отметки', 'Предложение', 'Действия'],
+          proposals.map((p) => {
+            const actions = el('div', 'wf-row-actions');
+            actions.append(
+              this.button(
+                p.intervals.length ? 'Подтвердить' : 'Внести явку',
+                () => this.fromMarks(p),
+                p.intervals.length > 0,
+              ),
+            );
+            return [
+              dateText(p.date),
+              this.name(p.employee_id),
+              markLine(p),
+              p.issue
+                ? MARK_ISSUES[p.issue]
+                : `${p.intervals.map((s) => `${markTime(s.start, p.date)} - ${markTime(s.end, p.date)}`).join(', ')}, ${hours(intervalSeconds(p.intervals))}`,
+              actions,
+            ];
+          }),
+          '',
+        ),
+      );
+    if (unknown.length) {
+      box.append(
+        el('h3', '', 'Неизвестные сотрудники кассы'),
+        el(
+          'p',
+          'muted',
+          'Учётная запись кассы не связана с карточкой сотрудника. Внесите явку нужному сотруднику вручную.',
+        ),
+        this.table(
+          ['Когда', 'Отметка', 'Сотрудник кассы'],
+          unknown.map((m) => [
+            almatyDateTime(m.occurred_at),
+            `${MARK_DIRECTIONS[m.direction]}, с кассы${m.closed_by_staff_id ? ', закрыл менеджер смены' : ''}`,
+            `Неизвестный сотрудник кассы, код ${m.staff_id.slice(0, 8)}`,
+          ]),
+          '',
+        ),
+      );
+      if (data.pos_unknown_truncated)
+        box.append(el('p', 'wf-note', 'Показаны первые 500 таких отметок месяца.'));
+    }
+    root.append(box);
+  }
+  /** The time entry of a proposal: a new one, or the entry of that day with the marks added. */
+  private fromMarks(p: MarkProposal) {
+    const existing = p.existing
+      ? this.model.data?.records.find((r) => r.id === p.existing)
+      : undefined;
+    this.edit('time', existing);
+    const f = this.form!,
+      v = f.values;
+    const before = (existing?.payload['intervals'] as { start: string; end: string }[]) ?? [];
+    const intervals = [...before, ...p.intervals].sort(
+      (a, b) => Date.parse(a.start) - Date.parse(b.start),
+    );
+    v['employee_id'] = p.employee_id;
+    v['date'] = p.date;
+    v['entry_mode'] = 'intervals';
+    v['attendance'] = 'worked';
+    v['status'] = p.intervals.length ? 'approved' : 'draft';
+    v['intervals'] = intervalsText(intervals);
+    if ((v['note'] ?? '').trim().length < 3)
+      v['note'] = p.source === POS_SOURCE ? 'По отметкам с кассы' : 'По отметкам устройства';
+    f.marks = {
+      ids: [
+        ...new Set([
+          ...((existing?.payload['source_event_ids'] as string[] | undefined) ?? []),
+          ...p.events.map((e) => e.id),
+        ]),
+      ],
+      intervals,
+      text: v['intervals'],
+      date: p.date,
+    };
+    this.changed();
   }
   /** Lane bo-ui step 6: «Должность», «Доп. станции», «Доступ к кассе» of the card. */
   private positionFields(controls: HTMLElement, list: StaffPositions, v: Record<string, string>) {
@@ -2060,14 +2181,22 @@ export class WorkforceView {
             };
           });
         const previous = this.model.data!.records.find((r) => r.id === f.id);
+        // «Явки с кассы»: the proposed intervals to the second while they stay as proposed.
+        const exact =
+          f.marks &&
+          v['entry_mode'] !== 'duration' &&
+          v['date'] === f.marks.date &&
+          (v['intervals'] ?? '').trim() === f.marks.text;
         payload = {
           ...payload,
           date: v['date'],
           status: v['status'],
           attendance: v['attendance'],
-          intervals,
+          intervals: exact ? f.marks!.intervals : intervals,
           source_event_ids:
-            v['entry_mode'] === 'duration' ? [] : (previous?.payload['source_event_ids'] ?? []),
+            v['entry_mode'] === 'duration'
+              ? []
+              : (f.marks?.ids ?? previous?.payload['source_event_ids'] ?? []),
           ...(previous?.payload['source'] ? { source: previous.payload['source'] } : {}),
           note: v['note'],
         };
