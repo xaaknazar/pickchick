@@ -1952,7 +1952,7 @@
                       ]
                     },
                     "methods": {
-                      "maxItems": 8,
+                      "maxItems": 9,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -1999,7 +1999,7 @@
                       }
                     },
                     "channels": {
-                      "maxItems": 3,
+                      "maxItems": 4,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -2084,18 +2084,7 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 60
-                              },
-                              "required": [
-                                "cash",
-                                "kaspi_terminal",
-                                "aggregator_yandex_eda",
-                                "aggregator_glovo",
-                                "staff_meal",
-                                "marketing",
-                                "kaspi_manual",
-                                "chocofood",
-                                "aggregator_wolt"
-                              ]
+                              }
                             },
                             "payment_order": {
                               "type": "array",
@@ -2245,7 +2234,7 @@
                                   },
                                   "channels": {
                                     "minItems": 1,
-                                    "maxItems": 3,
+                                    "maxItems": 4,
                                     "type": "array",
                                     "items": {
                                       "type": "string",
@@ -6775,7 +6764,7 @@
                       ]
                     },
                     "methods": {
-                      "maxItems": 8,
+                      "maxItems": 9,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -6818,7 +6807,7 @@
                       }
                     },
                     "channels": {
-                      "maxItems": 3,
+                      "maxItems": 4,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -7131,7 +7120,7 @@
                       ]
                     },
                     "methods": {
-                      "maxItems": 8,
+                      "maxItems": 9,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -7174,7 +7163,7 @@
                       }
                     },
                     "channels": {
-                      "maxItems": 3,
+                      "maxItems": 4,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -30120,6 +30109,10 @@
                                 "glovo": {
                                   "type": "string",
                                   "pattern": "^(0|[1-9][0-9]{0,15})$"
+                                },
+                                "wolt": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]{0,15})$"
                                 }
                               },
                               "additionalProperties": false
@@ -30694,6 +30687,10 @@
                                   "pattern": "^(0|[1-9][0-9]{0,15})$"
                                 },
                                 "glovo": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]{0,15})$"
+                                },
+                                "wolt": {
                                   "type": "string",
                                   "pattern": "^(0|[1-9][0-9]{0,15})$"
                                 }
@@ -31332,6 +31329,10 @@
                         "glovo": {
                           "type": "string",
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
+                        },
+                        "wolt": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,15})$"
                         }
                       },
                       "additionalProperties": false
@@ -31931,6 +31932,10 @@
                         "glovo": {
                           "type": "string",
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
+                        },
+                        "wolt": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,15})$"
                         }
                       },
                       "additionalProperties": false
@@ -32494,6 +32499,10 @@
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
                         },
                         "glovo": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,15})$"
+                        },
+                        "wolt": {
                           "type": "string",
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
                         }
@@ -38967,7 +38976,7 @@
                               ]
                             },
                             "methods": {
-                              "maxItems": 8,
+                              "maxItems": 9,
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -39010,7 +39019,7 @@
                               }
                             },
                             "channels": {
-                              "maxItems": 3,
+                              "maxItems": 4,
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -39574,7 +39583,7 @@
           },
           "accepts": {
             "minItems": 1,
-            "maxItems": 2,
+            "maxItems": 3,
             "type": "array",
             "items": {
               "anyOf": [
@@ -39585,6 +39594,10 @@
                 {
                   "type": "number",
                   "const": 2
+                },
+                {
+                  "type": "number",
+                  "const": 3
                 }
               ]
             }
@@ -39632,8 +39645,8 @@
                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                       },
                       "payment_types": {
-                        "minItems": 9,
-                        "maxItems": 9,
+                        "minItems": 8,
+                        "maxItems": 8,
                         "type": "array",
                         "items": {
                           "type": "object",

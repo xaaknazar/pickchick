@@ -124,7 +124,7 @@ with sync_playwright() as pw:
     expect(till(page, 'FreedomSR')).to_have_text('Сначала опубликуйте справочники кассы')
     switch_on(page, 'Только приложение')
     expect(till(page, 'Только приложение')).to_have_text(
-        'На кассе не действует: нет канала Зал, Яндекс Еда или Glovo')
+        'На кассе не действует: нет канала Зал, Яндекс Еда, Glovo или Wolt')
     staff_text(page)
     capture(page, 'till-no-version-1440.png')
 

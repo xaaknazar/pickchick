@@ -31,7 +31,7 @@ import { appliedRemovalWriteoff, removalWritesOff } from './register-settings.js
  * realization of that Asia/Almaty day would write off at this branch.
  *
  * 1. Sales of the day: the cashier sales (cloud073 cloud_pos_sales, business_date; channel hall,
- *    glovo or yandex_eda as the cashier recorded it) and the paid cloud orders of the app and the
+ *    glovo, yandex_eda or wolt as the cashier recorded it) and the paid cloud orders of the app and the
  *    kiosk (commerce captures, the Almaty date of the first capture; channel hall). Staff meals and
  *    marketing are written off too (the food left the kitchen). A void or a full refund is not
  *    written off unless the kitchen had started the order (the rule of consumption-store.ts: the

@@ -37,6 +37,7 @@ export interface CatalogMenuPayload {
           kiosk?: string | undefined;
           yandex_eda?: string | undefined;
           glovo?: string | undefined;
+          wolt?: string | undefined;
         }
       | undefined;
     modifier_groups: {
@@ -66,15 +67,16 @@ export interface CatalogProjectionOptions {
   comboStops?: boolean;
   /**
    * Cutover aggregator prices (CATALOG_AGGREGATOR_PRICES_ENABLED, default off; contracts 5.3):
-   * channel_prices_minor.yandex_eda/glovo become MenuItem.aggregator_prices_minor. Off, any
-   * channel price is refused as before (CHANNEL_PRICES_NOT_SUPPORTED); on, only these two keys
-   * are accepted (own-channel overrides mobile/pos/kiosk stay refused).
+   * channel_prices_minor.yandex_eda/glovo/wolt become MenuItem.aggregator_prices_minor. Off, any
+   * channel price is refused as before (CHANNEL_PRICES_NOT_SUPPORTED); on, only these three keys
+   * are accepted (own-channel overrides mobile/pos/kiosk stay refused). The wolt key reaches only
+   * an edge with the wolt_prices menu feature (cloud.ts menuDeliveryForm, withoutWoltPrices).
    */
   aggregatorPrices?: boolean;
 }
 
 /** Aggregator channels of the catalog and of MenuItem.aggregator_prices_minor (same keys). */
-export const MENU_AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo'] as const;
+export const MENU_AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo', 'wolt'] as const;
 const isAggregatorChannel = (channel: string) =>
   MENU_AGGREGATOR_CHANNELS.some((value) => value === channel);
 
@@ -144,6 +146,27 @@ export function withoutAggregatorPrices(menu: MenuSnapshot): MenuSnapshot {
       if (item.aggregator_prices_minor === undefined) return item;
       const copy = { ...item };
       delete copy.aggregator_prices_minor;
+      return copy;
+    }),
+  };
+}
+
+/**
+ * The publication without the Wolt price (an edge without the wolt_prices feature, docs/operations/
+ * backoffice-wolt.md): the wolt key of aggregator_prices_minor removed, and the whole field when
+ * Wolt was its only price. Returns the same object when no item carries a Wolt price.
+ */
+export function withoutWoltPrices(menu: MenuSnapshot): MenuSnapshot {
+  if (!menu.items.some((item) => item.aggregator_prices_minor?.wolt !== undefined)) return menu;
+  return {
+    ...menu,
+    items: menu.items.map((item) => {
+      if (item.aggregator_prices_minor?.wolt === undefined) return item;
+      const copy = { ...item };
+      const prices = { ...item.aggregator_prices_minor };
+      delete prices.wolt;
+      if (Object.keys(prices).length) copy.aggregator_prices_minor = prices;
+      else delete copy.aggregator_prices_minor;
       return copy;
     }),
   };

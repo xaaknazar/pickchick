@@ -63,15 +63,17 @@ function realMenuWithAggregatorPrices() {
   return CatalogPayloadSchema.parse(payload);
 }
 
-test('the catalog accepts exactly the two aggregator channel keys', () => {
-  assert.deepEqual(CATALOG_AGGREGATOR_CHANNELS, ['yandex_eda', 'glovo']);
+test('the catalog accepts exactly the three aggregator channel keys (Wolt, cloud 096)', () => {
+  assert.deepEqual(CATALOG_AGGREGATOR_CHANNELS, ['yandex_eda', 'glovo', 'wolt']);
   assert.equal(isCatalogAggregatorChannel('yandex_eda'), true);
+  assert.equal(isCatalogAggregatorChannel('wolt'), true);
   assert.equal(isCatalogAggregatorChannel('mobile'), false);
   const product = mockupCatalogDraft.products[0];
   for (const prices of [
     { yandex_eda: '459000' },
     { glovo: '0' },
-    { yandex_eda: '1', glovo: '2', mobile: '3', pos: '4', kiosk: '5' },
+    { wolt: '1' },
+    { yandex_eda: '1', glovo: '2', wolt: '6', mobile: '3', pos: '4', kiosk: '5' },
   ])
     assert.equal(
       CatalogProductSchema.safeParse({ ...product, channel_prices_minor: prices }).success,
@@ -79,7 +81,7 @@ test('the catalog accepts exactly the two aggregator channel keys', () => {
     );
   for (const prices of [
     { yandex: '1' },
-    { wolt: '1' },
+    { wolt: '1.5' },
     { chocofood: '1' },
     { yandex_eda: '1.5' },
     { glovo: '-1' },
@@ -93,7 +95,7 @@ test('the catalog accepts exactly the two aggregator channel keys', () => {
 });
 
 test('publication refuses aggregator prices unless the flag allows them; own channels as before', () => {
-  for (const prices of [{ yandex_eda: '1' }, { glovo: '1' }]) {
+  for (const prices of [{ yandex_eda: '1' }, { glovo: '1' }, { wolt: '1' }]) {
     const payload = withPrices(prices);
     // Historical calls (no options, the mobile boolean) refuse them exactly as before.
     assert.throws(() => assertCatalogPublishable(payload), refused);
@@ -133,6 +135,17 @@ test('storefronts never get aggregator keys; a payload without them is stripped 
   assert.deepEqual(stripped.products[2].channel_prices_minor, { kiosk: '239900' });
   assert.deepEqual(stripped.products[3].channel_prices_minor, {}, 'untouched without aggregators');
   assert.equal(/yandex_eda|glovo/.test(JSON.stringify(stripped)), false);
+  // Wolt (cloud 096) is cashier-only too: it leaves the storefront and the public catalog.
+  const wolt = withPrices({ mobile: '1', wolt: '2' });
+  wolt.products[1].channel_prices_minor = { wolt: '3' };
+  for (const out of [stripStorefrontPayload(wolt), publicCatalogPayload(wolt)]) {
+    assert.equal(
+      /wolt/.test(JSON.stringify(out.products.map((p) => p.channel_prices_minor))),
+      false,
+    );
+    assert.deepEqual(out.products[0].channel_prices_minor, { mobile: '1' });
+    assert.equal('channel_prices_minor' in out.products[1], false);
+  }
   // Without aggregator keys the result is byte-identical to the historical field stripping
   // (the D0 stripStorefrontPayload body, applied to the same parsed payload).
   const legacy = structuredClone(mockupCatalogDraft);

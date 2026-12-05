@@ -972,7 +972,7 @@ export class OperationsView {
     }
   }
   /**
-   * Tracker Аг5: Yandex Eda and Glovo take no stops from PickChick yet, so the manager repeats
+   * Tracker Аг5: Yandex Eda, Glovo and Wolt take no stops from PickChick yet, so the manager repeats
    * each stop of a dish sold there in the aggregator's cabinet. Shown only when such a dish is
    * stopped; the cashier already refuses these dishes for aggregator orders.
    */
@@ -981,7 +981,7 @@ export class OperationsView {
     if (!reminders.length) return;
     const p = panel(
       'Поставьте стоп и у агрегаторов',
-      'Эти позиции на стопе в PickChick и продаются в Яндекс Еде или Glovo. Касса не примет их в заказ агрегатора, но в приложениях Яндекса и Glovo они остаются в продаже, пока вы не поставите стоп в их кабинете. Когда снимете стоп здесь, снимите его и там.',
+      'Эти позиции на стопе в PickChick и продаются в Яндекс Еде, Glovo или Wolt. Касса не примет их в заказ агрегатора, но в приложениях агрегаторов они остаются в продаже, пока вы не поставите стоп в их кабинете. Когда снимете стоп здесь, снимите его и там.',
     );
     p.dataset.testid = 'aggregator-stops';
     const label = new Map<string, string>(STOP_AGGREGATORS);

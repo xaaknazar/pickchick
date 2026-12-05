@@ -445,6 +445,7 @@ export const ModifierSelectionSchema = z.strictObject({
 import {
   AggregatorChannelSchema,
   FiscalModeSchema,
+  PosPaymentMethodSchema,
   PosServiceModeSchema,
   SalesChannelSchema,
 } from './cutover-enums.js';
@@ -717,8 +718,9 @@ export const PosCashShiftCloseSchema = CashShiftCloseSchema.extend({
 /** GET pos/config: what the POS may offer now. */
 export const PosConfigSchema = z.strictObject({
   mode: PosServiceModeSchema,
-  methods: z.array(PosConfigMethodSchema).max(8),
-  channels: z.array(PosConfigChannelSchema).max(3),
+  // At most every method / channel once (Wolt, edge 034: nine methods, four channels).
+  methods: z.array(PosConfigMethodSchema).max(PosPaymentMethodSchema.options.length),
+  channels: z.array(PosConfigChannelSchema).max(SalesChannelSchema.options.length),
   fiscal_mode: FiscalModeSchema,
   approval_ttl_seconds: z.literal(POS_APPROVAL_TTL_SECONDS),
   server_time: z.iso.datetime(),

@@ -312,3 +312,32 @@ test('a Z with the final withdrawal (edge 033) is accepted beside the Z without 
       { code: 'INVALID_REQUEST' },
     );
 });
+
+// «Wolt на кассе» (contracts d536cc6b; docs/operations/backoffice-wolt.md): a Wolt sale is the
+// Glovo vector with the channel wolt and aggregator_wolt; the 14 pinned vectors stay as they are.
+const woltSale = (change = () => {}) =>
+  mutate('sale_glovo', (p, e) => {
+    p.sales_channel = 'wolt';
+    p.quote.sales_channel = 'wolt';
+    p.tenders[0].method = 'aggregator_wolt';
+    p.external_order_ref = 'WO-SYN-0001';
+    change(p, e);
+  });
+
+test('a Wolt sale follows the Glovo rules: own channel, own method, numbered takeaway', () => {
+  const event = woltSale();
+  assert.deepEqual(parsePosSaleEvent(event), event);
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(event)), null);
+  for (const [change, expected] of [
+    [(p) => (p.tenders[0].method = 'aggregator_glovo'), 'tender_method'],
+    [(p) => (p.external_order_ref = null), 'external_order_ref'],
+    [(p) => (p.quote.sales_channel = 'glovo'), 'quote'],
+  ]) {
+    const broken = woltSale(change);
+    assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(broken)), expected, `${change}`);
+    assert.throws(() => parsePosSaleEvent(broken), { code: 'INVALID_REQUEST' });
+  }
+  // aggregator_wolt pays nothing but Wolt.
+  const glovo = mutate('sale_glovo', (p) => (p.tenders[0].method = 'aggregator_wolt'));
+  assert.equal(posSaleEventViolation(PosSaleEventSchema.parse(glovo)), 'tender_method');
+});

@@ -461,6 +461,7 @@ test('scope by the head catalog: known categories and products only; the period 
       'hall',
       'yandex_eda',
       'glovo',
+      'wolt',
       'chocofood',
       'mobile',
       'kiosk',

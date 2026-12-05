@@ -59,6 +59,8 @@ export const DISCOUNT_CHANNELS = [
   'hall',
   'yandex_eda',
   'glovo',
+  // Wolt (cloud 096, docs/operations/backoffice-wolt.md): like Glovo.
+  'wolt',
   'chocofood',
   'mobile',
   'kiosk',
@@ -66,8 +68,12 @@ export const DISCOUNT_CHANNELS = [
 export type DiscountChannel = (typeof DISCOUNT_CHANNELS)[number];
 export const DISCOUNT_KINDS = ['percent', 'amount', 'open_amount'] as const;
 export type DiscountKind = (typeof DISCOUNT_KINDS)[number];
-/** The channels of the cash desk: only these reach the edge (RegisterDiscountSchema.channels). */
-export const DISCOUNT_POS_CHANNELS = ['hall', 'yandex_eda', 'glovo'] as const;
+/**
+ * The channels of the cash desk: only these reach the edge (RegisterDiscountSchema.channels). wolt
+ * only in a settings schema 3 version (cloud 096): the schema 2 form for an edge before 034 leaves
+ * it out (register-settings.ts registerSettingsV2Form).
+ */
+export const DISCOUNT_POS_CHANNELS = ['hall', 'yandex_eda', 'glovo', 'wolt'] as const;
 export const DISCOUNT_STATES = ['draft', 'active', 'archived'] as const;
 export type DiscountState = (typeof DISCOUNT_STATES)[number];
 /** 1 % to 100 % in basis points (10000 = 100 %). */
@@ -601,29 +607,35 @@ export async function readDiscounts(db: Db, branch: string, input: unknown, now:
 // ------------------------------------------------------------------ cash desk (094) ----
 
 /**
- * One stored discount as the cashier edge receives it in a register settings version (schema 2,
+ * One stored discount as the cashier edge receives it in a register settings version (schema 2/3,
  * RegisterDiscountSchema), or null when it does not go to the cash desk: no channel of the cash
- * desk (hall, Яндекс Еда, Glovo), or a stored row that no longer passes the contract (an amount in
- * tiyn saved before cloud 094). `revision` is the revision of the bo_discounts row.
+ * desk (hall, Яндекс Еда, Glovo; Wolt only with `wolt`, a schema 3 version of cloud 096), or a
+ * stored row that no longer passes the contract (an amount in tiyn saved before cloud 094).
+ * `revision` is the revision of the bo_discounts row.
  */
-export function registerDiscountOf(row: {
-  id: string;
-  revision: number;
-  name: string;
-  receipt_name: string | null;
-  kind: string;
-  percent_bp: number | null;
-  value_minor: string | null;
-  min_order_minor: string | null;
-  scope: unknown;
-  schedule: unknown;
-  requires_manager_pin: boolean;
-  combinable: boolean;
-}): RegisterDiscount | null {
+export function registerDiscountOf(
+  row: {
+    id: string;
+    revision: number;
+    name: string;
+    receipt_name: string | null;
+    kind: string;
+    percent_bp: number | null;
+    value_minor: string | null;
+    min_order_minor: string | null;
+    scope: unknown;
+    schedule: unknown;
+    requires_manager_pin: boolean;
+    combinable: boolean;
+  },
+  { wolt = false }: { wolt?: boolean } = {},
+): RegisterDiscount | null {
   const scope = DiscountScopeSchema.safeParse(row.scope);
   const schedule = DiscountScheduleSchema.safeParse(row.schedule);
   if (!scope.success || !schedule.success) return null;
-  const channels = DISCOUNT_POS_CHANNELS.filter((c) => scope.data.channels.includes(c));
+  const channels = DISCOUNT_POS_CHANNELS.filter(
+    (c) => (wolt || c !== 'wolt') && scope.data.channels.includes(c),
+  );
   if (!channels.length) return null;
   const iso = (v: string | null) => (v === null ? null : new Date(v).toISOString());
   const parsed = RegisterDiscountSchema.safeParse({
@@ -658,14 +670,20 @@ export function registerDiscountOf(row: {
  * The active discounts of the branch for a register settings version (by name, then id), in the
  * caller's transaction. Throws CONFLICT/REGISTER_DISCOUNTS_LIMIT above POS_DISCOUNTS_PER_VERSION.
  */
-export async function registerDiscounts(db: Db, branch: string): Promise<RegisterDiscount[]> {
+export async function registerDiscounts(
+  db: Db,
+  branch: string,
+  { wolt = false }: { wolt?: boolean } = {},
+): Promise<RegisterDiscount[]> {
   const rows = (
     await db.query<Row>(
       `SELECT ${columns(true)} WHERE d.branch_id=$1 AND d.state='active' ORDER BY lower(d.name),d.id`,
       [branch],
     )
   ).rows;
-  const out = rows.map(registerDiscountOf).filter((d): d is RegisterDiscount => d !== null);
+  const out = rows
+    .map((row) => registerDiscountOf(row, { wolt }))
+    .filter((d): d is RegisterDiscount => d !== null);
   if (out.length > POS_DISCOUNTS_PER_VERSION)
     throw new BackofficeError('CONFLICT', 'REGISTER_DISCOUNTS_LIMIT');
   return out;

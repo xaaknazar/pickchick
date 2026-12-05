@@ -29,7 +29,7 @@ export function tillStatus(
     return {
       state: 'not_pos',
       tone: 'off',
-      text: 'На кассе не действует: нет канала Зал, Яндекс Еда или Glovo',
+      text: 'На кассе не действует: нет канала Зал, Яндекс Еда, Glovo или Wolt',
     };
   if (v.starter || v.version === null)
     return { state: 'no_version', tone: 'off', text: 'Сначала опубликуйте справочники кассы' };

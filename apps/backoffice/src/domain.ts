@@ -9,13 +9,13 @@ export type PublicationSupport = {
   mobile: boolean;
   pos: boolean;
   kiosk: boolean;
-  /** CATALOG_AGGREGATOR_PRICES_ENABLED: the cashier takes Yandex Eda / Glovo prices (cutover). */
+  /** CATALOG_AGGREGATOR_PRICES_ENABLED: the cashier takes Yandex Eda / Glovo / Wolt prices. */
   aggregator_prices?: true;
 };
 /** Own channels: draft-only overrides of the base price (mobile publishes on its storefront). */
 export const OWN_CHANNELS = ['mobile', 'pos', 'kiosk'] as const;
 /** Aggregator channels (cutover Аг4): a price present = sold there; only the cashier uses it. */
-export const AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo'] as const;
+export const AGGREGATOR_CHANNELS = ['yandex_eda', 'glovo', 'wolt'] as const;
 export type PriceChannel = (typeof OWN_CHANNELS)[number] | (typeof AGGREGATOR_CHANNELS)[number];
 const PRICE_CHANNELS: readonly string[] = [...OWN_CHANNELS, ...AGGREGATOR_CHANNELS];
 const isAggregatorChannel = (channel: string) =>
@@ -442,7 +442,7 @@ export function publicationCopy(support: PublicationSupport | undefined): string
     );
   if (support?.pos && support.aggregator_prices)
     parts.push(
-      'Цены Яндекс Еды и Glovo получит только касса - для заказов с планшетов агрегаторов; приложение и киоск их не показывают.',
+      'Цены Яндекс Еды, Glovo и Wolt получит только касса - для заказов с планшетов агрегаторов; приложение и киоск их не показывают.',
     );
   const off = [
     !support?.mobile && 'приложение',
@@ -515,11 +515,15 @@ export const catalogHasBlockedAggregatorPrices = (
   payload: CatalogPayload,
   aggregatorEnabled = false,
 ) => !aggregatorEnabled && payload.products.some(hasAggregatorPrice);
-/** One-line aggregator prices of a product for the catalog table: «Яндекс Еда: 4 590 ₸ · Glovo: -». */
+/**
+ * One-line aggregator prices of a product for the catalog table: «Яндекс Еда: 4 590 ₸ · Glovo: -»,
+ * and «· Wolt: …» only when the product has a Wolt price (the line stays as before otherwise).
+ */
 export function aggregatorPriceLine(p: Product): string {
   return [
     ['yandex_eda', 'Яндекс Еда'],
     ['glovo', 'Glovo'],
+    ...(p.channel_prices_minor?.wolt === undefined ? [] : [['wolt', 'Wolt']]),
   ]
     .map(([channel, label]) => {
       const value = p.channel_prices_minor?.[channel as PriceChannel];

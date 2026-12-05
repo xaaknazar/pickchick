@@ -156,6 +156,18 @@ test('cash desk form of a discount: channels of the cash desk, revision of the r
       .min_order_minor,
     '100000',
   );
+  // Wolt (cloud 096): only for a schema 3 version (`wolt`); otherwise the channel is left out, and
+  // a discount of Wolt only does not go to the cash desk at all.
+  const all = row({
+    scope: { categories: [], products: [], channels: ['wolt', 'glovo', 'yandex_eda', 'hall'] },
+  });
+  assert.deepEqual(registerDiscountOf(all).channels, ['hall', 'yandex_eda', 'glovo']);
+  const withWolt = registerDiscountOf(all, { wolt: true });
+  assert.deepEqual(withWolt.channels, ['hall', 'yandex_eda', 'glovo', 'wolt']);
+  assert.equal(RegisterDiscountSchema.safeParse(withWolt).success, true);
+  const woltOnly = row({ scope: { categories: [], products: [], channels: ['wolt'] } });
+  assert.equal(registerDiscountOf(woltOnly), null);
+  assert.deepEqual(registerDiscountOf(woltOnly, { wolt: true }).channels, ['wolt']);
 });
 
 test('payload: the manager PIN is required and discounts do not stack unless said so', () => {
@@ -172,10 +184,10 @@ test('payload: the manager PIN is required and discounts do not stack unless sai
     assert.equal(ok(percent({ requires_manager_pin: v })), false, String(v));
 });
 
-test('scope: catalog slugs, at least one of the six channels, no repeats', () => {
+test('scope: catalog slugs, at least one of the seven channels (Wolt, cloud 096), no repeats', () => {
   assert.deepEqual(
     [...DISCOUNT_CHANNELS],
-    ['hall', 'yandex_eda', 'glovo', 'chocofood', 'mobile', 'kiosk'],
+    ['hall', 'yandex_eda', 'glovo', 'wolt', 'chocofood', 'mobile', 'kiosk'],
   );
   assert.equal(ok(percent({ scope: scope({ channels: [...DISCOUNT_CHANNELS] }) })), true);
   assert.equal(

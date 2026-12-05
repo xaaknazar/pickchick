@@ -214,15 +214,18 @@ test('acceptRestoredShiftReport: only the cloud owner, for a manager, accepts th
     // The owner command for the manager: the Z exactly as the edge wrote it, and the difference.
     const first = request();
     const accepted = await acceptRestoredShiftReport(ctx.cloud.pool, first);
-    const methods = PosPaymentMethodSchema.options.map((method) => ({
-      method,
-      z_sales_minor: method === 'cash' ? '700000' : '0',
-      cloud_sales_minor: method === 'cash' ? '1050000' : '0',
-      z_refunds_minor: '0',
-      cloud_refunds_minor: '0',
-      z_count: method === 'cash' ? 2 : 0,
-      cloud_count: method === 'cash' ? 3 : 0,
-    }));
+    // The rows of the Z as the edge wrote it (an edge before 034 lists no aggregator_wolt).
+    const methods = PosPaymentMethodSchema.options
+      .filter((method) => method !== 'aggregator_wolt')
+      .map((method) => ({
+        method,
+        z_sales_minor: method === 'cash' ? '700000' : '0',
+        cloud_sales_minor: method === 'cash' ? '1050000' : '0',
+        z_refunds_minor: '0',
+        cloud_refunds_minor: '0',
+        z_count: method === 'cash' ? 2 : 0,
+        cloud_count: method === 'cash' ? 3 : 0,
+      }));
     assert.deepEqual(accepted, {
       state: 'accepted',
       event_id: z.event_id,

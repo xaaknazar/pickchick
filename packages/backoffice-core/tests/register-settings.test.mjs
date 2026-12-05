@@ -35,6 +35,7 @@ import { applyIikoExport, prepareIikoExport } from '../../../infra/staging/nomen
 import { applyStores } from '../../../infra/staging/store-documents-owner.mjs';
 import { I, syntheticIikoExport } from './nomenclature-fixture.mjs';
 import { kitchen, people, posSale, publishMenuFixture } from './consumption-fixture.mjs';
+import { withCloud095 } from './wolt-fixture.mjs';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../db/cloud/migrations/', import.meta.url));
 const KITCHEN = '00000000-0000-4000-8000-0000000000f1';
@@ -241,8 +242,9 @@ test('092: versions are immutable, the payload is checked, reason codes take the
     await assert.rejects(c.cloud.pool.query('DELETE FROM bo_register_settings WHERE id=$1', [id]));
   }));
 
+// A cloud before 096 (Wolt): the eight methods of 092, exactly as before.
 test('справочники кассы: read, publish, no-op, refusals, pull, receipt, audit', () =>
-  withSyncDatabases(async (c) => {
+  withCloud095(async (c) => {
     const { manager, analyst } = await people(c);
     const bo = new Backoffice(c.cloud.pool, true, {
       rolesEnabled: true,

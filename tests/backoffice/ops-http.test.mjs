@@ -336,9 +336,9 @@ test('sales report flag: off is the 404 of an unknown view, on answers through t
       assert.equal(report.coverage.pos, true);
       assert.deepEqual(
         report.channels.map((v) => v.channel),
-        ['hall_dine_in', 'hall_takeaway', 'yandex_eda', 'glovo', 'mobile', 'kiosk'],
+        ['hall_dine_in', 'hall_takeaway', 'yandex_eda', 'glovo', 'wolt', 'mobile', 'kiosk'],
       );
-      assert.equal(report.methods.length, 9);
+      assert.equal(report.methods.length, 10);
       const tooLong = await fetch(
         `${c.url}/v1/admin/backoffice/branches/${c.branch}/ops/sales?start_date=2026-01-01&end_date=2026-11-19`,
         { headers },

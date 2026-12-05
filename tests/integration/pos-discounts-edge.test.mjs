@@ -37,9 +37,9 @@ import { localUnpaidExecution, provisionFulfillment } from '@pickchick/edge-fulf
 import {
   ErrorSchema,
   PosConfigSchema,
-  PosPaymentMethodSchema,
   QuoteSchema,
   REGISTER_BUILTIN_REASON_CODES,
+  REGISTER_LEGACY_PAYMENT_METHODS,
 } from '@pickchick/contracts';
 import { parseEvent, parsePosSaleEvent } from '@pickchick/pos-order-sync';
 import { receiveCashierReports } from '../../packages/fulfillment-transport/dist/cashier-reports.js';
@@ -47,7 +47,8 @@ import { fixtureMenu } from '@pickchick/test-fixtures';
 import { request, running, withSyncDatabases } from '../helpers/sync.mjs';
 import { staffAuth, staffHeaders } from '../helpers/orders.mjs';
 
-const ALL = PosPaymentMethodSchema.options;
+// The eight methods of a schema 1/2 version (an edge before 034, «Wolt на кассе»).
+const ALL = REGISTER_LEGACY_PAYMENT_METHODS;
 const PIN = '2468';
 const CASHIER_PIN = '135790';
 const MEALS = randomUUID(),

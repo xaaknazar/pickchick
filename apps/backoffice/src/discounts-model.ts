@@ -101,14 +101,18 @@ export const KIND_LABELS: Record<DiscountKind, string> = {
   amount: 'Сумма',
   open_amount: 'Сумму вводит кассир',
 };
-/** Channels the cash desk applies (RegisterDiscountSchema); the app and the kiosk stay in the cloud. */
-export const POS_CHANNELS = ['hall', 'yandex_eda', 'glovo'] as const;
+/**
+ * Channels the cash desk applies (RegisterDiscountSchema); the app and the kiosk stay in the cloud.
+ * Wolt reaches only a cash desk with Wolt (edge 034, settings schema 3).
+ */
+export const POS_CHANNELS = ['hall', 'yandex_eda', 'glovo', 'wolt'] as const;
 export const RECEIPT_NAME_MAX = 40;
 export const RECEIPT_NAME_HINT = 'Как в iiko: название в пречеке. Пусто - как название скидки.';
 export const CHANNEL_LABELS: Record<string, string> = {
   hall: 'Зал',
   yandex_eda: 'Яндекс Еда',
   glovo: 'Glovo',
+  wolt: 'Wolt',
   chocofood: 'ChocoFood',
   mobile: 'Приложение',
   kiosk: 'Киоск',

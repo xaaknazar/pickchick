@@ -1291,6 +1291,7 @@ export function stationPlanSummary(status: StationPlanStatus): StationPlanSummar
 export const STOP_AGGREGATORS = [
   ['yandex_eda', 'Яндекс Еда'],
   ['glovo', 'Glovo'],
+  ['wolt', 'Wolt'],
 ] as const;
 export type StopAggregator = (typeof STOP_AGGREGATORS)[number][0];
 export type AggregatorStopReminder = {
@@ -1299,9 +1300,9 @@ export type AggregatorStopReminder = {
   aggregators: StopAggregator[];
 };
 /**
- * Stopped positions that are also sold on an aggregator (the product has its Yandex Eda / Glovo
- * price in the published catalog). The PickChick stop already blocks such an order on the cashier,
- * but the aggregator's own app keeps selling the dish until the manager stops it in its cabinet.
+ * Stopped positions that are also sold on an aggregator (the product has its Yandex Eda / Glovo /
+ * Wolt price in the published catalog). The PickChick stop already blocks such an order on the
+ * cashier, but the aggregator's own app keeps selling the dish until the manager stops it in its cabinet.
  * An option stop is listed under its product's aggregators. Pure; the order of the stop list stays.
  */
 export function aggregatorStopReminders(

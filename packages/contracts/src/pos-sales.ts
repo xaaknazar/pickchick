@@ -375,8 +375,9 @@ export const PosShiftReportSchema = z.strictObject({
   expected_cash_minor: money,
   counted_cash_minor: money.nullable(),
   discrepancy_minor: signedMoney.nullable(),
-  methods: z.array(PosShiftReportMethodSchema).max(8),
-  channels: z.array(PosShiftReportChannelSchema).max(3),
+  // One row per method / channel at most (Wolt, edge 034: nine methods, four channels).
+  methods: z.array(PosShiftReportMethodSchema).max(PosPaymentMethodSchema.options.length),
+  channels: z.array(PosShiftReportChannelSchema).max(SalesChannelSchema.options.length),
   terminal_reported_minor: money.nullable(),
   terminal_discrepancy_minor: signedMoney.nullable(),
   fiscal: z.strictObject({ pending: count, recorded: count, not_required: count }),

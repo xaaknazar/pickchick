@@ -15,7 +15,7 @@ import {
   CatalogPayloadSchema,
   publicCatalogPayload,
 } from '../../packages/catalog-admin/dist/index.js';
-import { projectCatalogMenu } from '../../packages/menu-sync/dist/index.js';
+import { projectCatalogMenu, withoutWoltPrices } from '../../packages/menu-sync/dist/index.js';
 import { previewId } from '../../scripts/local-pos-draft.mjs';
 import {
   EXPECTED_CHANGES_SCHEMA,
@@ -730,6 +730,51 @@ test('CLI: --aggregator-prices is a switch without a value, accepted once', () =
     ['--catalog', 'c', '--edge', 'e', '--aggregator-prices', '--aggregator-prices'],
     ['--aggregator-prices'],
     ['--catalog', 'c', '--edge', '--aggregator-prices'],
+  ])
+    assert.throws(() => parseArguments(argv), JSON.stringify(argv));
+});
+
+test('--wolt-prices: Wolt is compared only for an edge with wolt_prices; without it the report is as before', () => {
+  const catalog = aggregatorCatalog();
+  const woltCatalog = aggregatorCatalog();
+  woltCatalog.products.find((p) => p.id === 'burger').channel_prices_minor.wolt = '279000';
+  // An edge before 034 applied the publication without the Wolt price.
+  const oldEdge = withoutWoltPrices(appliedWithPrices(woltCatalog));
+  const before = catalogEdgeParity({ catalog, snapshot: oldEdge }, { aggregatorPrices: true });
+  const now = catalogEdgeParity(
+    { catalog: woltCatalog, snapshot: oldEdge },
+    { aggregatorPrices: true },
+  );
+  assert.equal(now.ok, true, JSON.stringify(now.failures));
+  assert.equal('wolt_prices' in now, false);
+  assert.deepEqual({ ...now, catalog_version: null }, { ...before, catalog_version: null });
+  // With the switch the Wolt price the edge does not have yet is a reviewed change.
+  const on = catalogEdgeParity(
+    { catalog: woltCatalog, snapshot: oldEdge },
+    { aggregatorPrices: true, woltPrices: true },
+  );
+  assert.equal(on.ok, false);
+  assert.equal(on.wolt_prices, true);
+  assert.deepEqual(
+    on.failures.map((f) => [f.code, f.channel, f.edge_minor, f.catalog_minor]),
+    [['AGGREGATOR_PRICE_CHANGED', 'wolt', null, '279000']],
+  );
+  const applied = catalogEdgeParity(
+    { catalog: woltCatalog, snapshot: appliedWithPrices(woltCatalog) },
+    { aggregatorPrices: true, woltPrices: true },
+  );
+  assert.equal(applied.ok, true, JSON.stringify(applied.failures));
+  assert.throws(
+    () => catalogEdgeParity({ catalog, snapshot: oldEdge }, { woltPrices: true }),
+    /--wolt-prices needs --aggregator-prices/,
+  );
+  assert.deepEqual(
+    parseArguments(['--catalog', 'c', '--edge', 'e', '--aggregator-prices', '--wolt-prices']),
+    { catalog: 'c', edge: 'e', aggregatorPrices: true, woltPrices: true },
+  );
+  for (const argv of [
+    ['--catalog', 'c', '--edge', 'e', '--wolt-prices'],
+    ['--catalog', 'c', '--edge', 'e', '--aggregator-prices', '--wolt-prices', '--wolt-prices'],
   ])
     assert.throws(() => parseArguments(argv), JSON.stringify(argv));
 });

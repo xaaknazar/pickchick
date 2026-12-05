@@ -49,7 +49,13 @@ export const POS_DAY_TABLES = Object.freeze([
 /** Receipts of the day, and earlier receipts refunded within it (owner question 4: 2000). */
 export const POS_DAY_LIMITS = Object.freeze({ sales: 2000, earlier_sales: 200 });
 /** Cashier channels as the sales report names them (hall split by the cashier's service mode). */
-export const POS_DAY_CHANNELS = ['hall_dine_in', 'hall_takeaway', 'yandex_eda', 'glovo'] as const;
+export const POS_DAY_CHANNELS = [
+  'hall_dine_in',
+  'hall_takeaway',
+  'yandex_eda',
+  'glovo',
+  'wolt',
+] as const;
 
 const calendarDay = z.iso.date().refine((value) => {
   const date = new Date(`${value}T00:00:00Z`);

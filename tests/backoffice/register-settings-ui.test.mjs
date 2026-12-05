@@ -12,6 +12,7 @@ import { auditAction } from '../../apps/backoffice/dist/audit-model.js';
 import {
   BUILTIN_REASONS,
   PAYMENT_CODES,
+  PAYMENT_LABELS,
   REGISTER_SECTION,
   REGISTER_SETTINGS_REASON,
   WRITEOFF_HINT,
@@ -79,7 +80,8 @@ const answer = (over = {}) => ({
   starter: true,
   payload: {
     // Sort numbers of the server are not 0, 1, 2…: the order is what counts.
-    payment_types: PAYMENT_CODES.map((code, i) => ({
+    // A server before cloud 096: the eight methods of 092 (the 096 answer is checked below).
+    payment_types: PAYMENT_CODES.filter((code) => code !== 'aggregator_wolt').map((code, i) => ({
       code,
       name: NAMES[code],
       enabled: i < 6,
@@ -188,6 +190,24 @@ test('«Справочники кассы»: the answer is checked', () => {
   assert.equal(v.starter, true);
   assert.equal(v.version, null);
   assert.equal(v.payload.payment_types.length, 8);
+  // «Wolt на кассе» (cloud 096): nine methods with aggregator_wolt, or eight without it.
+  const wolt = answer();
+  wolt.payload.payment_types.splice(6, 0, {
+    code: 'aggregator_wolt',
+    name: 'Wolt',
+    enabled: false,
+    fiscal_policy: 'not_required',
+    sort: 65,
+  });
+  const nine = registerSettingsView({ ...wolt, schema_version: 3 }, branch);
+  assert.deepEqual(
+    nine.payload.payment_types.map((t) => t.code),
+    [...PAYMENT_CODES],
+  );
+  assert.equal(PAYMENT_LABELS.aggregator_wolt, 'Wolt');
+  const eightWithWolt = globalThis.structuredClone(wolt);
+  eightWithWolt.payload.payment_types.splice(0, 1);
+  assert.throws(() => registerSettingsView(eightWithWolt, branch), /INVALID/);
   assert.equal(registerSettingsView({ ...answer(), branch_id: branch }, branch).can_edit, true);
   const p = published(4, { state: 'applied', recorded_at: '2026-12-04T05:10:00.000Z' });
   assert.equal(registerSettingsView(p, branch).delivery.applied_version, null);

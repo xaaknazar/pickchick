@@ -170,6 +170,7 @@ test('words: the banner, channels, value, scope, period, days, hours, conditions
     'Зал',
     'Яндекс Еда',
     'Glovo',
+    'Wolt',
     'ChocoFood',
     'Приложение',
     'Киоск',
@@ -419,7 +420,7 @@ test('«Скидки на кассе»: three kinds, the name on the receipt, th
     amount: 'Сумма',
     open_amount: 'Сумму вводит кассир',
   });
-  assert.deepEqual([...POS_CHANNELS], ['hall', 'yandex_eda', 'glovo']);
+  assert.deepEqual([...POS_CHANNELS], ['hall', 'yandex_eda', 'glovo', 'wolt']);
   assert.match(RECEIPT_NAME_HINT, /как в iiko: название в пречеке/i);
   assert.match(DISCOUNT_TILL_BANNER, /справочниками кассы/);
   assert.equal(actionText('active', false), ACTION_TEXTS.active);

@@ -204,6 +204,7 @@ test('one day: shifts by opening day, sums by method equal tenders, refunds and 
         ['hall_takeaway', 2, '480000', '0', '50000', '430000', '240000'],
         ['yandex_eda', 1, '400000', '0', '0', '400000', '400000'],
         ['glovo', 0, '200000', '200000', '0', '0', '0'],
+        ['wolt', 0, '0', '0', '0', '0', '0'],
       ],
     );
     assert.deepEqual(
@@ -222,6 +223,7 @@ test('one day: shifts by opening day, sums by method equal tenders, refunds and 
         ['kaspi_manual', true, 1, '120000', '0', '0', '120000'],
         ['aggregator_yandex_eda', true, 1, '400000', '0', '0', '400000'],
         ['aggregator_glovo', true, 1, '200000', '200000', '0', '0'],
+        ['aggregator_wolt', true, 0, '0', '0', '0', '0'],
         ['chocofood', true, 1, '180000', '0', '0', '180000'],
         ['staff_meal', false, 1, '90000', '0', '0', '90000'],
         ['marketing', false, 1, '60000', '0', '0', '60000'],

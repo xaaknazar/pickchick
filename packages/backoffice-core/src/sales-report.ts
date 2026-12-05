@@ -48,6 +48,8 @@ export const POS_PAYMENT_METHODS = [
   'marketing',
   'kaspi_manual',
   'chocofood',
+  // Wolt (cloud 096, docs/operations/backoffice-wolt.md).
+  'aggregator_wolt',
 ] as const;
 export type PosPaymentMethod = (typeof POS_PAYMENT_METHODS)[number];
 /** Row order of the report: the owner's list (contracts section 00, item 1). */
@@ -57,6 +59,7 @@ export const SALES_REPORT_METHODS = [
   'kaspi_manual',
   'aggregator_yandex_eda',
   'aggregator_glovo',
+  'aggregator_wolt',
   'chocofood',
   'staff_meal',
   'marketing',
@@ -72,6 +75,7 @@ export const SALES_REPORT_CHANNELS = [
   'hall_takeaway',
   'yandex_eda',
   'glovo',
+  'wolt',
   'mobile',
   'kiosk',
 ] as const;
@@ -81,6 +85,7 @@ const POS_CHANNELS: readonly SalesReportChannel[] = [
   'hall_takeaway',
   'yandex_eda',
   'glovo',
+  'wolt',
 ];
 const CLOUD_CHANNELS: readonly SalesReportChannel[] = ['mobile', 'kiosk'];
 /** The cloud073 projections the report reads; all of them must be present and readable. */

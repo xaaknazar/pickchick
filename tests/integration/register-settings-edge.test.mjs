@@ -23,7 +23,10 @@ import {
   readActiveRegisterSettings,
   registerSettingsAuditReason,
   registerSettingsReadiness,
+  registerSettingsReport,
   syncRegisterSettingsOnce,
+  advertisedMenuFeatures,
+  WOLT_CHANNEL_MIGRATION,
 } from '@pickchick/menu-sync';
 import {
   approvalSubjectHash,
@@ -42,9 +45,9 @@ import { localUnpaidExecution, provisionFulfillment } from '@pickchick/edge-fulf
 import {
   ErrorSchema,
   PosConfigSchema,
-  PosPaymentMethodSchema,
   PosRegisterSettingsSchema,
   REGISTER_BUILTIN_REASON_CODES,
+  REGISTER_LEGACY_PAYMENT_METHODS,
   RegisterSettingsSchema,
 } from '@pickchick/contracts';
 import { hashToken } from '@pickchick/menu-sync';
@@ -56,7 +59,8 @@ import {
 import { request, running, withSyncDatabases } from '../helpers/sync.mjs';
 import { staffAuth, staffHeaders } from '../helpers/orders.mjs';
 
-const ALL = PosPaymentMethodSchema.options;
+// The eight methods of a settings schema 1/2 version (Wolt only in schema 3, edge 034).
+const ALL = REGISTER_LEGACY_PAYMENT_METHODS;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const NAMES = {
   cash: 'Наличные',
@@ -487,6 +491,126 @@ test('an edge before 031 skips quietly: schema_missing, no request', async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+/** withSyncDatabases on the edge schema of every migration that sorts before `before`. */
+async function withEdgeBefore(before, run) {
+  const dir = await mkdtemp(join(tmpdir(), `pickchick-edge-before-${before}-`));
+  try {
+    const source = join(root, 'db', 'edge', 'migrations');
+    for (const name of await readdir(source))
+      if (/^\d{3}_[a-z0-9_]+\.sql$/.test(name) && name < before)
+        await copyFile(join(source, name), join(dir, name));
+    return await withSyncDatabases(run, { edgeMigrationDirectory: dir });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// «Wolt на кассе» (docs/operations/backoffice-wolt.md): an edge before 034 keeps the eight methods
+// of 092 and never takes a Wolt version; the 034 ledger row (the edge lane's migration, simulated
+// here by its row only on a schema before 034) is what makes the pull list schema 3 and the menu
+// pull wolt_prices.
+test('Wolt before edge 034: accepts [1, 2], schema 3 refused, eight names; the 034 row asks for 3 and falls back as 032', () =>
+  withEdgeBefore('034', async (c) => {
+    const pool = c.edge.pool;
+    assert.deepEqual(await registerSettingsReport(pool, c.branch), {
+      active: null,
+      accepts: [1, 2],
+    });
+    assert.deepEqual(await advertisedMenuFeatures(pool), ['combo_stops', 'aggregator_prices']);
+    const before = await methodRows(pool, c.branch);
+    assert.equal('aggregator_wolt' in before, false);
+    // A schema 3 version is refused SCHEMA_UNSUPPORTED; nothing of the edge changes.
+    const wolt = {
+      code: 'aggregator_wolt',
+      name: 'Wolt',
+      enabled: true,
+      fiscal_policy: 'not_required',
+      sort: 9,
+    };
+    const v3 = settings(c.branch, 1, { enabled: ['cash'] });
+    v3.schema_version = 3;
+    v3.payment_types = [...v3.payment_types, wolt];
+    v3.discounts = [];
+    assert.equal(
+      (await applyRegisterSettings(pool, c.branch, delivery(v3))).reason,
+      'SCHEMA_UNSUPPORTED',
+    );
+    // A schema 1 version that carries aggregator_wolt is not a valid version.
+    const bad = settings(c.branch, 2, { enabled: ['cash'] });
+    bad.payment_types = [...bad.payment_types, wolt];
+    assert.equal(
+      (await applyRegisterSettings(pool, c.branch, delivery(bad))).reason,
+      'INVALID_SETTINGS',
+    );
+    assert.deepEqual(await methodRows(pool, c.branch), before);
+    // The eight methods of a schema 1/2 version name exactly eight methods for the POS.
+    const v = settings(c.branch, 3, { enabled: ['cash'] });
+    assert.equal((await applyRegisterSettings(pool, c.branch, delivery(v))).result, 'applied');
+    const pos = PosRegisterSettingsSchema.parse(posRegisterSettings(v));
+    assert.deepEqual(Object.keys(pos.payment_names).sort(), [...ALL].sort());
+    // With the 034 row the pull lists schema 3 and the menu pull wolt_prices.
+    await pool.query("INSERT INTO schema_migrations(version,checksum,scope) VALUES($1,$2,'edge')", [
+      WOLT_CHANNEL_MIGRATION,
+      'f'.repeat(64),
+    ]);
+    try {
+      assert.deepEqual(await registerSettingsReport(pool, c.branch), {
+        active: { settings_id: v.settings_id, version: 3 },
+        accepts: [1, 2, 3],
+      });
+      assert.deepEqual(await advertisedMenuFeatures(pool), [
+        'combo_stops',
+        'aggregator_prices',
+        'wolt_prices',
+      ]);
+      // A cloud before 096 refuses accepts 3 (400): the edge asks again as 032, then as 031.
+      const identity = await provisionDevice(c.cloud.pool, c.device);
+      let strict = 2;
+      const cloud = await fakeCloud(async (call) => {
+        if (call.path.endsWith('/receipt'))
+          return [200, { settings_id: call.body.settings_id, recorded: true }];
+        const accepts = call.body.accepts ?? [1];
+        return Math.max(...accepts) > strict
+          ? [400, { code: 'INVALID_REQUEST' }]
+          : [200, { delivery: null }];
+      });
+      try {
+        // The receipts not reported yet go first (two rejected versions and the applied one).
+        for (const version of [1, 2, 3])
+          assert.deepEqual(await syncRegisterSettingsOnce(pool, c.branch, cloud.url, identity), {
+            state: 'reported',
+            version,
+          });
+        const pulls = () => cloud.calls.filter((call) => call.path.endsWith('/pull'));
+        assert.deepEqual(await syncRegisterSettingsOnce(pool, c.branch, cloud.url, identity), {
+          state: 'idle',
+        });
+        const active = { settings_id: v.settings_id, version: 3 };
+        assert.deepEqual(
+          pulls().map((call) => call.body),
+          [
+            { active, accepts: [1, 2, 3] },
+            { active, accepts: [1, 2] },
+          ],
+        );
+        strict = 1;
+        assert.deepEqual(await syncRegisterSettingsOnce(pool, c.branch, cloud.url, identity), {
+          state: 'idle',
+        });
+        assert.deepEqual(
+          pulls()
+            .slice(2)
+            .map((call) => call.body),
+          [{ active, accepts: [1, 2, 3] }, { active, accepts: [1, 2] }, { active }],
+        );
+      } finally {
+        await cloud.close();
+      }
+    } finally {
+      await pool.query('DELETE FROM schema_migrations WHERE version=$1', [WOLT_CHANNEL_MIGRATION]);
+    }
+  }));
 
 // ---- Edge runtime: GET pos/config, the reason gate and the cash in/out types -------------------
 

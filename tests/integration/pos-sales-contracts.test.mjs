@@ -217,7 +217,12 @@ test('POS request schemas extend the old ones strictly and reject what contracts
     'hall',
   );
   assert.equal(CartSchema.safeParse({ ...cart, sales_channel: 'glovo' }).success, false);
-  assert.equal(PosQuoteRequestSchema.safeParse({ ...cart, sales_channel: 'wolt' }).success, false);
+  // «Wolt на кассе» (contracts d536cc6b): wolt is the third aggregator channel of the cash desk.
+  assert.equal(
+    PosQuoteRequestSchema.parse({ ...cart, sales_channel: 'wolt' }).sales_channel,
+    'wolt',
+  );
+  assert.equal(PosQuoteRequestSchema.safeParse({ ...cart, sales_channel: 'uber' }).success, false);
   const close = { expected_version: 1, counted_cash_minor: '0', reason: 'Конец смены' };
   assert.deepEqual(PosCashShiftCloseSchema.parse(close), CashShiftCloseSchema.parse(close));
   assert.equal(
@@ -492,7 +497,12 @@ test('responses: config, sale, result, receipts and ShiftReport', () => {
 });
 
 test('payment method policy and Russian error texts follow contracts section 00', () => {
-  assert.deepEqual(PosPaymentMethodSchema.options, Object.keys(POS_PAYMENT_METHOD_POLICY));
+  // The same methods; the policy lists aggregator_wolt after Glovo, the enum appends it last
+  // (contracts d536cc6b), so the order is not compared.
+  assert.deepEqual(
+    [...PosPaymentMethodSchema.options].sort(),
+    Object.keys(POS_PAYMENT_METHOD_POLICY).sort(),
+  );
   const pick = (key) =>
     Object.fromEntries(
       Object.entries(POS_PAYMENT_METHOD_POLICY).map(([code, policy]) => [code, policy[key]]),
@@ -502,6 +512,7 @@ test('payment method policy and Russian error texts follow contracts section 00'
     kaspi_terminal: true,
     aggregator_yandex_eda: false,
     aggregator_glovo: false,
+    aggregator_wolt: false,
     staff_meal: false,
     marketing: false,
     kaspi_manual: true,
@@ -523,6 +534,8 @@ test('payment method policy and Russian error texts follow contracts section 00'
   assert.equal(POS_PAYMENT_METHOD_POLICY.chocofood.confirmation, 'aggregator_attested');
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.chocofood.channels, ['hall']);
   assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_glovo.channels, ['glovo']);
+  assert.deepEqual(POS_PAYMENT_METHOD_POLICY.aggregator_wolt.channels, ['wolt']);
+  assert.equal(POS_PAYMENT_METHOD_POLICY.aggregator_wolt.confirmation, 'aggregator_attested');
   assert.equal(PosErrorCodeSchema.options.length, 26);
   for (const code of PosErrorCodeSchema.options) {
     const text = posErrorTextRu(code);

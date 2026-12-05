@@ -14,8 +14,10 @@ import {
  * applies or rejects, and answers with a durable receipt). docs/operations/backoffice-register-settings.md.
  *
  * v1 keeps the eight payment methods of contracts section 00: the back office switches them on
- * and off, names them for the cashier, orders them and sets their fiscal policy. New payment
- * kinds (Wolt, FreedomSR, «без выручки») are a later contract change.
+ * and off, names them for the cashier, orders them and sets their fiscal policy. Schema 3 (cloud
+ * 096 / edge 034, docs/operations/backoffice-wolt.md) adds the ninth, aggregator_wolt; schema 1
+ * and 2 never carry it (installed edges parse them strictly). FreedomSR and «без выручки» are a
+ * later contract change.
  */
 const uuid = z.uuid();
 const checksum = z.string().regex(/^[a-f0-9]{64}$/);
@@ -67,13 +69,19 @@ export const RegisterCashTypeSchema = z.strictObject({
   sort,
 });
 
+/** The payment method that only schema 3 carries (Wolt, cloud 096 / edge 034). */
+export const REGISTER_WOLT_PAYMENT_METHOD = 'aggregator_wolt' as const;
+/** The eight methods of schema 1 and 2 (092): every method but aggregator_wolt. */
+export const REGISTER_LEGACY_PAYMENT_METHODS = PosPaymentMethodSchema.options.filter(
+  (code) => code !== REGISTER_WOLT_PAYMENT_METHOD,
+);
 const registerSettingsFields = {
   settings_id: uuid,
   branch_id: uuid,
   version,
   published_at: z.iso.datetime(),
-  /** Exactly the eight methods, each once. */
-  payment_types: z.array(RegisterPaymentTypeSchema).length(PosPaymentMethodSchema.options.length),
+  /** Exactly the eight methods of 092, each once (schema 3: all nine). */
+  payment_types: z.array(RegisterPaymentTypeSchema).length(REGISTER_LEGACY_PAYMENT_METHODS.length),
   removal_reasons: z.array(RegisterRemovalReasonSchema).min(1).max(50),
   cash_types: z.array(RegisterCashTypeSchema).max(50),
 };
@@ -82,10 +90,15 @@ type SettingsRules = {
   removal_reasons: { code: string; active: boolean }[];
   cash_types: { code: string }[];
 };
-const settingsIssues = (s: SettingsRules): string[] => [
+const settingsIssues = (s: SettingsRules, wolt = false): string[] => [
   ...(new Set(s.payment_types.map((p) => p.code)).size === s.payment_types.length
     ? []
     : ['Each payment method appears once']),
+  ...(s.payment_types.some((p) => p.code === REGISTER_WOLT_PAYMENT_METHOD) === wolt
+    ? []
+    : [
+        wolt ? 'Schema 3 carries aggregator_wolt' : 'Schema 1 and 2 carry the eight methods of 092',
+      ]),
   ...(new Set(s.removal_reasons.map((r) => r.code)).size === s.removal_reasons.length
     ? []
     : ['Removal reason codes are unique']),
@@ -127,24 +140,46 @@ export const RegisterSettingsV2Schema = z
       ctx.addIssue({ code: 'custom', message: 'Discount names are unique' });
   });
 
+/**
+ * Schema 3 (cloud 096 / edge 034, «Wolt на кассе»): schema 2 with all nine payment methods (the
+ * eight of 092 plus aggregator_wolt). The cloud sends it only to an edge whose pull lists 3 in
+ * `accepts`; an edge with [1, 2] (032/033) gets the schema 2 form (aggregator_wolt left out,
+ * schema_version 2, its own checksum), an edge without `accepts` (031) the schema 1 form.
+ */
+export const REGISTER_SETTINGS_SCHEMA_VERSION_WOLT = 3;
+export const RegisterSettingsV3Schema = z
+  .strictObject({
+    schema_version: z.literal(REGISTER_SETTINGS_SCHEMA_VERSION_WOLT),
+    ...registerSettingsFields,
+    payment_types: z.array(RegisterPaymentTypeSchema).length(PosPaymentMethodSchema.options.length),
+    discounts: z.array(RegisterDiscountSchema).max(POS_DISCOUNTS_PER_VERSION),
+  })
+  .superRefine((s, ctx) => {
+    settingsIssues(s, true).forEach((message) => ctx.addIssue({ code: 'custom', message }));
+    if (new Set(s.discounts.map((d) => d.id)).size !== s.discounts.length)
+      ctx.addIssue({ code: 'custom', message: 'Discount ids are unique' });
+    if (new Set(s.discounts.map((d) => d.name.toLowerCase())).size !== s.discounts.length)
+      ctx.addIssue({ code: 'custom', message: 'Discount names are unique' });
+  });
+
 /** checksum: SHA-256 of the canonical JSON of `settings` (menu-sync protocol v1 canonicalisation). */
 export const RegisterSettingsDeliverySchema = z.strictObject({
   settings: RegisterSettingsSchema,
   checksum,
 });
-/** What a schema-2 edge (032) parses: either form, the cloud picks by `accepts`. */
+/** What a schema-2/3 edge (032, 034) parses: any form, the cloud picks by `accepts`. */
 export const RegisterSettingsAnyDeliverySchema = z.strictObject({
-  settings: z.union([RegisterSettingsSchema, RegisterSettingsV2Schema]),
+  settings: z.union([RegisterSettingsSchema, RegisterSettingsV2Schema, RegisterSettingsV3Schema]),
   checksum,
 });
 export const RegisterSettingsPullRequestSchema = z.strictObject({
   /** Settings version the edge serves now, or null before the first one. */
   active: z.strictObject({ settings_id: uuid, version }).nullable(),
-  /** Schema versions this edge applies (032: [1, 2]); absent = [1] (031). */
+  /** Schema versions this edge applies (032: [1, 2]; 034: [1, 2, 3]); absent = [1] (031). */
   accepts: z
-    .array(z.union([z.literal(1), z.literal(2)]))
+    .array(z.union([z.literal(1), z.literal(2), z.literal(3)]))
     .min(1)
-    .max(2)
+    .max(3)
     .refine((a) => new Set(a).size === a.length && a.includes(1))
     .optional(),
 });
@@ -190,7 +225,8 @@ export const RegisterSettingsReceiptResultSchema = z.strictObject({
  */
 export const PosRegisterSettingsSchema = z.strictObject({
   version,
-  payment_names: z.record(PosPaymentMethodSchema, label),
+  /** The methods of the applied version: eight for schema 1/2, nine for schema 3 (Wolt). */
+  payment_names: z.partialRecord(PosPaymentMethodSchema, label),
   payment_order: z.array(PosPaymentMethodSchema),
   removal_reasons: z.array(
     z.strictObject({ code: RegisterReasonCodeSchema, name: label, writeoff: z.boolean() }),
@@ -211,6 +247,7 @@ export type RegisterRemovalReason = z.infer<typeof RegisterRemovalReasonSchema>;
 export type RegisterCashType = z.infer<typeof RegisterCashTypeSchema>;
 export type RegisterSettings = z.infer<typeof RegisterSettingsSchema>;
 export type RegisterSettingsV2 = z.infer<typeof RegisterSettingsV2Schema>;
+export type RegisterSettingsV3 = z.infer<typeof RegisterSettingsV3Schema>;
 export type RegisterSettingsDelivery = z.infer<typeof RegisterSettingsDeliverySchema>;
 export type RegisterSettingsPullRequest = z.infer<typeof RegisterSettingsPullRequestSchema>;
 export type RegisterSettingsReceipt = z.infer<typeof RegisterSettingsReceiptSchema>;

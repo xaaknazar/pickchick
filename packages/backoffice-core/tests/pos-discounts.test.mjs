@@ -37,6 +37,7 @@ import {
 } from '../../../infra/staging/register-settings-owner.mjs';
 import { people } from './consumption-fixture.mjs';
 import { publishDiscountCatalog } from './discounts-fixture.mjs';
+import { withCloud095 } from './wolt-fixture.mjs';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../db/cloud/migrations/', import.meta.url));
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -348,8 +349,9 @@ test('094 on a 092 cloud: the versions keep their checksum as checksum_v1, 031 p
   }
 });
 
+// A cloud before 096 (Wolt): schema 2 versions exactly as 094 made them.
 test('скидки на кассе: a change of the active discounts publishes register settings, 031 and 032 pull their form', () =>
-  withSyncDatabases(async (c) => {
+  withCloud095(async (c) => {
     const { manager, analyst } = await people(c);
     await publishDiscountCatalog(c);
     const bo = new Backoffice(c.cloud.pool, true, ON);

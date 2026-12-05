@@ -67,7 +67,12 @@ export const RegisterDiscountSchema = z
       products: z.array(slug).max(100).refine(distinct),
     }),
     /** POS channels only (the app and kiosk ones stay in the cloud). Never empty. */
-    channels: z.array(SalesChannelSchema).min(1).max(3).refine(distinct),
+    // At most every channel once (Wolt: only in settings schema 3, edge 034).
+    channels: z
+      .array(SalesChannelSchema)
+      .min(1)
+      .max(SalesChannelSchema.options.length)
+      .refine(distinct),
     schedule: PosDiscountScheduleSchema,
     requires_manager_pin: z.boolean(),
     /** iiko «Можно использовать с другими скидками». */
@@ -91,7 +96,7 @@ export const PosDiscountSchema = z.strictObject({
   min_order_minor: tenge.nullable(),
   /** true when scope lists products or categories (the POS says «на выбранные блюда»). */
   partial: z.boolean(),
-  channels: z.array(SalesChannelSchema).min(1).max(3),
+  channels: z.array(SalesChannelSchema).min(1).max(SalesChannelSchema.options.length),
   schedule: PosDiscountScheduleSchema,
   requires_manager_pin: z.boolean(),
   combinable: z.boolean(),

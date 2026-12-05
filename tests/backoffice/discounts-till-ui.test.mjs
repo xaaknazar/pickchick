@@ -41,7 +41,8 @@ const inVersion = (over = {}) => ({
   ...over,
 });
 const lists = {
-  payment_types: PAYMENT_CODES.map((code, sort) => ({
+  // The eight methods of a schema 2 version (a server before cloud 096 has no aggregator_wolt).
+  payment_types: PAYMENT_CODES.filter((code) => code !== 'aggregator_wolt').map((code, sort) => ({
     code,
     name: 'Оплата ' + sort,
     enabled: true,
@@ -182,7 +183,10 @@ test('«На кассе»: revision match and the delivery of the newest version
   assert.equal(forTill(app), false);
   assert.equal(forTill(d), true);
   assert.equal(line(app, [a], { state: 'applied' }).state, 'not_pos');
-  assert.match(line(app, [a], { state: 'applied' }).text, /нет канала Зал, Яндекс Еда или Glovo/);
+  assert.match(
+    line(app, [a], { state: 'applied' }).text,
+    /нет канала Зал, Яндекс Еда, Glovo или Wolt/,
+  );
 });
 
 test('tab «Скидки»: one line per discount of the version, in words', () => {

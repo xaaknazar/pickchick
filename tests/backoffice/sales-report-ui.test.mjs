@@ -198,7 +198,7 @@ const report = (change = {}) => ({
 
 test('parser: only a sales report of this branch with whole tiyn strings', () => {
   const r = salesReport(report(), branch);
-  assert.equal(r.methods.length, 8);
+  assert.equal(r.methods.length, 9);
   for (const bad of [
     report({ branch_id: randomUUID() }),
     report({ view: 'stock' }),

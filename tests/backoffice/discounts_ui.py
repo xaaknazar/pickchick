@@ -147,7 +147,7 @@ with sync_playwright() as pw:
         d.get_by_test_id('dc-name').fill('обед будни')
         d.get_by_test_id('dc-kind').select_option('amount')
         d.get_by_test_id('dc-value').fill('500')
-        for code in ['yandex_eda', 'glovo', 'chocofood', 'mobile', 'kiosk']:
+        for code in ['yandex_eda', 'glovo', 'wolt', 'chocofood', 'mobile', 'kiosk']:
             d.get_by_test_id('dc-channel-' + code).check()
         d.get_by_test_id('dc-combinable').check()
         d.get_by_test_id('dc-save').click()

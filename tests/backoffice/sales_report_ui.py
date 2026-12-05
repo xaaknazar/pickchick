@@ -68,14 +68,15 @@ with sync_playwright() as pw:
         expect(page.get_by_test_id('sales-report-coverage')).to_contain_text('Касса: данные продаж получены')
         expect(report.locator('.stat').first).to_contain_text('16 900 ₸')
         channels = page.get_by_test_id('sales-report-channels')
-        for name in ['Зал', 'С собой', 'Яндекс Еда', 'Glovo', 'Приложение', 'Киоск']:
+        for name in ['Зал', 'С собой', 'Яндекс Еда', 'Glovo', 'Wolt', 'Приложение', 'Киоск']:
             expect(channels).to_contain_text(name)
         methods = page.get_by_test_id('sales-report-methods')
         for name in ['Наличные', 'Kaspi терминал', 'Kaspi вручную', 'Яндекс Еда - оплачено агрегатором',
-                     'Glovo - оплачено агрегатором', 'ChocoFood', 'Питание сотрудников (без выручки)',
+                     'Glovo - оплачено агрегатором', 'Wolt - оплачено агрегатором', 'ChocoFood',
+                     'Питание сотрудников (без выручки)',
                      'Маркетинг (без выручки)', 'Онлайн - приложение и киоск']:
             expect(methods).to_contain_text(name)
-        expect(methods.locator('tbody tr')).to_have_count(9)
+        expect(methods.locator('tbody tr')).to_have_count(10)
         refunds = page.get_by_test_id('sales-report-refunds')
         expect(refunds).to_contain_text('Синтетический управляющий')
         expect(refunds).to_contain_text('PIN начальника смены')

@@ -59,7 +59,10 @@ export const REGISTER_SETTINGS_REASON = 'Касса: справочники ка
 
 // ------------------------------------------------------------------------------ words ----
 
-/** The eight payment methods of contracts section 00, in the cashier's usual order. */
+/**
+ * The payment methods of contracts section 00, in the cashier's usual order: the eight of 092 and
+ * Wolt (cloud 096; a server before 096 lists the eight without it).
+ */
 export const PAYMENT_CODES = [
   'cash',
   'kaspi_terminal',
@@ -67,9 +70,12 @@ export const PAYMENT_CODES = [
   'chocofood',
   'aggregator_yandex_eda',
   'aggregator_glovo',
+  'aggregator_wolt',
   'staff_meal',
   'marketing',
 ] as const;
+/** The method a server before cloud 096 does not list. */
+export const WOLT_PAYMENT_CODE = 'aggregator_wolt';
 export type PaymentCode = (typeof PAYMENT_CODES)[number];
 export const PAYMENT_LABELS: Record<PaymentCode, string> = {
   cash: 'Наличные',
@@ -78,6 +84,7 @@ export const PAYMENT_LABELS: Record<PaymentCode, string> = {
   chocofood: 'ChocoFood',
   aggregator_yandex_eda: 'Яндекс Еда',
   aggregator_glovo: 'Glovo',
+  aggregator_wolt: 'Wolt',
   staff_meal: 'Питание персонала',
   marketing: 'Маркетинг',
 };
@@ -296,11 +303,14 @@ function registerDiscount(v: unknown): RegisterDiscount {
     combinable: v.combinable,
   };
 }
-/** ?register=settings, checked (the eight payment methods once each, unique codes). */
+/**
+ * ?register=settings, checked (every payment method once each, unique codes; a server before cloud
+ * 096 lists the eight without Wolt).
+ */
 export function registerSettingsView(value: unknown, branch: string): RegisterSettingsView {
   if (!isObject(value)) invalid();
-  // Schema 2 (cloud 094) adds the discounts of the version.
-  if ('schema_version' in value && value.schema_version !== 1 && value.schema_version !== 2)
+  // Schema 2 (cloud 094) adds the discounts of the version, schema 3 (cloud 096) Wolt.
+  if ('schema_version' in value && ![null, 1, 2, 3].includes(value.schema_version as number))
     invalid();
   if ('branch_id' in value && value.branch_id !== branch) invalid();
   const p = value.payload,
@@ -336,7 +346,9 @@ export function registerSettingsView(value: unknown, branch: string): RegisterSe
     cash_types: (p.cash_types as unknown[]).map(cashType),
   };
   if (
-    payload.payment_types.length !== PAYMENT_CODES.length ||
+    payload.payment_types.length !==
+      PAYMENT_CODES.length -
+        (payload.payment_types.some((x) => x.code === WOLT_PAYMENT_CODE) ? 0 : 1) ||
     !unique(payload.payment_types.map((x) => x.code)) ||
     !unique(payload.removal_reasons.map((x) => x.code)) ||
     !unique(payload.cash_types.map((x) => x.code))
