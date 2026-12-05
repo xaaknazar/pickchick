@@ -114,7 +114,7 @@ Install делает:
 
 ## Схемы
 
-Разрешены только проверенные схемы 020-035 (`native-edge-backup-ledger.json`). Касса
+Разрешены только проверенные схемы 020-036 (`native-edge-backup-ledger.json`). Касса
 сейчас на 020; 021-023 придут с выпуском runtime 21.10, 024 (планы станций, этап 2) - с
 охраняемым обновлением `station-plan-upgrade-db.mjs`, 026 (продажи кассы, переход 19.11) - с
 `pos-sales-upgrade-db.mjs`, 027 (KDS) - с `kds-upgrade-db.mjs`, 028 (номер кассы) - с
@@ -124,8 +124,9 @@ Install делает:
 `5f72d3d1...9db830`) - с `pos-discounts-upgrade-db.mjs`, 033 (итоговое изъятие, SHA-256
 `23ba0b51...c7a005c`) - с `cash-shift-withdrawal-upgrade-db.mjs`, 034 (Wolt, SHA-256
 `76c88c2a...9ce2c01d`) - с `wolt-upgrade-db.mjs`, 035 (сотрудники и ПИН из кабинета,
-SHA-256 `da4bfb4d...f3ce27fa`) - с `staff-roster-upgrade-db.mjs`. Любая другая схема (например,
-миграция 036 до её проверки здесь)
+SHA-256 `da4bfb4d...f3ce27fa`) - с `staff-roster-upgrade-db.mjs`, 036 (явки с кассы, SHA-256
+`a7e18d93...808b06fb`) - с `personal-shifts-upgrade-db.mjs`. Любая другая схема (например,
+миграция 037 до её проверки здесь)
 останавливает копию с кодом `UNREVIEWED_SCHEMA`, мониторинг это
 показывает. Каждая новая edge-миграция требует добавить её в ledger, проверить и заново
 выполнить Install этой папкой поставки (новые закрепления).

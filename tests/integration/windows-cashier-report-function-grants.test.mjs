@@ -37,6 +37,7 @@ import {
   CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW,
   WOLT_SCHEMA_ROW,
   STAFF_ROSTER_SCHEMA_ROW,
+  PERSONAL_SHIFTS_SCHEMA_ROW,
   REPORT_FUNCTIONS,
   SALES_FUNCTIONS,
   WORKER_FUNCTIONS,
@@ -203,11 +204,12 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
     // native-foundation-db.mjs: ALTER DEFAULT PRIVILEGES FOR ROLE pickchick_edge_owner REVOKE
     // EXECUTE ON FUNCTIONS FROM PUBLIC before the migrations; the same end state here.
     await pool.query(`REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ${schema} FROM PUBLIC`);
-    // 028 on the cutover branch; 029 to 035 once the reviewed Kaspi, pairing, register settings,
-    // POS discounts, cash shift withdrawal, Wolt and staff roster migrations are in this repository.
+    // 028 on the cutover branch; 029 to 036 once the reviewed Kaspi, pairing, register settings,
+    // POS discounts, cash shift withdrawal, Wolt, staff roster and personal shifts migrations are in
+    // this repository.
     const migrated = (await pool.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0]
       .n;
-    assert.ok([28, 29, 30, 31, 32, 33, 34, 35].includes(migrated), String(migrated));
+    assert.ok([28, 29, 30, 31, 32, 33, 34, 35, 36].includes(migrated), String(migrated));
     const desk = await unpaidDesk(ctx);
     const runtime = await loginRole(ctx, (role) =>
       applyEdgeRuntimeGrants(pool, role, { schema, fulfillment: true }),
@@ -331,7 +333,7 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
             mode: 'apply',
             pinned: pinned.map((m, i) => (i === 4 ? { ...m, checksum: '0'.repeat(64) } : m)),
           },
-          { message: 'Reviewed schema016 to schema035 required' },
+          { message: 'Reviewed schema016 to schema036 required' },
         ],
         [
           { mode: 'apply', runtimeRole: 'rfg_absent_runtime' },
@@ -367,7 +369,9 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       const withdrawal = ledgerRow(CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW);
       const wolt = ledgerRow(WOLT_SCHEMA_ROW);
       const roster = ledgerRow(STAFF_ROSTER_SCHEMA_ROW);
+      const shifts = ledgerRow(PERSONAL_SHIFTS_SCHEMA_ROW);
       const pinned029 = (checksum) => [...pinned.slice(0, 28), { ...KASPI_SCHEMA_ROW, checksum }];
+      await shifts(null);
       await roster(null);
       await wolt(null);
       await withdrawal(null);
@@ -385,7 +389,7 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       ])
         await assert.rejects(
           tool(options),
-          { message: 'Reviewed schema016 to schema035 required' },
+          { message: 'Reviewed schema016 to schema036 required' },
           JSON.stringify(options).slice(0, 40),
         );
       // 3c. A 030 ledger (cash desk pairing by code, ADR-0020) likewise: only the reviewed 030 row
@@ -406,14 +410,14 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       ])
         await assert.rejects(
           tool(options),
-          { message: 'Reviewed schema016 to schema035 required' },
+          { message: 'Reviewed schema016 to schema036 required' },
           JSON.stringify(options).slice(0, 40),
         );
       // A 030 without the reviewed 029 before it is refused as well.
       await pairing(POS_PAIRING_SCHEMA_ROW.checksum);
       await kaspi(null);
       await assert.rejects(tool({ mode: 'inspect' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // 3d. A 031 ledger (register settings): only the reviewed 031 row of the tool after the
       // reviewed 030; the plan stays 028's.
@@ -423,13 +427,13 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       assert.deepEqual(await tool({ mode: 'inspect' }), { ...inspected, schema: 'schema031' });
       await settings('e'.repeat(64));
       await assert.rejects(tool({ mode: 'apply' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // A 031 right after 029 (the pairing 030 skipped) is refused as well.
       await settings(REGISTER_SETTINGS_SCHEMA_ROW.checksum);
       await pairing(null);
       await assert.rejects(tool({ mode: 'inspect' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // 3e. A 032 ledger (POS discounts): only the reviewed 032 row after the reviewed 031.
       await pairing(POS_PAIRING_SCHEMA_ROW.checksum);
@@ -437,13 +441,13 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       assert.deepEqual(await tool({ mode: 'inspect' }), { ...inspected, schema: 'schema032' });
       await discounts('e'.repeat(64));
       await assert.rejects(tool({ mode: 'apply' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // A 032 right after 030 (the register settings 031 skipped) is refused as well.
       await discounts(POS_DISCOUNTS_SCHEMA_ROW.checksum);
       await settings(null);
       await assert.rejects(tool({ mode: 'inspect' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // 3f. A 033 ledger (cash shift withdrawal): only the reviewed 033 row after the reviewed 032.
       await settings(REGISTER_SETTINGS_SCHEMA_ROW.checksum);
@@ -451,13 +455,13 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       assert.deepEqual(await tool({ mode: 'inspect' }), { ...inspected, schema: 'schema033' });
       await withdrawal('e'.repeat(64));
       await assert.rejects(tool({ mode: 'apply' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // A 033 right after 031 (the POS discounts 032 skipped) is refused as well.
       await withdrawal(CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.checksum);
       await discounts(null);
       await assert.rejects(tool({ mode: 'inspect' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // 3g. A 034 ledger (Wolt): only the reviewed 034 row after the reviewed 033.
       await discounts(POS_DISCOUNTS_SCHEMA_ROW.checksum);
@@ -466,13 +470,13 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       assert.deepEqual(await tool({ mode: 'inspect' }), { ...inspected, schema: 'schema034' });
       await wolt('e'.repeat(64));
       await assert.rejects(tool({ mode: 'apply' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // A 034 right after 032 (the final withdrawal 033 skipped) is refused as well.
       await wolt(WOLT_SCHEMA_ROW.checksum);
       await withdrawal(null);
       await assert.rejects(tool({ mode: 'inspect' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // 3h. A 035 ledger (staff roster): only the reviewed 035 row after the reviewed 034.
       await withdrawal(CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.checksum);
@@ -480,14 +484,30 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       assert.deepEqual(await tool({ mode: 'inspect' }), { ...inspected, schema: 'schema035' });
       await roster('e'.repeat(64));
       await assert.rejects(tool({ mode: 'apply' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
       // A 035 right after 033 (Wolt 034 skipped) is refused as well.
       await roster(STAFF_ROSTER_SCHEMA_ROW.checksum);
       await wolt(null);
       await assert.rejects(tool({ mode: 'inspect' }), {
-        message: 'Reviewed schema016 to schema035 required',
+        message: 'Reviewed schema016 to schema036 required',
       });
+      // 3i. A 036 ledger (personal shifts): only the reviewed 036 row after the reviewed 035.
+      await wolt(WOLT_SCHEMA_ROW.checksum);
+      await shifts(PERSONAL_SHIFTS_SCHEMA_ROW.checksum);
+      assert.deepEqual(await tool({ mode: 'inspect' }), { ...inspected, schema: 'schema036' });
+      await shifts('e'.repeat(64));
+      await assert.rejects(tool({ mode: 'apply' }), {
+        message: 'Reviewed schema016 to schema036 required',
+      });
+      // A 036 right after 034 (staff roster 035 skipped) is refused as well.
+      await shifts(PERSONAL_SHIFTS_SCHEMA_ROW.checksum);
+      await roster(null);
+      await assert.rejects(tool({ mode: 'inspect' }), {
+        message: 'Reviewed schema016 to schema036 required',
+      });
+      await shifts(null);
+      await wolt(null);
       await roster(null);
       await withdrawal(null);
       await kaspi(migrated >= 29 ? KASPI_SCHEMA_ROW.checksum : null);
@@ -496,7 +516,8 @@ test('cashier-report-function-grants: native-like 028 edge - POS order, kitchen 
       await discounts(migrated >= 32 ? POS_DISCOUNTS_SCHEMA_ROW.checksum : null);
       await withdrawal(migrated >= 33 ? CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.checksum : null);
       await wolt(migrated >= 34 ? WOLT_SCHEMA_ROW.checksum : null);
-      await roster(migrated === 35 ? STAFF_ROSTER_SCHEMA_ROW.checksum : null);
+      await roster(migrated >= 35 ? STAFF_ROSTER_SCHEMA_ROW.checksum : null);
+      await shifts(migrated === 36 ? PERSONAL_SHIFTS_SCHEMA_ROW.checksum : null);
       assert.deepEqual(await rights(ctx, [runtime.role, worker.role]), original);
 
       // 4. apply: exactly the planned EXECUTE entries, no table, column or schema right.

@@ -53,6 +53,7 @@ import { posDiscountsMigration } from '../../infra/windows/pos-discounts-upgrade
 import { cashShiftWithdrawalMigration } from '../../infra/windows/cash-shift-withdrawal-upgrade-db.mjs';
 import { woltMigration } from '../../infra/windows/wolt-upgrade-db.mjs';
 import { staffRosterMigration } from '../../infra/windows/staff-roster-upgrade-db.mjs';
+import { personalShiftsMigration } from '../../infra/windows/personal-shifts-upgrade-db.mjs';
 import { menuSyncWorkerGrants } from '../../infra/windows/menu-sync-worker-grants.mjs';
 import {
   KDS_TABLES,
@@ -1525,7 +1526,26 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             tool(woltMigration, { mode: 'inspect', ...withdrawal }),
             /Expected unchanged schema033 and only reviewed migration034/,
           );
-          // The ledger is the reviewed 001-035 of the repository, byte for byte.
+          // Attendance from the cash desk (backoffice-staff.md «Сделано на точке (036)»): the
+          // guarded 036 accepts what the 035 tool left and adds only the runtime's rights on the
+          // personal shifts and attendance marks; no mark exists yet.
+          const shifts = { runtimeRole: runtime.role };
+          assert.equal(
+            (await tool(personalShiftsMigration, { mode: 'inspect', ...shifts })).applied,
+            false,
+          );
+          const attendance = await tool(personalShiftsMigration, { mode: 'apply', ...shifts });
+          assert.deepEqual([attendance.applied, attendance.attendanceMarks], [true, 0]);
+          assert.equal(
+            (await tool(personalShiftsMigration, { mode: 'inspect', ...shifts })).alreadyInstalled,
+            true,
+          );
+          // The 035 tool belongs to schema035 and is not run on 036.
+          await assert.rejects(
+            tool(staffRosterMigration, { mode: 'inspect', ...withdrawal }),
+            /Expected unchanged schema034 and only reviewed migration035/,
+          );
+          // The ledger is the reviewed 001-036 of the repository, byte for byte.
           const pinned = JSON.parse(
             await readFile(join(repoRoot, 'infra/windows/native-edge-backup-ledger.json'), 'utf8'),
           );
@@ -1533,12 +1553,13 @@ test('night C4 chain on a populated 024 edge: the operator 025 database step, th
             await ledger(pool),
             pinned.map(({ version, checksum }) => ({ version, checksum })),
           );
-          assert.equal(pinned.length, 35);
+          assert.equal(pinned.length, 36);
           assert.equal(pinned[30].version, '031_edge_register_settings.sql');
           assert.equal(pinned[31].version, '032_edge_pos_discounts.sql');
           assert.equal(pinned[32].version, '033_edge_cash_shift_final_withdrawal.sql');
           assert.equal(pinned[33].version, '034_edge_wolt_channel.sql');
           assert.equal(pinned[34].version, '035_edge_staff_roster.sql');
+          assert.equal(pinned[35].version, '036_edge_personal_shifts.sql');
           // 031 deliberately lets the menu-sync worker reach two 026 relations (payment methods
           // and their audit), so the historical 026 tool, which admits only the runtime and the POS
           // sync worker there, now refuses: it belongs to schema026 and is not run on 031.

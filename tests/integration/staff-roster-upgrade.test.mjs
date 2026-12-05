@@ -463,35 +463,40 @@ test('clean point install at 034 (installer roles and grants): inspect, apply, t
       },
       { edgeMigrationDirectory: dir },
     );
-    // A clean install at 035 (the installer of this release).
-    await withSyncDatabases(async (ctx) => {
-      await install(ctx, 35);
-      const client = await ctx.edge.pool.connect();
-      try {
-        const fresh = await staffRosterMigration(client, {
-          mode: 'inspect',
-          appRoot,
-          branchId: ctx.branch,
-          schema: ctx.edge.schema,
-          databaseDefaultsRevoked: false,
-        });
-        assert.equal(fresh.alreadyInstalled, true);
-        const clean = await state(client, ctx.edge.schema);
-        // The pinned search_path names the schema of each test database.
-        assert.deepEqual(clean.config, [
-          { proconfig: [`search_path=pg_catalog, ${ctx.edge.schema}, pg_temp`] },
-        ]);
-        assert.deepEqual(
-          { ...clean, config: null },
-          {
-            ...upgraded,
-            config: null,
-          },
-        );
-      } finally {
-        client.release();
-      }
-    });
+    // A clean install at 035 (the installer of the staff roster release; 036 follows with its own
+    // step).
+    const dir035 = await migrationsBefore(root, '036');
+    await withSyncDatabases(
+      async (ctx) => {
+        await install(ctx, 35);
+        const client = await ctx.edge.pool.connect();
+        try {
+          const fresh = await staffRosterMigration(client, {
+            mode: 'inspect',
+            appRoot,
+            branchId: ctx.branch,
+            schema: ctx.edge.schema,
+            databaseDefaultsRevoked: false,
+          });
+          assert.equal(fresh.alreadyInstalled, true);
+          const clean = await state(client, ctx.edge.schema);
+          // The pinned search_path names the schema of each test database.
+          assert.deepEqual(clean.config, [
+            { proconfig: [`search_path=pg_catalog, ${ctx.edge.schema}, pg_temp`] },
+          ]);
+          assert.deepEqual(
+            { ...clean, config: null },
+            {
+              ...upgraded,
+              config: null,
+            },
+          );
+        } finally {
+          client.release();
+        }
+      },
+      { edgeMigrationDirectory: dir035 },
+    );
   } finally {
     if (created) {
       const cleanup = createPool(loadConfig('edge').databaseUrl, 1);
