@@ -19,6 +19,7 @@ import {
   STAFF_ROSTER_SCHEMA_ROW,
   PERSONAL_SHIFTS_SCHEMA_ROW,
   EVENT_JOURNAL_SCHEMA_ROW,
+  RECEIPT_TEXTS_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -34,8 +35,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 38, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema037 required/);
+  for (const length of [15, 39, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema038 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -456,4 +457,25 @@ test('037 is accepted only as the reviewed event journal file: one invoker trigg
     assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
   // The same plan as 028: no helper is added or replaced.
   assert.deepEqual(functionGrantPlan(37), functionGrantPlan(28));
+});
+
+test('038 is accepted only as the reviewed receipt texts file: one wider snapshots CHECK, no function, no right', async () => {
+  assert.deepEqual(Object.keys(RECEIPT_TEXTS_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(RECEIPT_TEXTS_SCHEMA_ROW.version, '038_edge_receipt_texts.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('038_')),
+    [RECEIPT_TEXTS_SCHEMA_ROW.version],
+  );
+  const text = await migration(RECEIPT_TEXTS_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), RECEIPT_TEXTS_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 9];
+  assert.deepEqual({ scope, version, checksum }, RECEIPT_TEXTS_SCHEMA_ROW);
+  assert.doesNotMatch(text, /CREATE OR REPLACE|CREATE FUNCTION|GRANT |REVOKE |SECURITY DEFINER/);
+  for (const fn of [...REPORT_FUNCTIONS, ...SALES_FUNCTIONS, ...OWNER_FUNCTIONS])
+    assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
+  // The same plan as 028: no helper is added or replaced.
+  assert.deepEqual(functionGrantPlan(38), functionGrantPlan(28));
 });

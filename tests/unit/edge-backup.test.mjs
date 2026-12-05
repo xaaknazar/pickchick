@@ -54,6 +54,7 @@ test('only the reviewed edge schemas 020-034 are backed up; anything else is ref
     schema035: 35,
     schema036: 36,
     schema037: 37,
+    schema038: 38,
   });
   for (const [name, length] of Object.entries(EDGE_BACKUP_SCHEMAS))
     assert.equal(verifiedSchema(rows(length), pinned), name);
@@ -783,6 +784,21 @@ test('schema037 (event journal) is reviewed by the exact bytes of the edge 037 m
   assert.equal(verifiedSchema(rows(36), pinned), 'schema036');
   assert.throws(
     () => verifiedSchema(rows(36).concat([{ ...pinned[36], checksum: 'e'.repeat(64) }]), pinned),
+    code('UNREVIEWED_SCHEMA'),
+  );
+});
+
+test('schema038 (receipt texts) is reviewed by the exact bytes of the edge 038 migration', async () => {
+  const name = '038_edge_receipt_texts.sql';
+  const bytes = await readFile(new URL('../../db/edge/migrations/' + name, import.meta.url));
+  const checksum = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(checksum, 'a9f05e72413e20ae3c5eff696f9664b8af3509fc17637101fdcef62049886cbe');
+  assert.deepEqual(pinned[37], { version: name, checksum, scope: 'edge' });
+  assert.equal(verifiedSchema(rows(38), pinned), 'schema038');
+  // A point still on 037 before the 038 step is backed up by the same tool.
+  assert.equal(verifiedSchema(rows(37), pinned), 'schema037');
+  assert.throws(
+    () => verifiedSchema(rows(37).concat([{ ...pinned[37], checksum: 'e'.repeat(64) }]), pinned),
     code('UNREVIEWED_SCHEMA'),
   );
 });

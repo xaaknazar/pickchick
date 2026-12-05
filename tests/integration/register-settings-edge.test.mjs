@@ -244,7 +244,8 @@ test('apply: snapshot, active version, receipt and the 026 audit row of each cha
     };
     await reject(settings(c.branch, 2, { enabled: ['cash'] }), 'VERSION_NOT_NEWER');
     await reject(settings(c.branch, 1), 'VERSION_NOT_NEWER');
-    await reject(settings(c.branch, 3, { patch: { schema_version: 4 } }), 'SCHEMA_UNSUPPORTED');
+    // Edge 038 understands schema 4 (the receipt texts); schema 5 is still unknown.
+    await reject(settings(c.branch, 3, { patch: { schema_version: 5 } }), 'SCHEMA_UNSUPPORTED');
     // Edge 032: schema 2 is understood, but it needs its discounts list.
     await reject(settings(c.branch, 3, { patch: { schema_version: 2 } }), 'INVALID_SETTINGS');
     const noOther = settings(c.branch, 3);

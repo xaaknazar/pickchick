@@ -382,23 +382,28 @@ test('clean point install at 036 (installer roles and grants): inspect, apply, t
       },
       { edgeMigrationDirectory: dir },
     );
-    // A clean install at 037 (the installer of this release).
-    await withSyncDatabases(async (ctx) => {
-      await install(ctx, 37);
-      const client = await ctx.edge.pool.connect();
-      try {
-        const fresh = await eventJournalMigration(client, {
-          mode: 'inspect',
-          appRoot,
-          branchId: ctx.branch,
-          schema: ctx.edge.schema,
-        });
-        assert.equal(fresh.alreadyInstalled, true);
-        assert.deepEqual(await state(client, ctx.edge.schema), upgraded);
-      } finally {
-        client.release();
-      }
-    });
+    // A clean install at 037 (the installer of the event journal release; 038 follows with its
+    // own step).
+    const dir037 = await migrationsBefore(root, '038');
+    await withSyncDatabases(
+      async (ctx) => {
+        await install(ctx, 37);
+        const client = await ctx.edge.pool.connect();
+        try {
+          const fresh = await eventJournalMigration(client, {
+            mode: 'inspect',
+            appRoot,
+            branchId: ctx.branch,
+            schema: ctx.edge.schema,
+          });
+          assert.equal(fresh.alreadyInstalled, true);
+          assert.deepEqual(await state(client, ctx.edge.schema), upgraded);
+        } finally {
+          client.release();
+        }
+      },
+      { edgeMigrationDirectory: dir037 },
+    );
   } finally {
     if (created) {
       const cleanup = createPool(loadConfig('edge').databaseUrl, 1);

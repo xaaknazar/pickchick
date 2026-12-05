@@ -212,6 +212,8 @@ const CUTOVER_EDGE = {
     'a7e18d93be0bbce5ed99c62a096a0b641dce49b1c021f0ae03c2d86d808b06fb',
   // Event journal (backoffice-admin.md «Сделано (101/037)»), only after 036.
   '037_edge_event_journal.sql': '40ad0cfd0c9a6a0fb4760fe08e0c80515277d9b47a971a1cfcec490e618c0965',
+  // Receipt texts of the point settings (backoffice-admin.md «Сделано (102/038)»), only after 037.
+  '038_edge_receipt_texts.sql': 'a9f05e72413e20ae3c5eff696f9664b8af3509fc17637101fdcef62049886cbe',
 };
 
 test('cutover edge migrations upgrade a 025 edge in order with their reviewed bytes, earlier ledger unchanged', async () => {
