@@ -19,6 +19,20 @@
 PostgreSQL-тесты (`register-settings.test.mjs`, `sales-report.test.mjs`, `pos-day.test.mjs`) - через
 Foundation CI на PR.
 
+## 4 декабря: инструмент безопасной доустановки пропущенной миграции 078 в облаке (код готов, PR, не установлено)
+
+Для закрытия пробела пропущенной миграции `078_cloud_app_splash.sql` на облачной базе (где уже
+применены миграции 079-092+) добавлен owner-скрипт `infra/staging/app-splash-owner.mjs`
+(`inspect-078`, `deploy-078`, `grants on|off`). В одной транзакции `SERIALIZABLE` он сверяет
+контрольные суммы всех применённых миграций, проверяет отсутствие более ранних пробелов и
+существующих таблиц 078, накатывает 078 с записью в `schema_migrations` и сразу отзывает права
+`pickchick_app` (функция заставки остаётся выключенной до явного `grants on`). После прогона на
+VPS журнал `schema_migrations` выравнивается и снова готов к обычному последовательному `migrate()`.
+Проверки: `tests/unit/app-splash-owner.test.mjs` и `tests/unit/app-splash-grants.test.mjs`
+пройдены локально (4/4); PostgreSQL-проверка `tests/integration/app-splash-owner.test.mjs` (на
+срезе 001..092 без 078) и lint/format - через Foundation CI на PR. На VPS не запускалось.
+[app-splash.md](operations/app-splash.md).
+
 ## 4 декабря: печать ТТК, печать документов склада 090 и выгрузка остатков в CSV (кабинет, PR, не выпущено)
 
 Добавлены рабочие печатные формы и выгрузка для кухни и бухгалтерии (как в iiko, без изменений
@@ -62,6 +76,7 @@ Foundation CI на PR.
 локально на Node 22; полная сборка, typecheck, lint, format и PostgreSQL-тесты (`expenses.test.mjs`,
 `nomenclature.test.mjs`, `store-documents.test.mjs`) - через Foundation CI на PR.
 [backoffice-store-documents.md](operations/backoffice-store-documents.md).
+
 ## 4 декабря: касса и зал как в iiko, срез 1 - справочники кассы (облако, кабинет, сервер точки, касса; код готов, не установлено)
 
 Решение владельца 04.12: типы оплат, причины удаления (со списанием или без) и типы внесений и
