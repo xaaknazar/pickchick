@@ -373,7 +373,7 @@ test('rejected edge ACK unblocks the next publication and shows the reason witho
     );
   }));
 
-test('stale or other-device edge state reports are ignored', async () =>
+test('stale edge state reports are ignored; a revoked edge leaves its row to the replacement', async () =>
   edgeCatalog(async ({ cloud, org, branch, device, auth, publish }) => {
     const state = async () =>
       (
@@ -404,7 +404,8 @@ test('stale or other-device edge state reports are ignored', async () =>
       (e) => e.code === 'UNAUTHORIZED',
     );
     assert.deepEqual(await state(), { device_id: device, ...v5 });
-    // A replacement edge cannot claim the old edge's row without a fencing protocol.
+    // A replacement edge takes the row over once the old edge is revoked (point server replaced),
+    // even with a lower version, and publication works again.
     await revokeDevice(cloud.pool, device);
     const replacement = randomUUID();
     await cloud.pool.query(
@@ -412,11 +413,22 @@ test('stale or other-device edge state reports are ignored', async () =>
       [replacement, branch, org],
     );
     const other = authFor(await provisionDevice(cloud.pool, replacement));
-    await pullMenu(cloud.pool, other, { active_release_id: randomUUID(), active_version: 7 });
-    assert.deepEqual(await state(), { device_id: device, ...v5 });
-    await assert.rejects(
-      publish(),
-      (e) => e.code === 'CONFLICT' && e.reason === 'EDGE_MENU_STATE_UNKNOWN',
+    // The revoked edge's own credential is refused, so it cannot take the row back.
+    await assert.rejects(pullMenu(cloud.pool, auth, v5), (e) => e.code === 'UNAUTHORIZED');
+    const v3 = { active_release_id: randomUUID(), active_version: 3 };
+    await pullMenu(cloud.pool, other, v3);
+    assert.deepEqual(await state(), { device_id: replacement, ...v3 });
+    // Once it owns the row the usual rule holds: an older report is ignored.
+    await pullMenu(cloud.pool, other, { active_release_id: randomUUID(), active_version: 2 });
+    assert.deepEqual(await state(), { device_id: replacement, ...v3 });
+    await publish();
+    assert.deepEqual(
+      (
+        await cloud.pool.query(
+          'SELECT d.device_id,m.version FROM catalog_menu_deliveries d JOIN menu_releases m ON m.id=d.release_id',
+        )
+      ).rows,
+      [{ device_id: replacement, version: 4 }],
     );
   }));
 

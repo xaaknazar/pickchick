@@ -109,8 +109,19 @@ test('retire the server → old one fenced, its desks off → a new main registe
     );
     assert.equal(await authenticateDevice(c.cloud.pool, auth), c.branch);
 
+    // The old server reported its menu (edge_menu_state, 047): catalog publication needs the row.
+    await c.q(
+      'INSERT INTO edge_menu_state(branch_id,device_id,active_release_id,active_version) VALUES($1,$2,$3,18)',
+      [c.branch, a, randomUUID()],
+    );
     const body = c.retire(a);
     const retired = await c.install.retire(c.manager.token, c.branch, body);
+    // cloud 093: its row goes with it, so the new server's first report owns the row and the
+    // back office can publish again (04.12.2026 the stale row refused every publication).
+    assert.deepEqual(
+      await c.q('SELECT device_id FROM edge_menu_state WHERE branch_id=$1', [c.branch]),
+      [],
+    );
     assert.deepEqual(retired.retired.sort(), [a, c.device].sort());
     // Fenced: the old server's token is refused from the commit on.
     await assert.rejects(authenticateDevice(c.cloud.pool, auth), { code: 'UNAUTHORIZED' });

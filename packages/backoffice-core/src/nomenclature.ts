@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { DatabaseClient } from '@pickchick/database';
 import { BackofficeError as ErrorCode, parse } from './model.js';
 import { readItemMenu } from './menu-dishes.js';
+import { readStoreGoodsCostPrices } from './store-costing.js';
 
 /**
  * «Номенклатура и техкарты» (owner 30.11.2026 and 01.12.2026: accounting exactly as iiko keeps
@@ -268,9 +269,20 @@ export async function readNomenclature(db: Db, branch: string, input: unknown, n
     assembled_amount: c.assembled_amount,
     lines: (linesOf.get(c.id) ?? []).map((l) => ({ item_id: l.item_id, amount_in: l.amount_in })),
   }));
-  // A товар is priced; a dish without a card has none of its own (iiko's figure is shown aside).
-  const typeOf = new Map(items.map((i) => [i.id, i.type]));
-  const goodsPrices = new Map([...prices].filter(([id]) => typeOf.get(id) === 'GOODS'));
+  // A товар is priced by the branch's live 090 warehouse average cost when posted documents exist
+  // up to `date`, falling back to iiko's exported cost price; a dish without a card has none of
+  // its own (iiko's figure is shown aside).
+  const storePrices = await readStoreGoodsCostPrices(db, branch, date);
+  const goodsPrices = new Map<string, bigint>();
+  for (const i of items) {
+    if (i.type !== 'GOODS') continue;
+    const live = storePrices.get(i.id);
+    if (live !== undefined) goodsPrices.set(i.id, live);
+    else {
+      const fallback = prices.get(i.id);
+      if (fallback !== undefined) goodsPrices.set(i.id, fallback);
+    }
+  }
   const costing = costNomenclature(items, charts, goodsPrices, date);
   const refs = (
     await db.query<{ kind: string; id: string; name: string; full_name: string; deleted: boolean }>(

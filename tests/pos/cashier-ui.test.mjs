@@ -26,6 +26,7 @@ import {
   paidDayStats,
   printMessage,
   refundTicket,
+  reportTicket,
   WEBKASSA_WAIT_MS,
 } from '../../apps/pos/dist/v2/ops-view.js';
 import { RECEIPT_READS, parseBranchOrders } from '../../apps/pos/dist/model.js';
@@ -5745,4 +5746,33 @@ test('register settings: a typed cash movement sends type_code; an unknown type 
   await model.moveCash('in', '2000', 'Размен');
   assert.equal(model.state.error, null, String(model.state.error));
   assert.deepEqual(moves.at(-1).body, { direction: 'in', amount_minor: '2000', reason: 'Размен' });
+});
+
+test('register settings: printed order tickets and X reports name payments like the screen', async () => {
+  const edge = saleEdge({ config: posConfigFor({ register_settings: REGISTER_SETTINGS }) });
+  const model = await saleCashier(edge);
+  const printer = printerBridge();
+  const { ops } = wiredScreens(model, printer);
+  await reviewed(model, edge);
+  await model.sell({ method: 'cash', tendered_minor: '700000' });
+  await ops.printOrder();
+  let ticket = printer.calls.at(-1)[1];
+  assert.equal(ticket.kind, 'order');
+  assert.deepEqual(
+    ticket.tenders.map((t) => [t.method, t.label]),
+    [['cash', 'Наличка']],
+  );
+  assert.deepEqual(parseTicket(ticket), ticket);
+  model.newDraft();
+  await ops.templateValues(legacyShift, 'shift').sayX();
+  await ops.templateValues(legacyShift, 'shift').opsReportPrint();
+  ticket = printer.calls.at(-1)[1];
+  assert.equal(ticket.kind, 'x_report');
+  assert.equal(ticket.tenders.find((t) => t.method === 'cash').label, 'Наличка');
+  assert.deepEqual(parseTicket(ticket), ticket);
+  // Without a name function the builders keep the built-in names.
+  assert.equal(
+    reportTicket(model.state.shiftReport, 'Касса').tenders.find((t) => t.method === 'cash').label,
+    'Наличные',
+  );
 });
