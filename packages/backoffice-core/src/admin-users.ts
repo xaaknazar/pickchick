@@ -264,6 +264,13 @@ const derive = promisify(scrypt) as (
 ) => Promise<Buffer>;
 /** The scrypt parameters of apps/backoffice/staff-auth.mjs (N=2^17, 128 MiB per call). */
 const SCRYPT = { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
+/**
+ * The verifier the API checks: scrypt of the password with the hex salt as a string, 32 bytes. The
+ * operator moves a login of the private staff file into the database only while this equals the
+ * file's STAFF_SCRYPT (infra/backoffice-login/accounts.mjs to-db); otherwise the person needs an
+ * invite.
+ */
+export const CABINET_SCRYPT = Object.freeze({ N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, keylen: 32 });
 let running = 0;
 const waiting: (() => void)[] = [];
 /** At most two scrypt calls at once in this process, a short queue, then 503. */
@@ -285,10 +292,13 @@ export async function hashCabinetPassword(
   salt = randomBytes(16).toString('hex'),
 ) {
   if (password.length < PASSWORD.min || password.length > PASSWORD.max) fail('INVALID_REQUEST');
-  return { salt, hash: (await slot(() => derive(password, salt, 32, SCRYPT))).toString('hex') };
+  return {
+    salt,
+    hash: (await slot(() => derive(password, salt, CABINET_SCRYPT.keylen, SCRYPT))).toString('hex'),
+  };
 }
 async function passwordMatches(password: string, salt: string, hash: string) {
-  const derived = await slot(() => derive(password, salt, 32, SCRYPT));
+  const derived = await slot(() => derive(password, salt, CABINET_SCRYPT.keylen, SCRYPT));
   return timingSafeEqual(derived, Buffer.from(hash, 'hex'));
 }
 // An unknown login still runs one scrypt, so the answer time does not tell which logins exist.

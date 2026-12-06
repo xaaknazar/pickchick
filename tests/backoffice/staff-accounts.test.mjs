@@ -15,8 +15,12 @@ import {
 import {
   addStaffAccount,
   main as accounts,
+  moveStaffAccount,
   removeStaffAccount,
+  sameScrypt,
 } from '../../infra/backoffice-login/accounts.mjs';
+import { STAFF_SCRYPT } from '../../apps/backoffice/staff-auth.mjs';
+import { CABINET_SCRYPT } from '../../packages/backoffice-core/dist/admin-users.js';
 
 // Synthetic fixtures only: no real people, passwords or tokens.
 const origin = 'https://pickchick.example';
@@ -300,4 +304,73 @@ test('pure account edits refuse duplicates and removing the last account', () =>
   assert.throws(() => removeStaffAccount(one, 'ceo'), /last account/);
   assert.throws(() => removeStaffAccount(one, 'nobody'), /Unknown username/);
   assert.deepEqual(addStaffAccount(one, manager).accounts, [ceo, manager]);
+});
+
+test('to-db: the file verifier is the one the API checks; refusals leave no new file', async (t) => {
+  // The same scrypt on both sides, or the move is refused (the person then needs an invite).
+  assert.deepEqual(CABINET_SCRYPT, STAFF_SCRYPT);
+  assert.equal(sameScrypt(CABINET_SCRYPT), true);
+  for (const other of [
+    { ...STAFF_SCRYPT, N: 16384 },
+    { ...STAFF_SCRYPT, keylen: 64 },
+    { ...STAFF_SCRYPT, salt: 'bytes' },
+    undefined,
+  ])
+    assert.equal(sameScrypt(other), false, JSON.stringify(other));
+  const moved = moveStaffAccount(v2, 'aigerim.manager');
+  assert.deepEqual(moved.entry, manager);
+  assert.deepEqual(
+    moved.remaining.accounts.map((a) => a.username),
+    ['ceo'],
+  );
+  assert.throws(() => moveStaffAccount(v1, 'ceo'), /last account/);
+  assert.throws(() => moveStaffAccount(v2, 'nobody'), /Unknown username/);
+
+  const dir = await mkdtemp(join(tmpdir(), 'staff-accounts-to-db-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = (name) => join(dir, name);
+  await writeFile(path('v2.json'), JSON.stringify(v2), { mode: 0o600 });
+  const missing = (name) =>
+    stat(path(name)).then(
+      () => false,
+      () => true,
+    );
+  await assert.rejects(accounts(['to-db', path('v2.json'), 'aigerim.manager', path('v2.json')]), {
+    message: 'Output must be a new file',
+  });
+  // Not the owner database: refused, the reserved output removed, nothing printed of the URL.
+  const previous = process.env.CLOUD_DATABASE_URL;
+  process.env.CLOUD_DATABASE_URL = 'postgres://pickchick_app:synthetic@127.0.0.1:1/pickchick_cloud';
+  t.after(() => {
+    if (previous === undefined) delete process.env.CLOUD_DATABASE_URL;
+    else process.env.CLOUD_DATABASE_URL = previous;
+  });
+  const owner = await accounts([
+    'to-db',
+    path('v2.json'),
+    'aigerim.manager',
+    path('next.json'),
+  ]).catch((e) => e);
+  assert.equal(owner.message, 'Owner database required');
+  assert.ok(await missing('next.json'));
+  // A database error is never echoed (it could quote a value): one curated sentence.
+  const pool = {
+    connect: async () => {
+      throw Object.assign(new Error(`password authentication failed ${managerToken}`), {
+        code: '28P01',
+      });
+    },
+  };
+  const failed = await accounts(['to-db', path('v2.json'), 'aigerim.manager', path('next.json')], {
+    pool,
+  }).catch((e) => e);
+  assert.equal(failed.message, 'The move transaction failed; nothing was written');
+  assert.ok(await missing('next.json'));
+  // A world-readable input is refused before anything else.
+  await chmod(path('v2.json'), 0o644);
+  await assert.rejects(
+    accounts(['to-db', path('v2.json'), 'aigerim.manager', path('next.json')], { pool }),
+    /Private staff accounts file required/,
+  );
+  assert.ok(await missing('next.json'));
 });

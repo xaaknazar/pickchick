@@ -6,25 +6,39 @@
 //   node infra/backoffice-login/accounts.mjs add <current.json> <credential.json> <username> <new.json> <delivery.txt>
 //   node infra/backoffice-login/accounts.mjs remove <current.json> <username> <new.json>
 //   node infra/backoffice-login/accounts.mjs rotate <current.json> <username> <password-file> <new.json>
+//   node infra/backoffice-login/accounts.mjs to-db <current.json> <username> <new.json>
 //
 // <credential.json> is that person's own catalog_manager credential ({token, actor_id}),
 // issued separately; a token already used by another account is refused.
-import { open, readFile, stat } from 'node:fs/promises';
+//
+// to-db («Администрирование», cloud 100; docs/operations/backoffice-admin.md «Перенос входа из
+// файла в базу»): moves one login of the file into the cloud database, so the owner keeps it in
+// the cabinet (disable, new password, role). Run it in the candidate API image as the cloud owner
+// (CLOUD_DATABASE_URL of pickchick_owner on pickchick_cloud), with the private file mounted. It
+// creates the bo_cabinet_accounts row of that person's actor (found by the file's credential) with
+// the same scrypt verifier, active, in one SERIALIZABLE transaction, and only while the API
+// verifies exactly the file's scrypt (CABINET_SCRYPT = STAFF_SCRYPT; otherwise the person needs
+// an invite in the cabinet). <new.json> is reserved first (exclusive, 0600) and written after the
+// commit; a refused move leaves no database row and no new file.
+import { open, readFile, stat, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TextDecoder } from 'node:util';
 import {
   STAFF_MAX_ACCOUNTS,
+  STAFF_SCRYPT,
   STAFF_USERNAME,
   assertPrivateStaffFile,
   parseStaffConfig,
   passwordHash,
 } from '../../apps/backoffice/staff-auth.mjs';
 
+/** A refusal of this tool: its message is curated and never quotes a file or a secret. */
+export class StaffAccountsError extends Error {}
 const fail = (message) => {
-  throw new Error(message);
+  throw new StaffAccountsError(message);
 };
 
 /** Pure: returns a new version 2 configuration with one more person. */
@@ -47,6 +61,81 @@ export function removeStaffAccount(config, username) {
   if (accounts.length === current.accounts.length) fail('Unknown username');
   if (accounts.length === 0) fail('The last account cannot be removed');
   return parseStaffConfig({ ...current, accounts });
+}
+
+/**
+ * Pure: the account `username` of the file and the file without it (to-db). The portal keeps at
+ * least one login of the file, so its last account (usually the CEO) stays there.
+ */
+export function moveStaffAccount(config, username) {
+  const current = parseStaffConfig(config);
+  const entry = current.accounts.find((a) => a.username === username);
+  if (!entry) fail('Unknown username');
+  return { entry, remaining: removeStaffAccount(current, username) };
+}
+
+/** The verifier of the file is the one the API checks (same scrypt, same key length). */
+export function sameScrypt(cabinet) {
+  return (
+    !!cabinet &&
+    ['N', 'r', 'p', 'keylen'].every((k) => cabinet[k] === STAFF_SCRYPT[k]) &&
+    Object.keys(cabinet).length === Object.keys(STAFF_SCRYPT).length
+  );
+}
+
+/**
+ * to-db on the owner's open transaction: the bo_cabinet_accounts row of the account's actor with
+ * the file's salt and hash, state active. The actor is the catalog_manager of the file's token
+ * (and must equal its actor_id when the file names one). Refused, with nothing written: cloud 100
+ * missing, unknown or revoked credential, an actor that already has a cabinet account, a login
+ * taken in the database. Returns ids and the login only, never the verifier or the token.
+ */
+export async function moveAccountToDatabase(client, entry) {
+  if (!(await client.query("SELECT to_regclass('bo_cabinet_accounts') t")).rows[0]?.t)
+    fail('100 is not applied');
+  const actor = (
+    await client.query(
+      'SELECT id,organization_id,revoked_at FROM catalog_managers WHERE token_hash=$1 FOR UPDATE',
+      [createHash('sha256').update(entry.token).digest('hex')],
+    )
+  ).rows[0];
+  if (!actor) fail('The credential of the account is unknown to the database');
+  if (actor.revoked_at !== null) fail('The actor of the account is revoked');
+  if (entry.actor_id !== undefined && entry.actor_id !== actor.id)
+    fail('The actor of the account differs from its credential');
+  // The lock of the cabinet commands: an invite of the same login never interleaves.
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    'bo:users:' + actor.organization_id,
+  ]);
+  if (
+    (await client.query('SELECT 1 FROM bo_cabinet_accounts WHERE actor_id=$1', [actor.id])).rows[0]
+  )
+    fail('The actor already has a cabinet account');
+  if (
+    (await client.query('SELECT 1 FROM bo_cabinet_accounts WHERE username=$1', [entry.username]))
+      .rows[0]
+  )
+    fail('The username is taken in the database');
+  await client.query(
+    `INSERT INTO bo_cabinet_accounts(actor_id,organization_id,username,state,password_salt,
+       password_hash) VALUES($1,$2,$3,'active',$4,$5)`,
+    [actor.id, actor.organization_id, entry.username, entry.salt, entry.hash],
+  );
+  return { actor_id: actor.id, organization_id: actor.organization_id, username: entry.username };
+}
+
+/** The owner database of to-db: pickchick_owner on pickchick_cloud, never printed. */
+async function ownerPool() {
+  let url;
+  try {
+    url = new URL(process.env.CLOUD_DATABASE_URL ?? '');
+  } catch {
+    url = null;
+  }
+  if (url?.username !== 'pickchick_owner' || url.pathname !== '/pickchick_cloud')
+    fail('Owner database required');
+  const { createPool } = await import('@pickchick/database');
+  return createPool(url.href);
 }
 
 /** Preserve the input format and every field except the selected person's salt/hash. */
@@ -142,8 +231,55 @@ async function credentialOf(path) {
   return credential;
 }
 
-export async function main(argv) {
+export async function main(argv, { pool: given } = {}) {
   const [command, ...rest] = argv;
+  if (command === 'to-db' && rest.length === 3) {
+    const [current, username, next] = rest;
+    if (resolve(current) === resolve(next)) fail('Output must be a new file');
+    const { entry, remaining } = moveStaffAccount(await readPrivate(current), username);
+    let cabinet;
+    try {
+      ({ CABINET_SCRYPT: cabinet } =
+        await import('../../packages/backoffice-core/dist/admin-users.js'));
+    } catch {
+      return fail('Run to-db in the API image: the cabinet verifier is not available here');
+    }
+    if (!sameScrypt(cabinet))
+      fail('The API verifies another scrypt: invite the person in the cabinet instead');
+    // Reserve the output first: an existing file refuses the move before the database changes.
+    const output = await open(next, 'wx', 0o600);
+    let moved;
+    try {
+      const pool = given ?? (await ownerPool());
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+        moved = await moveAccountToDatabase(client, entry);
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+        if (!given) await pool.end();
+      }
+    } catch (e) {
+      await output.close();
+      await unlink(next);
+      // Only the curated messages of this file; a database error says nothing more.
+      throw e instanceof StaffAccountsError
+        ? e
+        : new StaffAccountsError('The move transaction failed; nothing was written');
+    }
+    try {
+      await output.writeFile(JSON.stringify(remaining) + '\n');
+      await output.sync();
+    } finally {
+      await output.close();
+    }
+    if ((await stat(next)).mode & 0o077) fail('Private file permissions required');
+    return `Login ${moved.username} of actor ${moved.actor_id} moved to the cloud database; the new private file is without it. Credentials not printed.`;
+  }
   if (command === 'rotate' && rest.length === 4) {
     const [current, username, passwordFile, next] = rest;
     if (new Set([current, passwordFile, next].map((path) => resolve(path))).size !== 3)
@@ -196,7 +332,7 @@ export async function main(argv) {
     );
     return 'Staff account removed; restart the portal so its sessions end.';
   }
-  fail('Usage: accounts.mjs migrate|add|remove|rotate ... (see the header of this file)');
+  fail('Usage: accounts.mjs migrate|add|remove|rotate|to-db ... (see the header of this file)');
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

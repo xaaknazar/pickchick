@@ -6,7 +6,7 @@
 // off (nothing of 100 is read) and /health/ready. Synthetic names and passwords only.
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,8 @@ import { SYSTEM_ROLE_IDS, grantBackoffice } from '../../packages/backoffice-core
 import { withSyncDatabases, running, request } from '../helpers/sync.mjs';
 import { designateFirstOwner } from '../../infra/staging/admin-users-owner.mjs';
 import { adminUsersGrants } from '../../infra/staging/admin-users-grants.mjs';
+import { main as accounts } from '../../infra/backoffice-login/accounts.mjs';
+import { passwordHash } from '../../apps/backoffice/staff-auth.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const KEY = randomBytes(32).toString('hex');
@@ -486,6 +488,157 @@ test('100: the role editor shows a P1 right only while its feature is on; a save
         ]);
       }),
     );
+  }));
+
+test('100: the operator moves a login of the private file into the database (to-db)', () =>
+  setup(async (c) => {
+    const client = await c.cloud.pool.connect();
+    try {
+      await designateFirstOwner(client, c.owner.actor_id);
+    } finally {
+      client.release();
+    }
+    const person = await provisionCatalogManager(c.cloud.pool, {
+      organization_id: c.org,
+      name: 'Синтетический старожил',
+      branch_ids: [c.branch],
+    });
+    await grantBackoffice(c.cloud.pool, person.actor_id, c.branch, 'analyst');
+    const dir = await mkdtemp(join(tmpdir(), 'pickchick-to-db-'));
+    try {
+      const path = (name) => join(dir, name);
+      const entry = (username, credential, password = PASSWORD) =>
+        passwordHash(password).then((h) => ({
+          username,
+          token: credential.token,
+          actor_id: credential.actor_id,
+          ...h,
+        }));
+      const ceo = await entry('ceo', c.owner, 'Синтетический-пароль-директора');
+      const old = await entry('synth.old', person);
+      const stranger = await entry('synth.stranger', {
+        token: 'e'.repeat(64),
+        actor_id: randomUUID(),
+      });
+      const write = (name, accountsList) =>
+        writeFile(
+          path(name),
+          JSON.stringify({
+            version: 2,
+            origin: 'https://pickchick.example',
+            accounts: accountsList,
+          }),
+          { mode: 0o600 },
+        );
+      await write('current.json', [ceo, old, stranger]);
+      const run = (args) => accounts(['to-db', ...args], { pool: c.cloud.pool });
+      const rows = () => c.q('SELECT * FROM bo_cabinet_accounts ORDER BY created_at');
+      const exists = (name) =>
+        stat(path(name)).then(
+          () => true,
+          () => false,
+        );
+
+      // Refusals write nothing: no row, no new file.
+      await assert.rejects(run([path('current.json'), 'synth.stranger', path('a.json')]), {
+        message: 'The credential of the account is unknown to the database',
+      });
+      await write('mismatch.json', [ceo, { ...old, actor_id: randomUUID() }]);
+      await assert.rejects(run([path('mismatch.json'), 'synth.old', path('a.json')]), {
+        message: 'The actor of the account differs from its credential',
+      });
+      await assert.rejects(
+        run([path('current.json'), 'nobody', path('a.json')]),
+        /Unknown username/,
+      );
+      await write('alone.json', [old]);
+      await assert.rejects(run([path('alone.json'), 'synth.old', path('a.json')]), /last account/);
+      await writeFile(path('taken.json'), 'x', { mode: 0o600 });
+      await assert.rejects(run([path('current.json'), 'synth.old', path('taken.json')]), /EEXIST/);
+      assert.equal(await exists('a.json'), false);
+      assert.deepEqual(await rows(), []);
+
+      // The move: the same verifier, active, the file without the account.
+      const message = await run([path('current.json'), 'synth.old', path('next.json')]);
+      assert.equal(
+        message,
+        `Login synth.old of actor ${person.actor_id} moved to the cloud database; the new private file is without it. Credentials not printed.`,
+      );
+      for (const secret of [old.salt, old.hash, person.token]) assert.ok(!message.includes(secret));
+      assert.equal((await stat(path('next.json'))).mode & 0o777, 0o600);
+      const next = JSON.parse(await readFile(path('next.json'), 'utf8'));
+      assert.deepEqual(
+        next.accounts.map((a) => a.username),
+        ['ceo', 'synth.stranger'],
+      );
+      const [row] = await rows();
+      assert.deepEqual(
+        [row.actor_id, row.username, row.state, row.password_salt, row.password_hash],
+        [person.actor_id, 'synth.old', 'active', old.salt, old.hash],
+      );
+      assert.equal(row.organization_id, c.org);
+      assert.equal(row.created_by, null);
+      // Once: the actor has a cabinet account now; another login of the same name is refused too.
+      await assert.rejects(run([path('current.json'), 'synth.old', path('again.json')]), {
+        message: 'The actor already has a cabinet account',
+      });
+      assert.equal(await exists('again.json'), false);
+
+      await withEnv(ON, () =>
+        api(c, async (url) => {
+          // The person signs in with the password of the file, through the API.
+          const login = await sessions(url, {
+            action: 'login',
+            username: 'synth.old',
+            password: PASSWORD,
+            remember: false,
+          });
+          assert.equal(login.status, 200, JSON.stringify(login.body));
+          const mine = await get(
+            `${url}/v1/admin/backoffice/branches/${c.branch}`,
+            login.body.token,
+          );
+          assert.equal(mine.status, 200);
+          assert.equal(mine.body.effective_role, 'analyst');
+          // The owner keeps the login in the cabinet now.
+          const owner = admin(url, c, c.owner.token);
+          const users = (await owner.read()).body.users;
+          const moved = users.find((u) => u.actor_id === person.actor_id);
+          assert.deepEqual(
+            [moved.username, moved.account, moved.state],
+            ['synth.old', 'cabinet', 'active'],
+          );
+          // A login the cabinet already gave cannot be taken by a file account.
+          const invited = await owner.send({
+            type: 'invite',
+            name: 'Синтетический новичок',
+            username: 'synth.new',
+            branch_id: c.branch,
+            role_id: SYSTEM_ROLE_IDS.analyst,
+          });
+          assert.equal(invited.status, 200);
+          const other = await provisionCatalogManager(c.cloud.pool, {
+            organization_id: c.org,
+            name: 'Синтетический тёзка',
+            branch_ids: [c.branch],
+          });
+          await write('clash.json', [ceo, await entry('synth.new', other)]);
+          await assert.rejects(run([path('clash.json'), 'synth.new', path('clash-next.json')]), {
+            message: 'The username is taken in the database',
+          });
+          assert.equal(await exists('clash-next.json'), false);
+          const disabled = await owner.send({ type: 'disable', actor_id: person.actor_id });
+          assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
+          assert.equal(disabled.body.sessions_revoked, 1);
+          assert.equal(
+            (await get(`${url}/v1/admin/backoffice/branches/${c.branch}`, login.body.token)).status,
+            401,
+          );
+        }),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }));
 
 test('100: the flag off reads nothing of 100; the API role gets exactly the grants', () =>
