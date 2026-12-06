@@ -7,6 +7,30 @@ function object(value: unknown): Data {
   return value as Data;
 }
 
+export type RegisterLabels = {
+  payment_types: Record<string, string>;
+  removal_reasons: Record<string, string>;
+};
+
+const stringMap = (v: unknown): Record<string, string> => {
+  const o = object(v);
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(o)) {
+    if (typeof val !== 'string') throw new ApiError('INVALID_RESPONSE');
+    if (val.trim()) out[k] = val.trim();
+  }
+  return out;
+};
+/** Optional cloud 092 display names; omitted or null from older servers yields empty maps. */
+export function parseRegisterLabels(value: unknown): RegisterLabels {
+  if (value === undefined || value === null) return { payment_types: {}, removal_reasons: {} };
+  const o = object(value);
+  return {
+    payment_types: stringMap(o['payment_types']),
+    removal_reasons: stringMap(o['removal_reasons']),
+  };
+}
+
 /**
  * Sales report of the cabinet (cutover CC-7, GET .../ops/sales). Shown only when GET
  * branches/:id reports capabilities.sales_report (BACKOFFICE_SALES_REPORT_ENABLED); this module
@@ -20,6 +44,7 @@ export type SalesReport = {
   end_date: string;
   as_of: string;
   coverage: { pos: boolean; cloud: boolean; pos_received_at: string | null; discounts: boolean };
+  register_labels: RegisterLabels;
   totals: Data;
   channels: Data[];
   methods: Data[];
@@ -70,6 +95,16 @@ export const REFUND_KIND_LABELS: Readonly<Record<string, string>> = Object.freez
   void: 'Отмена до кухни',
   refund: 'Возврат',
 });
+/** Payment method label: prefers the branch's applied register settings (092), then defaults. */
+export function salesMethodLabel(code: unknown, labels?: RegisterLabels | null): string {
+  const key = String(code ?? '-');
+  return labels?.payment_types[key] ?? SALES_METHOD_LABELS[key] ?? key;
+}
+/** Removal/refund reason label: prefers the branch's applied register settings (092), then defaults. */
+export function salesRefundReasonLabel(code: unknown, labels?: RegisterLabels | null): string {
+  const key = String(code ?? '-');
+  return labels?.removal_reasons[key] ?? REFUND_REASON_LABELS[key] ?? key;
+}
 /** «Как считается» under the report: the server rules in plain words (sales-report.ts). */
 export const SALES_REPORT_RULES = [
   'Дни и часы - по времени Алматы. Продажа кассы относится к дню продажи, оплата приложения и киоска - ко времени подтверждения оплаты.',
@@ -102,12 +137,14 @@ export function salesReport(value: unknown, branch: string): SalesReport {
     !(coverage['pos_received_at'] === null || typeof coverage['pos_received_at'] === 'string')
   )
     throw new ApiError('INVALID_RESPONSE');
+  const registerLabels = parseRegisterLabels(o['register_labels']);
   const noRevenue = object(o['no_revenue']);
   const truncated = object(o['truncated']);
   for (const key of ['refunds', 'no_revenue', 'shifts'])
     if (typeof truncated[key] !== 'boolean') throw new ApiError('INVALID_RESPONSE');
   const report = {
     ...o,
+    register_labels: registerLabels,
     totals: object(o['totals']),
     channels: list(o['channels']),
     methods: list(o['methods']),
@@ -232,7 +269,7 @@ export function salesCsv(r: SalesReport): string[][] {
     [],
     ['Способ оплаты', 'В выручке', 'Оплат', 'Продажи, ₸', 'Отмены, ₸', 'Возвраты, ₸', 'Итого, ₸'],
     ...r.methods.map((m) => [
-      label(SALES_METHOD_LABELS, m['method']),
+      csvTextCell(salesMethodLabel(m['method'], r.register_labels)),
       m['revenue'] === true ? 'да' : 'нет',
       String(m['payments']),
       csvTenge(m['sales_minor']),
@@ -300,12 +337,19 @@ export function salesCsv(r: SalesReport): string[][] {
         : '№' + String(v['display_number']),
       label(REFUND_KIND_LABELS, v['kind']),
       csvTenge(v['amount_minor']),
-      v['reason_code'] ? label(REFUND_REASON_LABELS, v['reason_code']) : '-',
+      v['reason_code']
+        ? csvTextCell(salesRefundReasonLabel(v['reason_code'], r.register_labels))
+        : '-',
       csvTextCell(v['reason']),
       csvTextCell(approverLabel(v)),
-      (Array.isArray(v['methods']) ? (v['methods'] as Data[]) : [])
-        .map((m) => `${label(SALES_METHOD_LABELS, m['method'])} ${csvTenge(m['amount_minor'])}`)
-        .join(', '),
+      csvTextCell(
+        (Array.isArray(v['methods']) ? (v['methods'] as Data[]) : [])
+          .map(
+            (m) =>
+              `${salesMethodLabel(m['method'], r.register_labels)} ${csvTenge(m['amount_minor'])}`,
+          )
+          .join(', '),
+      ),
     ]),
   ];
 }

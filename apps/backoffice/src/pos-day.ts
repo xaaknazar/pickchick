@@ -39,6 +39,7 @@ import {
   dayLabel,
   money,
   salesCsvText,
+  type RegisterLabels,
   type SalesReport,
 } from './sales-report-model.js';
 
@@ -176,7 +177,10 @@ export function freshnessText(day: PosDay) {
  * by the order card of a POS order (`pos_sale`).
  */
 export function receiptDetails(
-  r: Pick<PosDay, 'terminals' | 'staff'> & { date?: string },
+  r: Pick<PosDay, 'terminals' | 'staff'> & {
+    date?: string;
+    register_labels?: RegisterLabels | null;
+  },
   s: Data,
 ): Node[] {
   const out: Node[] = [];
@@ -238,7 +242,7 @@ export function receiptDetails(
     table(
       ['Способ', 'Сумма', 'Подтверждение', 'Ссылка'],
       (s['tenders'] as Data[]).map((t) => [
-        methodLabel(t['method']),
+        methodLabel(t['method'], r.register_labels),
         money(t['amount_minor']),
         label(CONFIRMATION_LABELS, t['confirmation']),
         String(t['reference'] ?? '-'),
@@ -274,9 +278,11 @@ export function receiptDetails(
           kind,
           money(x['amount_minor']),
           ((x['tenders'] as Data[]) ?? [])
-            .map((p) => `${methodLabel(p['method'])} ${money(p['amount_minor'])}`)
+            .map(
+              (p) => `${methodLabel(p['method'], r.register_labels)} ${money(p['amount_minor'])}`,
+            )
             .join(', '),
-          `${refundReasonLabel(x['reason_code'])}: ${String(x['reason'] ?? '')}`,
+          `${refundReasonLabel(x['reason_code'], r.register_labels)}: ${String(x['reason'] ?? '')}`,
           who,
         ];
       }),
@@ -516,7 +522,8 @@ export class PosDayView {
         table(
           ['Способ', 'Оплат', 'Продажи', 'Отмены', 'Возвраты', 'Итого'],
           r.methods.map((m) => [
-            methodLabel(m['method']) + (m['revenue'] === false ? ' (без выручки)' : ''),
+            methodLabel(m['method'], r.register_labels) +
+              (m['revenue'] === false ? ' (без выручки)' : ''),
             String(m['payments']),
             money(m['sales_minor']),
             money(m['voids_minor']),
@@ -659,7 +666,7 @@ export class PosDayView {
     const received = s['received'] as Data;
     // A phone shows one line per method that had payments (review BOUI-R6); the table stays
     // for wider screens.
-    const short = methodLines(received['methods'] as Data[]);
+    const short = methodLines(received['methods'] as Data[], r.register_labels);
     const lines = el('ul', 'pos-method-lines');
     lines.dataset.testid = 'pos-shift-method-lines';
     for (const line of short.lines) {
@@ -681,7 +688,7 @@ export class PosDayView {
       table(
         ['Способ', 'Оплат', 'Продажи', 'Возвраты и отмены'],
         (received['methods'] as Data[]).map((m) => [
-          methodLabel(m['method']),
+          methodLabel(m['method'], r.register_labels),
           String(m['count']),
           money(m['sales_minor']),
           money(m['refunds_minor']),
@@ -756,7 +763,9 @@ export class PosDayView {
               name,
               staffLabel(r, s['cashier_staff_id']),
               channel,
-              (s['tenders'] as Data[]).map((t) => methodLabel(t['method'])).join(' + '),
+              (s['tenders'] as Data[])
+                .map((t) => methodLabel(t['method'], r.register_labels))
+                .join(' + '),
               money(s['total_minor']),
               state,
               wk === 'не оформлен' ? badge(wk, 'bad') : wk,
@@ -792,7 +801,7 @@ export class PosDayView {
         this.filters.method,
         [
           { value: '', label: 'Все способы' },
-          ...POS_DAY_METHODS.map((m) => ({ value: m, label: methodLabel(m) })),
+          ...POS_DAY_METHODS.map((m) => ({ value: m, label: methodLabel(m, r.register_labels) })),
         ],
         (v) => {
           this.filters.method = v;
@@ -929,7 +938,7 @@ export class PosDayView {
       table(
         ['Способ оплаты', 'Чеков', 'Сумма'],
         (none['methods'] as Data[]).map((m) => [
-          methodLabel(m['method']),
+          methodLabel(m['method'], r.register_labels),
           String(m['count']),
           money(m['amount_minor']),
         ]),

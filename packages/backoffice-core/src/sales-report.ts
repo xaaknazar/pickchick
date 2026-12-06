@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { DatabaseClient } from '@pickchick/database';
 import { parse, periodWindow } from './model.js';
+import { appliedRegisterLabels, hasRegisterLabels } from './register-settings.js';
 
 /**
  * Sales report (cutover CC-7; contracts 5.7, R6; design-backoffice 2 «Отчёты»).
@@ -579,6 +580,7 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
     },
   ];
   const noRevenueTotal = noRevenue.kinds.reduce((a, k) => a + big(k.total_minor), 0n);
+  const registerLabels = await appliedRegisterLabels(db, branch);
   return {
     schema_version: 1 as const,
     branch_id: branch,
@@ -590,6 +592,7 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
     period_end: end.toISOString(),
     as_of: now.toISOString(),
     coverage: { pos, cloud: true, pos_received_at: posReceivedAt, discounts: false },
+    ...(hasRegisterLabels(registerLabels) ? { register_labels: registerLabels } : {}),
     totals: {
       checks,
       voided_checks: channels.reduce((a, c) => a + c.voided_checks, 0),

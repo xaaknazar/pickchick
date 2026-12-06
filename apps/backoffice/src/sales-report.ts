@@ -2,9 +2,7 @@ import { element as el, button, field } from './dom.js';
 import {
   NO_REVENUE_LABELS,
   REFUND_KIND_LABELS,
-  REFUND_REASON_LABELS,
   SALES_CHANNEL_LABELS,
-  SALES_METHOD_LABELS,
   SALES_REPORT_RULES,
   almatyTime,
   approverLabel,
@@ -12,6 +10,8 @@ import {
   money,
   salesCsv,
   salesCsvText,
+  salesMethodLabel,
+  salesRefundReasonLabel,
   type Data,
   type SalesReport,
 } from './sales-report-model.js';
@@ -218,7 +218,7 @@ export class SalesReportView {
       table(
         ['Способ', 'Оплат', 'Продажи', 'Отмены', 'Возвраты', 'Итого'],
         r.methods.map((m) => [
-          label(SALES_METHOD_LABELS, m['method']) +
+          salesMethodLabel(m['method'], r.register_labels) +
             (m['revenue'] === false ? ' (без выручки)' : ''),
           String(m['payments']),
           money(m['sales_minor']),
@@ -269,7 +269,7 @@ export class SalesReportView {
               : ''),
           money(v['amount_minor']),
           [
-            v['reason_code'] ? label(REFUND_REASON_LABELS, v['reason_code']) : '',
+            v['reason_code'] ? salesRefundReasonLabel(v['reason_code'], r.register_labels) : '',
             String(v['reason'] ?? ''),
           ]
             .filter(Boolean)
