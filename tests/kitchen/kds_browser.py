@@ -186,7 +186,15 @@ with sync_playwright() as p:
     expect(number).to_be_focused()
     expect(keys).to_be_visible()
     expect(keys.locator('[data-key="shift"]')).to_have_attribute('aria-pressed', 'true')
-    assert number.bounding_box()['y'] + number.bounding_box()['height'] <= keys.bounding_box()['y'] + 1, 'Field under the keys'
+    # A background refresh can re-render the field for a moment (bounding_box() is None then):
+    # read both boxes again until they are laid out (CI flake 06.12.2026).
+    for _ in range(50):
+        field_box, keys_box = number.bounding_box(), keys.bounding_box()
+        if field_box and keys_box:
+            break
+        page.wait_for_timeout(100)
+    assert field_box and keys_box, 'Field and keys are laid out'
+    assert field_box['y'] + field_box['height'] <= keys_box['y'] + 1, 'Field under the keys'
     expect(ticket(page, 'yandex')).to_have_count(0)
     expect(ticket(page, 'glovo')).to_have_class(re.compile('courier-match'))
     ticket(page, 'glovo').get_by_role('button', name='Передать курьеру', exact=True).tap()
