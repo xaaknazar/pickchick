@@ -9,12 +9,15 @@ import { ApiError } from './api.js';
 
 export const JOURNAL_PERMISSION = 'audit.read';
 export const JOURNAL_MAX_DAYS = 31;
+/** The search by the reason: at most this many signs (backoffice-core EVENT_JOURNAL_LIMITS). */
+export const JOURNAL_TEXT_MAX = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const PERSON_KEY =
   /^(employee|staff|manager):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TYPE = /^[a-z_]{1,24}$/;
 const RECEIPT = /^[1-9]\d{0,8}$/;
+const CONTROL = /\p{Cc}/u;
 
 export const eventJournalAvailable = (data: { capabilities?: unknown } | null | undefined) =>
   Boolean(
@@ -32,6 +35,8 @@ export type JournalFilters = {
   source: '' | 'pos' | 'office';
   person: string;
   receipt: string;
+  /** A part of the reason or comment, any case (ё is е); empty: no search. */
+  text: string;
 };
 
 /** Calendar day in Asia/Almaty of an instant. */
@@ -47,6 +52,7 @@ export const defaultFilters = (now = new Date()): JournalFilters => ({
   source: '',
   person: '',
   receipt: '',
+  text: '',
 });
 
 const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`);
@@ -64,6 +70,9 @@ export function filtersProblem(f: JournalFilters): string | null {
     return `Период - не больше ${JOURNAL_MAX_DAYS} дня.`;
   const receipt = f.receipt.trim();
   if (receipt && !RECEIPT.test(receipt)) return 'Номер чека - целое число без знаков.';
+  const text = f.text.trim();
+  if (text.length > JOURNAL_TEXT_MAX) return `Текст поиска - не больше ${JOURNAL_TEXT_MAX} знаков.`;
+  if (CONTROL.test(text)) return 'Текст поиска - одной строкой, без служебных символов.';
   return null;
 }
 
@@ -75,6 +84,8 @@ export function journalQuery(f: JournalFilters): string {
   if (f.source) q.set('source', f.source);
   if (PERSON_KEY.test(f.person)) q.set('person', f.person);
   if (RECEIPT.test(f.receipt.trim())) q.set('receipt', f.receipt.trim());
+  const text = f.text.trim();
+  if (text && text.length <= JOURNAL_TEXT_MAX && !CONTROL.test(text)) q.set('text', text);
   return q.toString();
 }
 
@@ -101,6 +112,8 @@ export type JournalView = {
   from: string;
   to: string;
   scope: 'branch' | 'all';
+  /** The search of the answer (null: none; an older server never sends it). */
+  text: string | null;
   branches: { id: string; name: string }[];
   types: { code: string; title: string }[];
   sources: Record<string, string>;
@@ -188,11 +201,13 @@ export function parseJournal(raw: unknown): JournalView {
   const sources: Record<string, string> = {};
   for (const [k, v] of Object.entries(obj(r['sources']))) sources[k] = str(v, 100);
   if (typeof r['truncated'] !== 'boolean') throw bad();
+  const text = optStr(r['text'], JOURNAL_TEXT_MAX);
   return {
     branch_id: id(r['branch_id']),
     from,
     to,
     scope,
+    text,
     branches: arr(r['branches']).map((b) => {
       const o = obj(b);
       return { id: id(o['id']), name: str(o['name'], 300) };
@@ -358,4 +373,4 @@ export function csvText(rows: string[][]) {
   );
 }
 export const csvName = (v: JournalView) =>
-  `pickchick-journal-${v.from}-${v.to}${v.scope === 'all' ? '-all' : ''}.csv`;
+  `pickchick-journal-${v.from}-${v.to}${v.scope === 'all' ? '-all' : ''}${v.text ? '-search' : ''}.csv`;

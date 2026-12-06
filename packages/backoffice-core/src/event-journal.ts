@@ -14,7 +14,8 @@ import { catalogStopNames } from './stops.js';
  * over a period, newest first, read only.
  *
  * GET .../branches/:id/admin/journal?from=YYYY-MM-DD&to=YYYY-MM-DD[&scope=all][&type=..]
- * [&source=pos|office][&person=..][&receipt=N]: the right audit.read on the point of the request
+ * [&source=pos|office][&person=..][&receipt=N][&text=..]: the right audit.read on the point of the
+ * request
  * (the ready roles «Владелец», «Управляющий», «Бухгалтер»; the code roles manager and accountant).
  * scope=all takes every point of the organization where the person holds audit.read. Without
  * from/to: today in Almaty; at most 31 days. Times are instants; the screen shows them in Almaty.
@@ -34,9 +35,30 @@ import { catalogStopNames } from './stops.js';
  * the cabinet person. The receipt number is the display number of the sale (cloud_pos_sales).
  * At most 5000 rows of each source are read (newest first); `truncated` says when a source had
  * more, then the period should be shortened.
+ *
+ * `text` (1..100 signs): only the rows whose reason or comment, as people typed it, contains the
+ * text, whatever the case of Latin, Cyrillic and Kazakh letters (ё is е). The match is made in
+ * SQL inside the same window, so the 5000 rows of a source are matching rows; the text is a
+ * parameter, its \, % and _ are escaped and mean themselves. Folding uses translate() of the
+ * letters, not the collation, so it is the same on a database of any locale. The sources without
+ * a text of people (discounts, attendance, menu, devices) have no such rows and are not read.
  */
 export const AUDIT_READ_PERMISSION = 'audit.read' as const;
-export const EVENT_JOURNAL_LIMITS = Object.freeze({ max_days: 31, per_source: 5000 });
+export const EVENT_JOURNAL_LIMITS = Object.freeze({ max_days: 31, per_source: 5000, text: 100 });
+
+/** Upper-case Cyrillic and Kazakh letters (and ё) and what they fold to: ё and Ё are е. */
+const FOLD_FROM = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯӘҒҚҢӨҰҮҺІё';
+const FOLD_TO = FOLD_FROM.toLowerCase().replaceAll('ё', 'е');
+/** The search form of a text in JavaScript: lower case, ё as е (the same as foldSql). */
+export const foldText = (value: string) => value.toLowerCase().replaceAll('ё', 'е');
+/** The same folding in SQL, independent of the database locale (lower() folds A-Z everywhere). */
+export const foldSql = (expression: string) =>
+  `translate(lower(${expression}),'${FOLD_FROM}','${FOLD_TO}')`;
+/** A LIKE pattern that finds `text` anywhere: \, % and _ of the text are escaped (ESCAPE '\'). */
+export const likeContains = (text: string) => `%${text.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+/** `expression` contains the text of parameter `$n` (a likeContains pattern), folded on both sides. */
+const containsSql = (expression: string, n: number) =>
+  ` AND ${foldSql(expression)} LIKE ${foldSql(`$${n}::text`)} ESCAPE '\\'`;
 
 /** The kinds of events, in the order of the type filter. */
 export const EVENT_JOURNAL_TYPES = Object.freeze([
@@ -106,6 +128,13 @@ export const EventJournalQuery = z
     receipt: z
       .string()
       .regex(/^[1-9]\d{0,8}$/)
+      .optional(),
+    text: z
+      .string()
+      .trim()
+      .min(1)
+      .max(EVENT_JOURNAL_LIMITS.text)
+      .refine((v) => !/\p{Cc}/u.test(v))
       .optional(),
   })
   .refine((q) => (q.from === undefined) === (q.to === undefined));
@@ -275,15 +304,17 @@ const ATTENDANCE_TEXTS: Readonly<Record<string, string>> = Object.freeze({
   unknown: 'Отметка явки',
 });
 
-/** The rows that pass the filters of the query (type, source, person, receipt). */
+/** The rows that pass the filters of the query (type, source, person, receipt, text). */
 export function filterJournal(events: readonly JournalEvent[], q: EventJournalQueryInput) {
   const receipt = q.receipt === undefined ? null : Number(q.receipt);
+  const text = q.text === undefined ? null : foldText(q.text);
   return events.filter(
     (e) =>
       (!q.type || e.type === q.type) &&
       (!q.source || e.source === q.source) &&
       (!q.person || e.person?.key === q.person) &&
-      (receipt === null || e.receipt === receipt),
+      (receipt === null || e.receipt === receipt) &&
+      (text === null || (e.origin !== 'device_audit' && foldText(e.reason ?? '').includes(text))),
   );
 }
 /** Newest first; the same instant in a stable order. */
@@ -392,6 +423,10 @@ export class EventJournal {
         )
       ).rows[0]!;
       const limit = EVENT_JOURNAL_LIMITS.per_source;
+      // Search by the reason (module comment): a source without a text of people is not read.
+      const search = q.text === undefined ? null : likeContains(q.text);
+      const words = (expression: string, n = 5) => (search ? containsSql(expression, n) : '');
+      const pattern = search ? [search] : [];
       let truncated = false;
       const read = async (sql: string, extra: unknown[] = []) => {
         const rows = (await db.query<Row>(sql, [ids, range.start, range.end, limit + 1, ...extra]))
@@ -432,7 +467,8 @@ export class EventJournal {
              f.kind,f.amount_minor::text AS amount,f.reason,f.staff_id::text AS staff,
              f.terminal_id::text AS terminal,f.created_at AS at
            FROM cloud_pos_refunds f WHERE f.branch_id=ANY($1::uuid[]) AND f.created_at>=$2
-             AND f.created_at<$3 ORDER BY f.created_at DESC,f.refund_id LIMIT $4`,
+             AND f.created_at<$3${words('f.reason')} ORDER BY f.created_at DESC,f.refund_id LIMIT $4`,
+          pattern,
         )) {
           refundIds.add(String(r['id']));
           const voided = r['kind'] === 'void';
@@ -461,7 +497,9 @@ export class EventJournal {
              a.staff_name,a.action,a.resource_id::text AS resource,a.terminal_id::text AS terminal,
              a.details,a.occurred_at AS at
            FROM cloud_pos_audit a WHERE a.branch_id=ANY($1::uuid[]) AND a.occurred_at>=$2
-             AND a.occurred_at<$3 ORDER BY a.occurred_at DESC,a.audit_id LIMIT $4`,
+             AND a.occurred_at<$3${words("a.details->>'reason'")}
+           ORDER BY a.occurred_at DESC,a.audit_id LIMIT $4`,
+          pattern,
         )) {
           const d = (r['details'] ?? {}) as Details;
           const action = String(r['action']);
@@ -501,7 +539,7 @@ export class EventJournal {
           });
         }
       }
-      if (has.pos_discounts && has.pos_sales) {
+      if (has.pos_discounts && has.pos_sales && !search) {
         for (const r of await read(
           `SELECT d.sale_id::text AS order_id,d.discount_id::text AS discount,d.branch_id::text AS branch_id,
              d.name,d.amount_minor::text AS amount,s.cashier_staff_id::text AS staff,
@@ -529,7 +567,7 @@ export class EventJournal {
           });
       }
       // Attendance: a cash desk mark (source pos) or a mark the manager imported.
-      if (has.workforce) {
+      if (has.workforce && !search) {
         for (const r of await read(
           `SELECT w.id::text AS id,w.branch_id::text AS branch_id,w.employee_id::text AS employee,
              w.source,w.direction,w.occurred_at AS at,w.actor_id::text AS actor
@@ -563,7 +601,8 @@ export class EventJournal {
           `SELECT a.id::text AS id,a.branch_id::text AS branch_id,a.actor_id::text AS actor,a.action,
              a.reason,a.created_at AS at
            FROM bo_audit a WHERE a.branch_id=ANY($1::uuid[]) AND a.created_at>=$2
-             AND a.created_at<$3 ORDER BY a.created_at DESC,a.id LIMIT $4`,
+             AND a.created_at<$3${words('a.reason')} ORDER BY a.created_at DESC,a.id LIMIT $4`,
+          pattern,
         )) {
           const action = String(r['action']);
           // The same stop as its cloud_channel_stop_events row: shown once.
@@ -593,21 +632,27 @@ export class EventJournal {
                AND attname='issued_by' AND NOT attisdropped) AS ok`,
           )
         ).rows[0]?.ok;
-        for (const r of await read(
-          cabinet
-            ? `SELECT a.id::text AS id,coalesce(a.branch_id,($1::uuid[])[1])::text AS branch_id,
+        const access = cabinet
+          ? await read(
+              `SELECT a.id::text AS id,coalesce(a.branch_id,($1::uuid[])[1])::text AS branch_id,
                  a.branch_id IS NULL AS org,a.actor_id::text AS subject,a.issued_by::text AS issuer,
                  a.action,a.role,a.reason,a.created_at AS at
                FROM bo_access_audit a WHERE (a.branch_id=ANY($1::uuid[])
                  OR (a.branch_id IS NULL AND a.organization_id=$5)) AND a.created_at>=$2
-                 AND a.created_at<$3 ORDER BY a.created_at DESC,a.id LIMIT $4`
-            : `SELECT a.id::text AS id,a.branch_id::text AS branch_id,false AS org,
+                 AND a.created_at<$3${words('a.reason', 6)} ORDER BY a.created_at DESC,a.id LIMIT $4`,
+              [scope.organization_id, ...pattern],
+            )
+          : // Before 100 an access row has no reason: nothing to find in it.
+            search
+            ? []
+            : await read(
+                `SELECT a.id::text AS id,a.branch_id::text AS branch_id,false AS org,
                  a.actor_id::text AS subject,NULL AS issuer,NULL AS action,a.role,NULL AS reason,
                  a.created_at AS at
                FROM bo_access_audit a WHERE a.branch_id=ANY($1::uuid[]) AND a.created_at>=$2
                  AND a.created_at<$3 ORDER BY a.created_at DESC,a.id LIMIT $4`,
-          cabinet ? [scope.organization_id] : [],
-        )) {
+              );
+        for (const r of access) {
           managers.add(String(r['subject']));
           if (r['issuer']) managers.add(String(r['issuer']));
           events.push(
@@ -627,7 +672,7 @@ export class EventJournal {
           );
         }
       }
-      if (has.catalog_audit) {
+      if (has.catalog_audit && !search) {
         for (const r of await read(
           `SELECT a.id::text AS id,a.branch_id::text AS branch_id,a.actor_id::text AS actor,a.action,
              a.published_version,a.occurred_at AS at
@@ -655,7 +700,9 @@ export class EventJournal {
           `SELECT e.branch_id::text AS branch_id,e.variant_id::text AS variant,e.version,e.stopped,
              e.reason,e.actor_id::text AS actor,e.actor_label,e.occurred_at AS at
            FROM cloud_channel_stop_events e WHERE e.branch_id=ANY($1::uuid[]) AND e.occurred_at>=$2
-             AND e.occurred_at<$3 ORDER BY e.occurred_at DESC,e.variant_id,e.version LIMIT $4`,
+             AND e.occurred_at<$3${words('e.reason')}
+           ORDER BY e.occurred_at DESC,e.variant_id,e.version LIMIT $4`,
+          pattern,
         )) {
           managers.add(String(r['actor']));
           wantVariant(String(r['branch_id']), String(r['variant']));
@@ -680,7 +727,8 @@ export class EventJournal {
           );
         }
       }
-      if (has.device_audit && has.devices) {
+      // The reason of a device row is who did it (operator, installer), not a text of people.
+      if (has.device_audit && has.devices && !search) {
         for (const r of await read(
           `SELECT a.id::text AS id,d.branch_id::text AS branch_id,d.name,a.action,a.actor,
              a.occurred_at AS at
@@ -803,6 +851,7 @@ export class EventJournal {
         to: window.to,
         time_zone: 'Asia/Almaty',
         scope: q.scope ?? 'branch',
+        text: q.text ?? null,
         branches: scope.branches,
         types: EVENT_JOURNAL_TYPES,
         sources: EVENT_JOURNAL_SOURCES,

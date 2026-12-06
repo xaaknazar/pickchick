@@ -86,13 +86,12 @@ import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from '.
 import { readSalesReport } from './sales-report.js';
 import { readKitchenSpeed } from './kitchen-speed.js';
 import { p1Capabilities } from './p1-flags.js';
+import { featureRightLists } from './feature-rights.js';
 import { p2Capabilities, staffAssignmentAvailable, supplyAvailable } from './p2-flags.js';
 import {
   P2Request,
   P2_COMMAND_FLAGS,
   P2_COMMAND_PERMISSIONS,
-  STAFF_ASSIGNMENT_PERMISSIONS,
-  SUPPLY_PERMISSIONS,
   type P2RequestInput,
 } from './p2-commands.js';
 import { readStaffAssignments, staffAssignmentCommand } from './staff-assignments.js';
@@ -217,6 +216,7 @@ export * from './kitchen-speed.js';
 export * from './p1-flags.js';
 export * from './p2-flags.js';
 export * from './p2-commands.js';
+export * from './feature-rights.js';
 export * from './supply.js';
 export * from './supplier-import.js';
 export * from './stock-reports.js';
@@ -767,6 +767,25 @@ export class Backoffice {
       // «Администрирование» (cloud 100): with BACKOFFICE_USERS_ENABLED the rights are listed
       // whatever BACKOFFICE_ROLES_ENABLED says (the cabinet hides what a role may not do).
       const users = backofficeUsersEnabled() && (await adminUsersReadable(db));
+      // P1 and second-wave rights only for the features that are available (feature-rights.ts,
+      // the same list as the role editor of «Администрирование»).
+      const rights = featureRightLists({
+        stockP1,
+        autoconsume,
+        managerShifts,
+        staffPositions,
+        discounts: p1.discounts === true,
+        calculator: this.options.calculatorEnabled === true,
+        nomenclatureEdit,
+        storeDocsEdit,
+        placeRules,
+        registerSettingsEdit,
+        cashShiftsAccept,
+        staffPins,
+        eventJournal: this.options.eventJournalEnabled === true,
+        supply: p2.supply === true,
+        staffAssignment: p2.staff_assignment === true,
+      });
       const roles =
         this.options.rolesEnabled === true || users
           ? {
@@ -774,43 +793,8 @@ export class Backoffice {
               ...(typeof actor.effective === 'string' ? {} : { role_name: actor.effective.name }),
               permissions: permissionsOf(
                 actor.effective,
-                [
-                  ...(stockP1
-                    ? (['stock.reverse', 'menu_links.write', 'menu_links.approve'] as const)
-                    : []),
-                  ...(autoconsume ? (['stock.settings', 'consumption.write'] as const) : []),
-                  ...(managerShifts
-                    ? (['manager_shifts.write', 'manager_shifts.template'] as const)
-                    : []),
-                  ...(staffPositions ? (['staff.positions'] as const) : []),
-                  // Discounts (step 7): the editor, while the 075 rights are there.
-                  ...(p1.discounts === true ? (['discounts.write'] as const) : []),
-                  // Бухгалтер-калькулятор (28.11): ingredients and recipes apart from records.
-                  ...(this.options.calculatorEnabled === true
-                    ? (['stock_records.write'] as const)
-                    : []),
-                  // «Номенклатура и техкарты» (02.12): the three iiko rights of the editor.
-                  ...(nomenclatureEdit
-                    ? (['nomenclature.write', 'charts.write', 'charts.write_past'] as const)
-                    : []),
-                  ...(storeDocsEdit
-                    ? (['store_docs.write', 'store_docs.write_past'] as const)
-                    : []),
-                  ...(placeRules ? (['stock.settings'] as const) : []),
-                  ...(registerSettingsEdit ? ([REGISTER_SETTINGS_PERMISSION] as const) : []),
-                  ...(cashShiftsAccept ? ([CASH_SHIFTS_ACCEPT_PERMISSION] as const) : []),
-                  ...(staffPins ? ([STAFF_PIN_PERMISSION] as const) : []),
-                  // «Журнал событий» (05.12, cloud 101): while its flag is on.
-                  ...(this.options.eventJournalEnabled === true
-                    ? ([AUDIT_READ_PERMISSION] as const)
-                    : []),
-                ],
-                // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
-                // step 5: the staff assignment, while it is available.
-                [
-                  ...(p2.supply === true ? SUPPLY_PERMISSIONS : []),
-                  ...(p2.staff_assignment === true ? STAFF_ASSIGNMENT_PERMISSIONS : []),
-                ],
+                rights.p1,
+                rights.p2,
                 this.options.calculatorEnabled === true,
               ),
             }

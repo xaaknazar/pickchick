@@ -382,6 +382,13 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
           new AdminUsers(resources.pool, {
             enabled: config.backofficeEnabled === true && backofficeUsersEnabled(process.env),
             rolesEnabled: backofficeOptions(process.env).rolesEnabled === true,
+            // «Права P1 видны в роли, только пока включена их функция»: the same flags as the
+            // back office, so the role editor shows the rights GET branches/:id lists.
+            features: {
+              ...backofficeOptions(process.env),
+              ...backofficeP1Options(config),
+              ...backofficeP2Options(config),
+            },
           }),
       },
       {

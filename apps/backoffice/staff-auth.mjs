@@ -13,6 +13,12 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 const derive = promisify(scrypt);
 const params = { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
+/**
+ * The password verifier of this file: scrypt of the password with the hex salt as a string, 32
+ * bytes. `accounts.mjs to-db` moves a verifier into the cloud database only while the API checks
+ * exactly the same (backoffice-core CABINET_SCRYPT).
+ */
+export const STAFF_SCRYPT = Object.freeze({ N: params.N, r: params.r, p: params.p, keylen: 32 });
 const cookieName = '__Host-pickchick_staff';
 // Marks a browser that signed in before; see knownDevice() in createStaffAccess.
 const deviceCookieName = '__Host-pickchick_staff_device';
@@ -46,7 +52,10 @@ const invalid = () => new Error('Invalid private staff configuration');
 export async function passwordHash(password, salt = randomBytes(16).toString('hex')) {
   if (typeof password !== 'string' || password.length < 16 || password.length > 256)
     throw new Error('Password must contain 16-256 characters');
-  return { salt, hash: (await derive(password, salt, 32, params)).toString('hex') };
+  return {
+    salt,
+    hash: (await derive(password, salt, STAFF_SCRYPT.keylen, params)).toString('hex'),
+  };
 }
 function account(entry) {
   if (
@@ -581,7 +590,7 @@ export function createStaffAccess(raw, { now = Date.now, directory = null } = {}
             return { username: login, token: answer.body.token, directory: true };
           }
           const target = candidate ?? decoy;
-          const derived = await derive(data.password, target.salt, 32, params);
+          const derived = await derive(data.password, target.salt, STAFF_SCRYPT.keylen, params);
           return timingSafeEqual(derived, Buffer.from(target.hash, 'hex')) ? candidate : undefined;
         });
       } finally {

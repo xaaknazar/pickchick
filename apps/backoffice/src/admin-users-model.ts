@@ -353,6 +353,15 @@ export function templateRights(view: AdminView, base: string): string[] {
   const r = view.roles.find((x) => x.system && x.code === base);
   return r ? r.permissions.filter((p) => !OWNER_ONLY_PERMISSIONS.includes(p)) : ['reports.read'];
 }
+/**
+ * The rights the editor shows: those of the groups of the answer. The server lists a P1 right only
+ * while its feature is on (backoffice-admin.md «Срез 1»); a right outside the groups is never
+ * drawn or sent, and the server keeps it in the stored role as it was.
+ */
+export function editorRights(view: AdminView, list: readonly string[]): string[] {
+  const shown = new Set(view.groups.flatMap((g) => g.permissions.map((p) => p.code)));
+  return list.filter((p) => shown.has(p));
+}
 /** The command of the role editor; reports.read is always part of a role. */
 export function saveRoleCommand(
   role: AdminRole | null,

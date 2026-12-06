@@ -11,6 +11,7 @@ import {
   adminUsersAvailable,
   adminView,
   assignableRoles,
+  editorRights,
   inviteFromHash,
   inviteLink,
   inviteToken,
@@ -270,4 +271,30 @@ test('checks before sending: reason, name, login, password, role names and right
     base_role: 'shift_manager',
     permissions: ['reports.read'],
   });
+});
+
+test('the role editor draws and sends only the rights of the groups of the answer', () => {
+  const v = adminView(
+    answer({
+      groups: [
+        {
+          code: 'reports',
+          title: 'Отчёты',
+          permissions: [{ code: 'reports.read', title: 'Смотреть отчёты' }],
+        },
+        {
+          code: 'stops',
+          title: 'Стопы',
+          permissions: [{ code: 'stops.write', title: 'Ставить и снимать стопы' }],
+        },
+      ],
+    }),
+    B1,
+  );
+  // audit.read (a P1 right of a feature that is off) is not in the groups: never drawn or sent.
+  assert.deepEqual(editorRights(v, ['reports.read', 'audit.read', 'stops.write']), [
+    'reports.read',
+    'stops.write',
+  ]);
+  assert.deepEqual(editorRights(v, []), []);
 });

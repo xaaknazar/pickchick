@@ -31,7 +31,11 @@ test('«Пользователи» и «Роли»: invite, own role, the link, 
     } finally {
       client.release();
     }
-    const admin = new AdminUsers(c.cloud.pool, { enabled: true });
+    // «Журнал событий» on, every other feature off: the editor shows audit.read, no discounts.
+    const admin = new AdminUsers(c.cloud.pool, {
+      enabled: true,
+      features: { eventJournalEnabled: true },
+    });
     const body = async (req) => {
       let text = '';
       for await (const chunk of req) text += chunk;

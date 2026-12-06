@@ -96,6 +96,10 @@ with sync_playwright() as p:
     expect(ed.get_by_test_id("au-right-reports.read")).to_be_disabled()
     expect(ed.get_by_test_id("au-right-admin.users")).to_be_disabled()
     expect(ed.get_by_test_id("au-right-admin.users")).not_to_be_checked()
+    # Only the rights of the features that are on: the journal is on here, the discounts are off.
+    expect(ed.get_by_test_id("au-right-audit.read")).to_have_count(1)
+    expect(ed.get_by_test_id("au-right-discounts.write")).to_have_count(0)
+    expect(ed).to_contain_text("Права выключенных функций здесь не показаны")
     ed.get_by_test_id("au-right-stops.write").check()
     clean(ed)
     page.screenshot(path=f"{SHOTS}/role-editor-1280.png")

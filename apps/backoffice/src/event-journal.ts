@@ -1,12 +1,13 @@
 /**
  * «Администрирование» -> «Журнал событий» (cloud 101, docs/operations/backoffice-admin.md «Срез 2»):
- * the filters (period of Almaty days, all points, type, where, employee, receipt), the list newest
- * first, and a CSV of what is shown. Read only; shown only with capabilities.event_journal.
+ * the filters (period of Almaty days, all points, type, where, employee, receipt, a part of the
+ * reason), the list newest first, and a CSV of what is shown. Read only; shown only with capabilities.event_journal.
  */
 import { element as el, button, check, field, select } from './dom.js';
 import { labelledCards } from './ui-fixes.js';
 import {
   JOURNAL_MAX_DAYS,
+  JOURNAL_TEXT_MAX,
   branchText,
   csvName,
   csvText,
@@ -44,6 +45,8 @@ export class EventJournalView {
   private error = '';
   private loading = false;
   private loadedFor = '';
+  /** The people seen on this point since it was opened (the employee filter). */
+  private names = new Map<string, string>();
   constructor(private readonly cb: EventJournalCallbacks) {}
 
   async reload() {
@@ -60,6 +63,7 @@ export class EventJournalView {
       const view = await this.cb.load(journalQuery(this.filters));
       if (this.cb.scope() !== scope) return;
       this.view = view;
+      for (const p of view.people) this.names.set(p.key, p.name);
       this.error = '';
     } catch (e) {
       if (this.cb.scope() !== scope) return;
@@ -75,6 +79,7 @@ export class EventJournalView {
     if (this.loadedFor !== scope) {
       this.loadedFor = scope;
       this.filters = defaultFilters();
+      this.names = new Map();
       this.view = null;
       this.error = '';
       void this.reload();
@@ -114,7 +119,7 @@ export class EventJournalView {
     const summary = el(
       'p',
       'op-note ej-summary',
-      `${period}, время Алматы. Событий: ${v.events.length}.${v.scope === 'all' ? ' Все точки.' : ''}`,
+      `${period}, время Алматы. Событий: ${v.events.length}.${v.scope === 'all' ? ' Все точки.' : ''}${v.text ? ` Причина содержит «${v.text}».` : ''}`,
     );
     summary.dataset.testid = 'ej-summary';
     page.append(summary);
@@ -136,9 +141,12 @@ export class EventJournalView {
       ...(v?.types ?? []).map((t) => ({ value: t.code, label: t.title })),
     ];
     if (f.type && !types.some((t) => t.value === f.type)) f.type = '';
+    // Everyone seen on this point so far: a search by the reason reads fewer rows, the list stays.
     const people = [
       { value: '', label: 'Все сотрудники' },
-      ...(v?.people ?? []).map((p) => ({ value: p.key, label: p.name })),
+      ...[...this.names]
+        .map(([value, label]) => ({ value, label }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'ru') || a.value.localeCompare(b.value)),
     ];
     if (f.person && !people.some((p) => p.value === f.person)) f.person = '';
     form.append(
@@ -160,6 +168,10 @@ export class EventJournalView {
       field('Номер чека', f.receipt, (x) => (f.receipt = x), {
         id: 'ej-receipt',
         max: 9,
+      }),
+      field('Причина содержит', f.text, (x) => (f.text = x), {
+        id: 'ej-text',
+        max: JOURNAL_TEXT_MAX,
       }),
     );
     if (this.cb.manyBranches())
@@ -196,7 +208,7 @@ export class EventJournalView {
     const hint = el(
       'p',
       'op-note ej-hint',
-      `Период - не больше ${JOURNAL_MAX_DAYS} дня. Касса: вход по ПИН, смены, внесения и изъятия, отмены, возвраты, скидки, стоп-лист, явки. Кабинет: изменения с причиной, доступы, меню, устройства.`,
+      `Период - не больше ${JOURNAL_MAX_DAYS} дня. Касса: вход по ПИН, смены, внесения и изъятия, отмены, возвраты, скидки, стоп-лист, явки. Кабинет: изменения с причиной, доступы, меню, устройства. Поиск по причине - часть текста, большие и маленькие буквы не различаются.`,
     );
     const wrap = el('div', 'ej-filter-wrap');
     wrap.append(form, hint);

@@ -14,14 +14,15 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 /** Any UUID shape: the edge staff ids of the journal are derived (version 8) or random. */
 const ANY_UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /**
- * «Журнал событий» (cloud 101): from/to (both or none), scope, type, source, person, receipt;
- * each at most once. The server checks the 31 days and the rest again.
+ * «Журнал событий» (cloud 101): from/to (both or none), scope, type, source, person, receipt and
+ * text (a part of the reason, one line of at most 100 signs); each at most once. The server checks
+ * the 31 days and the rest again.
  */
 function journalQuery(search: string | undefined) {
   if (search === undefined) return true;
-  if (search.length > 400) return false;
+  if (search.length > 1600) return false;
   const q = new URLSearchParams(search);
-  const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt'];
+  const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt', 'text'];
   const one = (k: string, re: RegExp) => q.get(k) === null || re.test(q.get(k) ?? '');
   const day = /^\d{4}-\d{2}-\d{2}$/;
   return (
@@ -33,7 +34,8 @@ function journalQuery(search: string | undefined) {
     one('type', /^[a-z_]{1,24}$/) &&
     one('source', /^(pos|office)$/) &&
     one('person', new RegExp(`^(employee|staff|manager):${ANY_UUID}$`)) &&
-    one('receipt', /^[1-9]\d{0,8}$/)
+    one('receipt', /^[1-9]\d{0,8}$/) &&
+    one('text', /^[^\p{Cc}]{1,100}$/u)
   );
 }
 /** Lane bo-ui (audit F10): GET .../ops/orders, the order registry on the server. */

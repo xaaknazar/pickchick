@@ -21,6 +21,9 @@ import {
   can,
   eventJournalWindow,
   filterJournal,
+  foldSql,
+  foldText,
+  likeContains,
   officeAuditText,
   permissionsOf,
   posAuditText,
@@ -248,4 +251,58 @@ test('owner tool and grants: inspect-101 | deploy-101 | grants on|off; SELECT an
     ['pickchick_cloud', 'yes'],
   ])
     assert.throws(() => eventJournalGrants(...bad));
+});
+
+test('search by the reason: any case, ё as е, wildcards mean themselves, at most 100 signs', () => {
+  assert.equal(EVENT_JOURNAL_LIMITS.text, 100);
+  for (const ok of [{ text: 'размен' }, { text: '  Ошибка кассира ' }, { text: '50%_\\' }])
+    assert.equal(EventJournalQuery.safeParse(ok).success, true, JSON.stringify(ok));
+  assert.equal(EventJournalQuery.parse({ text: '  Размен ' }).text, 'Размен');
+  for (const bad of [{ text: '' }, { text: '   ' }, { text: 'a'.repeat(101) }, { text: 'a\nb' }])
+    assert.equal(EventJournalQuery.safeParse(bad).success, false, JSON.stringify(bad));
+  assert.equal(foldText('ЁЛКА Ёж ӘҒҚҢӨҰҮҺІ Abc'), 'елка еж әғқңөұүһі abc');
+  // A wildcard of the text is escaped: «50%» finds «50%», not «500».
+  assert.equal(likeContains('50%_a\\b'), '%50\\%\\_a\\\\b%');
+  // The SQL folding needs no collation: lower() for A-Z, translate() for Cyrillic and Kazakh.
+  const sql = foldSql('x');
+  assert.match(sql, /^translate\(lower\(x\),'[^']+','[^']+'\)$/);
+  const [, from, to] = /'([^']+)','([^']+)'/.exec(sql);
+  assert.equal([...from].length, [...to].length);
+  assert.equal(foldText(from), to);
+  assert.doesNotMatch(sql, /COLLATE|ILIKE/);
+
+  const event = (id, reason, origin = 'bo_audit') => ({
+    id,
+    at: '2026-12-05T04:00:00.000Z',
+    source: 'office',
+    origin,
+    type: 'office',
+    action: 'save:promo',
+    text: 'Акция сохранена',
+    branch_id: UUID(9),
+    person: null,
+    terminal_id: null,
+    object: null,
+    order_id: null,
+    receipt: null,
+    amount_minor: null,
+    reason,
+  });
+  const events = [
+    event('a', 'Размен для КАССЫ'),
+    event('b', 'Скидка 50% гостю'),
+    event('c', 'Скидка 500 гостю'),
+    event('d', null),
+    event('e', 'Ёлка на витрине'),
+    // The «reason» of a device row is who did it, not a text of people.
+    event('f', 'Оператор', 'device_audit'),
+  ];
+  const ids = (text) => filterJournal(events, { text }).map((e) => e.id);
+  assert.deepEqual(ids('касс'), ['a']);
+  assert.deepEqual(ids('РАЗМЕН'), ['a']);
+  assert.deepEqual(ids('50%'), ['b']);
+  assert.deepEqual(ids('5_0'), []);
+  assert.deepEqual(ids('елка'), ['e']);
+  assert.deepEqual(ids('оператор'), []);
+  assert.deepEqual(ids(undefined), ['a', 'b', 'c', 'd', 'e', 'f']);
 });
