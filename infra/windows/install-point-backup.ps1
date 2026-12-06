@@ -117,7 +117,7 @@ if (Get-ScheduledTask -TaskPath '\PickChick\' -TaskName 'PickChickEdgeBackup' -E
 
 # 3. The place for the copies.
 $dataLetter = $data.Substring(0, 1).ToUpperInvariant()
-$volumes = Get-BackupVolumes $dataLetter ([long]$MinimumFreeGigabytes * 1GB)
+$volumes = @(Get-BackupVolumes $dataLetter ([long]$MinimumFreeGigabytes * 1GB))
 if ($volumes.Count) {
     $letter = ([string]$volumes[0].DriveLetter).ToUpperInvariant()
     Write-Step 'partition_found' @{ drive = $letter }
