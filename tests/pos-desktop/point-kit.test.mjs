@@ -141,6 +141,12 @@ test('the elevated bootstrap: quoted checked values, no code, fits one command l
   assert.ok(script.includes(`PostgresSha='${PINNED.postgres.sha256}'`));
   assert.ok(script.includes("'-MenuWaitMinutes', '0'"), 'the desk links before the kitchen waits');
   assert.ok(script.includes("'-KitchenOnly'"));
+  // Copies of the database (owner 06.12.2026): after the desk code, before the kitchen waits for
+  // its menu, and a failure there is recorded without stopping the install.
+  const backup = script.indexOf("Invoke-Phase 'install-point-backup'");
+  assert.ok(backup > script.indexOf("Write-Status 'desk_ready'"));
+  assert.ok(backup < script.indexOf("'-KitchenOnly'"));
+  assert.ok(script.includes("step = 'backup_missing'"));
   // A clean Windows gets the Visual C++ runtime PostgreSQL needs, only if signed by Microsoft.
   assert.ok(script.includes(`VcRedistSha='${VC_RUNTIME.sha256}'`));
   assert.ok(script.includes("'WinSw', 'VcRedist')"));

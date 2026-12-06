@@ -197,7 +197,7 @@ fulfillment`: станции «Приготовление» и «Сборка и
 
 Ещё не сделано в этой фазе: самопривязка кассы этого моноблока на 127.0.0.1 (`linkDesk`, делает
 программа кассы после установки), `EDGE_DEVICE_CENTER_ENABLED` (значение как на действующей точке),
-копии (`install-edge-backup.ps1`, нужен выбор диска), состав сотрудников точки (сегодня
+копии (отдельная фаза `install-point-backup.ps1`, ниже), состав сотрудников точки (сегодня
 `staff-roster-apply.mjs` оператором), включение раскладки KDS и режима продаж, Kaspi и Webkassa.
 
 ## Установка с кассы (проект, код готов, на Windows проверяется в CI до шага кода)
@@ -220,7 +220,8 @@ fulfillment`: станции «Приготовление» и «Сборка и
    администраторы), проверяет SHA-256 ещё раз, распаковывает скрипты, ставит ядро (если записи
    ядра этой версии нет), затем фазу служб с `-MenuWaitMinutes 0` (код читается и удаляется),
    кладёт код «Касса 1» из ответа облака в `out\desk.json`, доступный только этому пользователю
-   Windows, и ждёт первое меню для кухни (`-KitchenOnly -MenuWaitMinutes 30`);
+   Windows, ставит копии базы (фаза `install-point-backup.ps1`, ниже) и ждёт первое меню для кухни
+   (`-KitchenOnly -MenuWaitMinutes 30`);
 3. касса привязывается к своему серверу через `127.0.0.1` (`linkDesk`), повторяя попытку, пока
    сервер не узнал код от облака и пока код жив, и открывает вход по PIN.
 
@@ -246,6 +247,31 @@ fulfillment`: станции «Приготовление» и «Сборка и
 (`infra/public-staging/point-install-gateway.py`, блок `infra/domains/point-install.Caddyfile`),
 кабинет, касса этой версии в канале обновлений. Ключи туннеля (`install-point-tunnel-keys.sh`) - от
 root в консоли хостинга.
+
+## Фаза копий базы (06.12.2026)
+
+`infra/windows/install-point-backup.ps1 -SourceCommit <sha>` после ядра, из папки скриптов набора.
+Загрузчик кассы запускает её после кода «Касса 1» и до ожидания меню; отказ фазы записывается в
+`status.jsonl` (`backup_missing`) и установку не останавливает: точка продаёт и без копий.
+
+1. Точка - из `foundation-state.json` ядра.
+2. Задача `\PickChick\PickChickEdgeBackup` уже есть (продолжение установки) - ничего не меняется.
+3. Место: раздел NTFS (фиксированный, исправный, не диск базы, свободно не меньше 3 ГБ); сначала
+   раздел с меткой `PickChickBackup`, потом с наибольшим свободным местом. Если такого нет - решение
+   владельца 06.12.2026 «Раздел 10 ГБ от диска C:»: из нераспределённого места диска базы, а если его
+   нет, `C:` уменьшается на 10 ГБ (`-CarveGigabytes`), только если на `C:` остаётся свободно не меньше
+   20 ГБ (`-KeepFreeGigabytes`); новый раздел NTFS с меткой `PickChickBackup`. Не вышло - место
+   возвращается `C:`, отказ `BACKUP_NO_SPACE`, `BACKUP_CANNOT_SHRINK` или `BACKUP_PARTITION_FAILED`.
+4. `install-edge-backup.ps1 -Mode Install -AllowSameDisk` в `<буква>:\PickChickBackups`: задача
+   каждый час и первая проверенная копия; копия на том же диске (`destinationKind = same-disk`)
+   защищает от ошибки обновления, но не от отказа диска. Ключ архива остаётся в
+   `EdgeBackup\private\backup-key.json`: владелец потом копирует его на флешку
+   ([edge-backup.md](../../infra/windows/edge-backup.md), «Ключ»).
+
+CI (`point-server-install.yml`, «Clean Windows computer, point core install») запускает фазу на
+только что установленном ядре: на раннере это `D:` (другой диск), первая копия той же схемы, что
+ядро, ни одного пароля в выводе, повторный запуск оставляет задачу. Отрезание раздела от `C:` в CI
+не проверяется: его проверяет первая установка на свободном моноблоке.
 
 ## Установщик
 
@@ -274,8 +300,8 @@ root в консоли хостинга.
   `foundation-credentials.json`, `edge-owner.env`), `foundation-stage1.json`.
 - `C:\ProgramData\PickChick\EdgeBackup\private\backup-db.json` - пароль входа копий
   `pickchick_edge_backup` (вход создаётся вместе с базой) с доступом инструмента копий (владелец
-  Администраторы, только SYSTEM и Администраторы). Задачу копий установка не ставит: ей нужен
-  второй диск или раздел, `install-edge-backup.ps1 -Mode Install` подхватывает этот вход. До 04.12.2026
+  Администраторы, только SYSTEM и Администраторы). Задачу копий ставит фаза копий (выше),
+  `install-edge-backup.ps1 -Mode Install` подхватывает этот вход. До 04.12.2026
   файла не было, и установка копий отказывала («Existing backup role without its private
   credential»); на таких точках - `-Mode Uninstall -RemoveDatabaseRole`, затем `Install`.
 - Запись установки `C:\ProgramData\PickChick\EdgeTools\point-install-<sha7>\completed.json`

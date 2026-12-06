@@ -13,6 +13,8 @@ on:
       - 'tests/operations/windows-point-install.test.ps1'
       - 'infra/windows/install-point-server.ps1'
       - 'infra/windows/install-point-services.ps1'
+      - 'infra/windows/install-point-backup.ps1'
+      - 'infra/windows/install-edge-backup.ps1'
       - 'infra/windows/point-streams-db.mjs'
       - 'infra/windows/point-install-claim.mjs'
       - 'tests/operations/point-install-claim.test.mjs'
@@ -36,6 +38,7 @@ on:
       - 'tests/operations/point-install-claim.test.mjs'
       - 'infra/windows/point-services.mjs'
       - 'tests/operations/point-services.test.mjs'
+      - 'infra/windows/install-point-backup.ps1'
       - 'scripts/build-point-kit.py'
       - 'apps/pos-desktop/point-kit.mjs'
       - '.github/workflows/point-server-install.yml'
@@ -128,7 +131,7 @@ jobs:
     name: Clean Windows computer, point core install
     needs: runtime
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -171,6 +174,46 @@ jobs:
           $sha = (Get-FileHash $runtime -Algorithm SHA256).Hash.ToLowerInvariant()
           $commit = (Get-Content (Join-Path $t 'runtime\commit.txt') -Raw).Trim()
           & ./tests/operations/windows-point-install.test.ps1 -BranchId ([guid]::NewGuid()) -SourceCommit $commit -RuntimeArchive $runtime -RuntimeSha256 $sha -NodeArchive $node -PostgresArchive $pg -WinSwExecutable $winsw
+      - name: Backup phase on the fresh core, first verified copy
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (Get-Content (Join-Path $env:RUNNER_TEMP 'runtime\commit.txt') -Raw).Trim()
+          $path = (Resolve-Path 'infra/windows/install-point-backup.ps1').Path
+          $tokens = $null; $errors = $null
+          $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | ForEach-Object { Write-Host $_.Message }; throw 'Parse errors' }
+          if ([IO.File]::ReadAllBytes($path) | Where-Object { $_ -gt 127 }) { throw 'Non-ASCII bytes' }
+          Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "$($_.DriveLetter): $($_.FileSystem) $($_.DriveType) $([int]($_.SizeRemaining / 1GB)) GB free" }
+          $record = 'C:\ProgramData\PickChick\EdgeTools\point-install-' + $commit.Substring(0, 7)
+          $schema = 'schema{0:D3}' -f [int](Get-Content (Join-Path $record 'completed.json') -Raw | ConvertFrom-Json).schema
+          $secrets = @()
+          foreach ($file in Get-ChildItem 'C:\ProgramData\PickChick\EdgeTools' -Recurse -File -Force -Include 'foundation-credentials.json', 'service-credentials.json') {
+            $json = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            foreach ($p in $json.passwords.PSObject.Properties) { if ([string]$p.Value) { $secrets += [string]$p.Value } }
+          }
+          function Invoke-Backup {
+            $ErrorActionPreference = 'Continue'
+            $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $path -SourceCommit $commit 2>&1 | ForEach-Object { [string]$_ })
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host $_ }
+            $all = $out -join "`n"
+            foreach ($secret in $secrets) { if ($all.Contains($secret)) { throw 'A password reached the output' } }
+            if ($code -ne 0) { throw "backup phase exited $code" }
+            return @($out | Where-Object { $_.StartsWith('{') } | ForEach-Object { $_ | ConvertFrom-Json })
+          }
+          $steps = Invoke-Backup
+          $done = @($steps | Where-Object { $_.step -eq 'installed' })
+          if ($done.Count -ne 1) { throw 'the phase did not install the copies' }
+          if ($done[0].destination -notmatch '^[D-Z]:\\PickChickBackups$') { throw "unexpected destination $($done[0].destination)" }
+          if ([string]$done[0].schema -cne $schema) { throw "first copy is $($done[0].schema), the core is $schema" }
+          if ([int]$done[0].copies -lt 1) { throw 'no copy recorded' }
+          if (-not (Get-ScheduledTask -TaskPath '\PickChick\' -TaskName 'PickChickEdgeBackup')) { throw 'no backup task' }
+          if (-not @(Get-ChildItem -LiteralPath $done[0].destination -Recurse -File).Count) { throw 'no copy on the backup partition' }
+          # A continued install keeps the task of the first run.
+          $again = Invoke-Backup
+          if (-not @($again | Where-Object { $_.step -eq 'already_installed' }).Count) { throw 'the second run did not keep the task' }
+          Write-Host "PASS: copies to $($done[0].destination) ($($done[0].destinationKind)), $schema"
       - name: Support report of the register on this core, with no secret inside
         shell: powershell
         env:

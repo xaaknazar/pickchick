@@ -55,6 +55,7 @@ class PointKit(unittest.TestCase):
                 'kitchen-lan-check.mjs',
                 'lan-route-profiles.mjs',
                 'install-edge-backup.ps1',
+                'install-point-backup.ps1',
                 'update-runtime-head-031.ps1',
                 'native-edge-backup-ledger.json',
             ):

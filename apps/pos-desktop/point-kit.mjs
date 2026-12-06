@@ -478,6 +478,13 @@ try {
     Set-Acl -LiteralPath $deskFile -AclObject (New-KitAcl $true $false)
     Write-Status 'desk_ready'
   } else { Write-Status 'desk_missing' }
+  # Copies of the point database (owner 06.12.2026): after the desk code, so the register links
+  # while the first copy runs. Without them the point still sells: the failure is recorded and the
+  # install goes on (the support report and status.jsonl show it).
+  try {
+    Invoke-Phase 'install-point-backup' @('-SourceCommit', $P.Commit)
+    Write-Status 'step' @{ phase = 'install-point-backup'; step = 'backup_ready' }
+  } catch { Write-Status 'step' @{ phase = 'install-point-backup'; step = 'backup_missing'; code = [string]$_.Exception.Message } }
   Invoke-Phase 'install-point-services' @('-SourceCommit', $P.Commit, '-KitchenOnly', '-MenuWaitMinutes', '30')
   # Installed (iiko item 5, 03.12.2026): the archives are no longer needed, here or in the desk's
   # download folder, nor are kits of earlier versions (about 800 MB on the monoblock). The
