@@ -192,6 +192,23 @@ jobs:
             $json = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
             foreach ($p in $json.passwords.PSObject.Properties) { if ([string]$p.Value) { $secrets += [string]$p.Value } }
           }
+          # On a point the services phase has run before this one and its `pos` step gave the fresh
+          # database the point's branch_config row (point-streams-db.mjs); here the cloud claim
+          # cannot run, so the same row is written with the owner login of the core.
+          $tools = 'C:\ProgramData\PickChick\EdgeTools\edge-0186902'
+          $nodeExe = 'C:\Program Files\PickChick\Edge\edge-0186902\node\node.exe'
+          $branchScript = Join-Path $env:RUNNER_TEMP 'ci-branch-row.mjs'
+          [IO.File]::WriteAllText($branchScript, @'
+          import { createRequire } from 'node:module';
+          import { join } from 'node:path';
+          const { Client } = createRequire(join(process.argv[2], 'package.json'))('pg');
+          const client = new Client({ connectionString: process.env.EDGE_DATABASE_URL });
+          await client.connect();
+          await client.query("INSERT INTO branch_config(id,code,name,timezone) VALUES($1,'ci','CI point','Asia/Almaty') ON CONFLICT DO NOTHING", [process.env.EDGE_BRANCH_ID]);
+          await client.end();
+          '@)
+          & $nodeExe ('--env-file=' + (Join-Path $tools 'private\edge-owner.env')) $branchScript $tools
+          if ($LASTEXITCODE -ne 0) { throw 'could not write the branch row' }
           function Invoke-Backup {
             $ErrorActionPreference = 'Continue'
             $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $path -SourceCommit $commit 2>&1 | ForEach-Object { [string]$_ })
