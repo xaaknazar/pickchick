@@ -815,3 +815,50 @@ export function chartPrintModel(
     signatures: 'Составил: ____________________   Утвердил: ____________________',
   };
 }
+
+/** A4 print sheet for the filtered «Номенклатура и техкарты» list on a chosen date. */
+export function nomenclatureListPrintModel(
+  list: NomenclatureList,
+  items: readonly NomenclatureListItem[],
+  filter: ListFilter,
+): PrintSheetModel {
+  const typeLabel = TYPE_TABS.find(([k]) => k === filter.type)?.[1] ?? 'Все';
+  const groupLabel = filter.group ? groupPath(list.groups, filter.group) : 'Все группы';
+  const facts: [string, string][] = [
+    ['Себестоимость на дату', dmy(list.date)],
+    ['Тип', typeLabel],
+    ['Группа', groupLabel],
+    ['Позиций в ведомости', String(items.length)],
+  ];
+  if (filter.query.trim()) facts.push(['Поиск', filter.query.trim()]);
+  const rows = items.map((i, idx) => [
+    String(idx + 1),
+    i.num || '-',
+    i.name,
+    TYPE_LABELS[i.type],
+    i.unit || '-',
+    groupPath(list.groups, i.group_id),
+    i.type === 'DISH' || BigInt(i.sale_price_minor) > 0n ? `${money(i.sale_price_minor)} ₸` : '-',
+    i.cost_minor === null ? '-' : `${money(i.cost_minor)} ₸`,
+    i.type === 'DISH' ? (foodCost(i.cost_minor, i.sale_price_minor) ?? '-') : '-',
+  ]);
+  return {
+    title: `Номенклатура и себестоимость на ${dmy(list.date)}`,
+    facts,
+    head: [
+      '№',
+      'Артикул',
+      'Название',
+      'Тип',
+      'Ед.',
+      'Группа',
+      'Цена продажи',
+      'Себестоимость',
+      'Фудкост',
+    ],
+    rows,
+    footer: [],
+    sections: [],
+    signatures: 'Управляющий: ____________________   Бухгалтер: ____________________',
+  };
+}

@@ -12,6 +12,7 @@ import {
   groupOptions,
   groupPath,
   nomenclatureCsv,
+  nomenclatureListPrintModel,
   periodText,
   quantityText,
   tabCounts,
@@ -370,6 +371,9 @@ export class NomenclaturePage {
       const actions = el('div', 'inventory-report-actions');
       const shown = el('span', 'op-note', `Показано ${rows.length} из ${counts['ALL']}`);
       shown.dataset.testid = 'nomenclature-shown';
+      const onPrint = () => printSheet(nomenclatureListPrintModel(v, rows, this.filter));
+      const printBtn = button('Печать', onPrint, 'button subtle', 'nomenclature-print');
+      printBtn.disabled = rows.length === 0;
       actions.append(
         shown,
         button(
@@ -378,6 +382,7 @@ export class NomenclaturePage {
           'button',
           'nomenclature-csv',
         ),
+        printBtn,
       );
       listHost.append(
         tabs,

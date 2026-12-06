@@ -17,6 +17,7 @@ import {
   amountText,
   balanceRows,
   balancesCsvRows,
+  balancesPrintModel,
   balancesView,
   blankLine,
   commandReason,
@@ -25,6 +26,8 @@ import {
   documentPrintModel,
   documentTitle,
   documentView,
+  documentsJournalCsv,
+  documentsJournalPrintModel,
   documentsQuery,
   documentsView,
   draftOf,
@@ -1255,4 +1258,128 @@ test('balancesCsvRows & documentPrintModel: CSV export and printable sheets for 
   assert.equal(transfer.title, 'Внутреннее перемещение № 7');
   assert.match(transfer.signatures, /Сдал/);
   assert.doesNotMatch(transfer.title, /[—–]/);
+});
+
+test('documentsJournalCsv, documentsJournalPrintModel and balancesPrintModel work without dashes', () => {
+  const docs = [
+    {
+      id: randomUUID(),
+      document_type: 'incoming_invoice',
+      number: '=10',
+      date_at: '2026-12-03T10:15',
+      status: 'processed',
+      store_id: KITCHEN,
+      store_to_id: null,
+      counteragent: '+ТОО Поставщик',
+      account: '',
+      comment: '=Комментарий',
+      revision: 1,
+      source: 'manager',
+      source_day: null,
+      updated_at: '2026-12-03T05:15:00Z',
+      sum_minor: '250050',
+      lines: 2,
+    },
+    {
+      id: randomUUID(),
+      document_type: 'writeoff',
+      number: '11',
+      date_at: '2026-12-03T23:55',
+      status: 'processed',
+      store_id: KITCHEN,
+      store_to_id: null,
+      counteragent: '',
+      account: 'staff_meal',
+      comment: '',
+      revision: 1,
+      source: 'auto',
+      source_day: '2026-12-03',
+      updated_at: '2026-12-03T18:55:00Z',
+      sum_minor: '50000',
+      lines: 1,
+    },
+    {
+      id: randomUUID(),
+      document_type: 'outgoing_invoice',
+      number: '12',
+      date_at: '2026-12-04T09:00',
+      status: 'deleted',
+      store_id: BAR,
+      store_to_id: null,
+      counteragent: 'Удалённый',
+      account: '',
+      comment: '',
+      revision: 2,
+      source: 'manager',
+      source_day: null,
+      updated_at: '2026-12-04T04:00:00Z',
+      sum_minor: '900000',
+      lines: 1,
+    },
+  ];
+  const csv = documentsJournalCsv(STORES, docs, '2026-12-01', '2026-12-05');
+  assert.deepEqual(csv[0], ['Журнал складских документов PickChick', '01.12.2026 - 05.12.2026']);
+  assert.deepEqual(csv[1], ['Документов в выгрузке', '3']);
+  assert.equal(csv[4][0], "'=10");
+  assert.equal(csv[4][3], 'Вручную');
+  assert.equal(csv[4][5], "'+ТОО Поставщик");
+  assert.equal(csv[4][7], '2500,50');
+  assert.equal(csv[4][9], "'=Комментарий");
+  assert.equal(csv[5][3], 'Автоматически');
+  assert.equal(csv[5][5], '6.06 Питание персонала');
+
+  const jPrint = documentsJournalPrintModel(STORES, docs, '2026-12-01', '2026-12-05');
+  assert.equal(jPrint.title, 'Журнал складских документов за 01.12.2026 - 05.12.2026');
+  assert.equal(jPrint.rows.length, 3);
+  assert.equal(jPrint.rows[1][3], 'Акт списания (авто)');
+  // Deleted document sum (900 000) is excluded from total: 250050 + 50000 = 300050.
+  assert.equal(jPrint.footer[6], '3 000,50 ₸');
+
+  const bPrint = balancesPrintModel('Склад Кухня', '2026-12-05T12:00', {
+    rows: [
+      {
+        store_id: KITCHEN,
+        item_id: FILLET,
+        name: 'С* Филе',
+        num: '00001',
+        unit: 'кг',
+        amount: '8.5',
+        sum_minor: '1700000',
+        avg_cost_minor: '200000',
+      },
+      {
+        store_id: KITCHEN,
+        item_id: SALT,
+        name: 'С* Соль',
+        num: '00003',
+        unit: 'кг',
+        amount: '-1',
+        sum_minor: '-10000',
+        avg_cost_minor: '10000',
+      },
+    ],
+    sum_minor: '1690000',
+    negative: 1,
+  });
+  assert.equal(bPrint.title, 'Ведомость остатков склада - Склад Кухня');
+  assert.equal(bPrint.rows.length, 2);
+  assert.equal(bPrint.footer[6], '16 900 ₸');
+  const hasNegativeFact = bPrint.facts.some(([k, v]) => k === 'Позиций в минусе' && v === '1');
+  assert.equal(hasNegativeFact, true);
+  const allTexts = [
+    ...csv.flat(),
+    jPrint.title,
+    ...jPrint.facts.flat(),
+    ...jPrint.head,
+    ...jPrint.rows.flat(),
+    ...jPrint.footer,
+    jPrint.signatures,
+    bPrint.title,
+    ...bPrint.facts.flat(),
+    ...bPrint.head,
+    ...bPrint.rows.flat(),
+    ...bPrint.footer,
+    bPrint.signatures,
+  ];
+  for (const t of allTexts) assert.doesNotMatch(t, /[—–]/);
 });

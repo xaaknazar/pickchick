@@ -15,6 +15,7 @@ import {
   nomenclatureCard,
   nomenclatureCsv,
   nomenclatureList,
+  nomenclatureListPrintModel,
   periodText,
   quantityText,
   tabCounts,
@@ -505,4 +506,60 @@ test('chartPrintModel builds printable TTK sheet with facts, lines, sections, an
   ]);
   assert.ok(sheet.facts.some(([k, v]) => k === 'Место приготовления' && v === 'Гор цех'));
   assert.doesNotMatch(sheet.title, /[—–]/);
+});
+
+test('nomenclatureListPrintModel builds A4 list with food cost and no long dashes', () => {
+  const groupId = randomUUID();
+  const list = {
+    branch_id: branch,
+    date: '2026-12-05',
+    imported: null,
+    groups: [{ id: groupId, name: 'Бургеры', parent_id: null, deleted: false }],
+    items: [
+      item({
+        name: 'Синтетический бургер',
+        num: '00021',
+        type: 'DISH',
+        group_id: groupId,
+        sale_price_minor: '250000',
+        cost_minor: '50000',
+      }),
+      item({
+        name: 'С* Филе',
+        num: '00001',
+        type: 'GOODS',
+        unit: 'кг',
+        group_id: null,
+        sale_price_minor: '0',
+        cost_minor: '200000',
+      }),
+    ],
+  };
+  const filter = { type: 'ALL', query: '000', group: '', deleted: false };
+  const sheet = nomenclatureListPrintModel(list, list.items, filter);
+  assert.equal(sheet.title, 'Номенклатура и себестоимость на 05.12.2026');
+  assert.equal(sheet.rows.length, 2);
+  assert.deepEqual(sheet.rows[0], [
+    '1',
+    '00021',
+    'Синтетический бургер',
+    'Блюдо',
+    'порц',
+    'Бургеры',
+    '2500,00 ₸',
+    '500,00 ₸',
+    '20,0 %',
+  ]);
+  assert.equal(sheet.rows[1][6], '-');
+  assert.equal(sheet.rows[1][8], '-');
+  const hasSearchFact = sheet.facts.some(([k, v]) => k === 'Поиск' && v === '000');
+  assert.equal(hasSearchFact, true);
+  const texts = [
+    sheet.title,
+    ...sheet.facts.flat(),
+    ...sheet.head,
+    ...sheet.rows.flat(),
+    sheet.signatures,
+  ];
+  for (const t of texts) assert.doesNotMatch(t, /[—–]/);
 });

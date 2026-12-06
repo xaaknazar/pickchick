@@ -19,12 +19,15 @@ import {
   amountText,
   balanceRows,
   balancesCsvRows,
+  balancesPrintModel,
   blankLine,
   commandReason,
   defaultStore,
   documentActions,
   documentPrintModel,
   documentTitle,
+  documentsJournalCsv,
+  documentsJournalPrintModel,
   documentsQuery,
   draftOf,
   draftProblem,
@@ -702,6 +705,22 @@ export class StoreDocumentsPage {
       cell.append(DOCUMENT_TYPE_LABELS[d.document_type], ' ', badge);
       return cell;
     };
+    if (shown.length) {
+      const bar = el('div', 'inventory-report-actions');
+      const onCsv = () => {
+        const file = `sklad-zhurnal-${this.filter.from}-${this.filter.to}.csv`;
+        downloadCsv(file, documentsJournalCsv(stores, shown, this.filter.from, this.filter.to));
+      };
+      const onPrint = () => {
+        const sheet = documentsJournalPrintModel(stores, shown, this.filter.from, this.filter.to);
+        printStoreSheet(sheet);
+      };
+      bar.append(
+        button('Скачать CSV', onCsv, 'button subtle', 'sd-journal-csv'),
+        button('Печать', onPrint, 'button subtle', 'sd-journal-print'),
+      );
+      body.append(bar);
+    }
     body.append(
       table(
         [
@@ -1033,17 +1052,20 @@ export class StoreDocumentsPage {
     body.append(total);
     if (shown.rows.length) {
       const exportBar = el('div', 'inventory-report-actions');
+      const storeName = store?.name ?? 'Склад';
+      const onPrint = () => printStoreSheet(balancesPrintModel(storeName, b.at, shown));
       exportBar.append(
         button(
           'Скачать CSV',
           () =>
             downloadCsv(
               `ostatki-${b.at.slice(0, 10)}.csv`,
-              balancesCsvRows(store?.name ?? 'Склад', b.at, shown.rows),
+              balancesCsvRows(storeName, b.at, shown.rows),
             ),
           'button subtle',
           'sd-balances-csv',
         ),
+        button('Печать', onPrint, 'button subtle', 'sd-balances-print'),
       );
       body.append(exportBar);
     }
