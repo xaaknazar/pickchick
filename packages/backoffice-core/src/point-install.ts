@@ -535,9 +535,19 @@ export class PointInstall {
             requestId: code.id,
           })
         : null;
+      // The point's menu stream (menu-sync publishMenu). A replacement server starts with an
+      // empty cursor while the cloud offers the oldest publication the old server left
+      // unacknowledged; the installer fences the new cursor on this producer (03.12.2026).
+      const menuStream = (
+        await db.query<{ producer_id: string }>(
+          'SELECT producer_id FROM menu_streams WHERE branch_id=$1',
+          [code.branch_id],
+        )
+      ).rows[0];
       const point = await this.point(db, code);
       return {
         ...point,
+        menu: menuStream ? { producer_id: menuStream.producer_id } : null,
         fulfillment: { organization_id: code.organization_id, producer_id: producerId },
         pos_sync: { organization_id: code.organization_id, producer_id: posProducerId },
         desk: desk

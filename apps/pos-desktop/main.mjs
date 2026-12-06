@@ -8,12 +8,13 @@ import {
   dialog,
   ipcMain,
   net,
+  shell,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { clearInterval, setInterval } from 'node:timers';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CUSTOMER_URL,
@@ -26,6 +27,7 @@ import { createJournalStore, journalsSettled } from './journal.mjs';
 import { linkDesk, PAIRING_MESSAGES, PairingError, readLanKey } from './lan-pairing.mjs';
 import {
   checkInternet,
+  cloudClockOffset,
   claimPairingCode,
   cloudOrigin,
   codeKind,
@@ -35,8 +37,9 @@ import {
   normalizeInstallCode,
   PointInstallError,
 } from './point-install.mjs';
-import { createPointInstall, POINT_KIT_STEPS } from './point-kit.mjs';
+import { createPointInstall, downloadText, POINT_KIT_STEPS } from './point-kit.mjs';
 import { createPrinter } from './printer.mjs';
+import { createSupportReport, SUPPORT_MESSAGES } from './support-report.mjs';
 import {
   APP_URL,
   createProtocolHandler,
@@ -517,6 +520,23 @@ else {
         )
         .catch(() => null);
       const installOrigin = installFeed ? cloudOrigin(installFeed) : null;
+      // One Windows permission prompt for an elevated Windows PowerShell (point install, report).
+      const elevatePowerShell = (args) =>
+        new Promise((resolve) => {
+          const child = spawn(
+            join(
+              process.env.SystemRoot ?? 'C:\\Windows',
+              'System32',
+              'WindowsPowerShell',
+              'v1.0',
+              'powershell.exe',
+            ),
+            args,
+            { windowsHide: true, stdio: 'ignore' },
+          );
+          child.once('error', () => resolve(1));
+          child.once('exit', (code) => resolve(code ?? 1));
+        });
       const pointInstall =
         installFeed && installOrigin && process.platform === 'win32'
           ? createPointInstall({
@@ -534,22 +554,7 @@ else {
                     (error, stdout) => (error ? reject(error) : resolve(stdout)),
                   ),
                 ),
-              elevate: (args) =>
-                new Promise((resolve) => {
-                  const child = spawn(
-                    join(
-                      process.env.SystemRoot ?? 'C:\\Windows',
-                      'System32',
-                      'WindowsPowerShell',
-                      'v1.0',
-                      'powershell.exe',
-                    ),
-                    args,
-                    { windowsHide: true, stdio: 'ignore' },
-                  );
-                  child.once('error', () => resolve(1));
-                  child.once('exit', (code) => resolve(code ?? 1));
-                }),
+              elevate: elevatePowerShell,
               // This desk on its own server: over 127.0.0.1, whatever address the router gives.
               link: async (code) => {
                 if (!pairing) return;
@@ -564,6 +569,82 @@ else {
               },
             })
           : null;
+      // iiko item 4 (03.12.2026): this desk's clock against the cloud's, measured at most every
+      // 10 minutes; the header adds the server's offset from the desk and warns past a minute.
+      let clockAt = -Infinity,
+        clockOffset = null,
+        clockReading = null;
+      ipcMain.handle('pickchick-pos:clock-v1', async (event) => {
+        if (
+          !window ||
+          window.isDestroyed() ||
+          event.sender !== window.webContents ||
+          event.senderFrame !== window.webContents.mainFrame ||
+          event.senderFrame.url !== APP_URL
+        )
+          throw new Error('CLOCK_UNAVAILABLE');
+        if (Date.now() - clockAt < 600000) return { desk_ahead_ms: clockOffset };
+        clockReading ??= (async () => {
+          let origin;
+          try {
+            origin = cloudOrigin(
+              JSON.parse(
+                await readFile(
+                  fileURLToPath(new URL('./update-feed.json', import.meta.url)),
+                  'utf8',
+                ),
+              ).feed,
+            );
+          } catch {
+            origin = null;
+          }
+          const offset = origin
+            ? await cloudClockOffset({ fetch: (url, init) => net.fetch(url, init), origin })
+            : null;
+          // No answer (no internet) is asked again in a minute, not in ten.
+          clockAt = offset === null ? Date.now() - 540000 : Date.now();
+          clockOffset = offset;
+        })().finally(() => {
+          clockReading = null;
+        });
+        await clockReading;
+        return { desk_ahead_ms: clockOffset };
+      });
+      // «Собрать отчёт для поддержки» (iiko item 8): a zip on this user's desktop.
+      const supportReport =
+        process.platform === 'win32'
+          ? createSupportReport({
+              desktop: app.getPath('desktop'),
+              staging: join(profile, 'support'),
+              version: app.getVersion(),
+              elevate: elevatePowerShell,
+              readText: (path) => readFile(path, 'utf8'),
+              remove: (path) => rm(path, { force: true }),
+              makeDirectory: (path) => mkdir(path, { recursive: true }),
+            })
+          : null;
+      let supportFile = null;
+      ipcMain.handle('pickchick-pos:support-v1', async (event, operation) => {
+        if (
+          !window ||
+          window.isDestroyed() ||
+          event.sender !== window.webContents ||
+          event.senderFrame !== window.webContents.mainFrame ||
+          event.senderFrame.url !== APP_URL ||
+          !['collect', 'show'].includes(operation)
+        )
+          throw new Error('SUPPORT_UNAVAILABLE');
+        if (!supportReport)
+          return { ok: false, code: 'NOT_READY', message: SUPPORT_MESSAGES.NOT_READY };
+        if (operation === 'show') {
+          if (supportFile) shell.showItemInFolder(supportFile);
+          return { ok: Boolean(supportFile) };
+        }
+        const answer = await supportReport.collect();
+        if (!answer.ok) return answer;
+        supportFile = answer.file;
+        return { ok: true, name: basename(answer.file), bytes: answer.bytes };
+      });
       ipcMain.handle('pickchick-pos:point-install-v1', async (event, message) => {
         if (
           !window ||
@@ -584,25 +665,36 @@ else {
           typeof message !== 'object' ||
           Array.isArray(message) ||
           Object.keys(message).length !== 2 ||
-          !['inspect', 'install', 'status'].includes(message.operation) ||
+          !['inspect', 'install', 'status', 'resume'].includes(message.operation) ||
           typeof message.code !== 'string' ||
           message.code.length > 40
         )
           return refuse('INVALID_REQUEST');
         if (message.operation === 'status') {
           const progress = pointInstall ? pointInstall.status() : { phase: 'idle' };
+          // An install of this kit stopped after its claim: «Продолжить установку», no code.
+          const resumable =
+            pointInstall && ['idle', 'failed'].includes(progress.phase)
+              ? await pointInstall.resumable()
+              : false;
           return {
             ok: true,
+            resumable,
             progress: {
               phase: progress.phase,
               text:
                 progress.phase === 'failed'
                   ? progress.message
                   : progress.phase === 'download'
-                    ? `${POINT_KIT_STEPS.download} ${progress.file} из ${progress.files}`
+                    ? downloadText(progress)
                     : (POINT_KIT_STEPS[progress.phase] ?? ''),
             },
           };
+        }
+        if (message.operation === 'resume') {
+          if (!pointInstall || message.code !== '') return refuse('NOT_READY');
+          if (!(await pointInstall.resumable())) return refuse('UNAVAILABLE');
+          return pointInstall.resume() ? { ok: true, started: true } : refuse('UNAVAILABLE');
         }
         if (message.operation === 'install' && !pointInstall) return refuse('NOT_READY');
         if (inspecting) return refuse('UNAVAILABLE');

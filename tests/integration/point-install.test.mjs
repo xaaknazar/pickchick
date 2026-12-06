@@ -100,6 +100,12 @@ test('code → point and registers → one server identity that menu-sync accept
     assert.deepEqual(seen.registers, [{ id: pos, name: 'Касса 2', status: 'active' }]);
     assert.equal((await c.install.inspect({ code: issued.code }, '10.0.0.1')).server, null);
 
+    // The point already published menus through an earlier server (03.12.2026 monoblock).
+    const menuProducer = randomUUID();
+    await c.cloud.pool.query(
+      'INSERT INTO menu_streams(branch_id,producer_id,last_sequence) VALUES($1,$2,17)',
+      [c.branch, menuProducer],
+    );
     const body = c.claim(issued.code);
     const claimed = await c.install.claim(body, '10.0.0.1');
     assert.equal(claimed.device_identity.branch_id, c.branch);
@@ -174,6 +180,8 @@ test('code → point and registers → one server identity that menu-sync accept
     assert.equal(claimed.pos_sync.organization_id, c.org);
     assert.notEqual(claimed.pos_sync.producer_id, claimed.fulfillment.producer_id);
     assert.equal(claimed.desk, null);
+    // The menu stream the new server fences its cursor on.
+    assert.deepEqual(claimed.menu, { producer_id: menuProducer });
     // The leftover pending edge is not touched.
     assert.equal(
       (await c.cloud.pool.query('SELECT status FROM devices WHERE id=$1', [c.device])).rows[0]

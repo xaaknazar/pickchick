@@ -10,6 +10,8 @@
 //                         edge fulfillment_config
 //   pos-sync.json         {organization_id, producer_id} of the register sales stream, for the
 //                         edge local_order_streams (provisionEdgePosSync keeps it)
+//   menu.json             {producer_id} of the point's menu stream when it already published
+//                         menus (a replacement server): the edge cursor is fenced on it
 //   desk.json             {terminal_id, code, expires_at}: the «Добавить кассу» code of «Касса 1»
 //                         for the register on this computer, 10 minutes (absent when the cloud
 //                         has device access off)
@@ -103,6 +105,9 @@ export function parseClaim(raw) {
     )
       bad();
   if (fulfillment.producer_id === posSync.producer_id) bad();
+  // A cloud before 03.12.2026 sends no menu; null when the point never published a menu.
+  const menu = raw.menu ?? null;
+  if (menu !== null && (typeof menu !== 'object' || !UUID.test(menu.producer_id ?? ''))) bad();
   if (
     desk !== null &&
     (!desk ||
@@ -125,6 +130,7 @@ export function parseClaim(raw) {
       producer_id: fulfillment.producer_id,
     },
     posSync: { organization_id: posSync.organization_id, producer_id: posSync.producer_id },
+    menu: menu ? { producer_id: menu.producer_id } : null,
     desk: desk
       ? {
           terminal_id: desk.terminal_id,
@@ -134,6 +140,11 @@ export function parseClaim(raw) {
       : null,
     branch: {
       id: identity.branch_id,
+      // The point's own row in the edge database (branch_config) is made from these.
+      code:
+        typeof raw.branch.code === 'string' && /^[\w.-]{1,40}$/.test(raw.branch.code)
+          ? raw.branch.code
+          : 'point',
       name: typeof raw.branch.name === 'string' ? raw.branch.name.slice(0, 120) : '',
     },
   };
@@ -205,6 +216,15 @@ export async function writeClaim(directory, claim) {
     ['fulfillment.json', JSON.stringify(claim.fulfillment) + '\n'],
     ['pos-sync.json', JSON.stringify(claim.posSync) + '\n'],
     ...(claim.desk ? [['desk.json', JSON.stringify(claim.desk) + '\n']] : []),
+    ...(claim.menu ? [['menu.json', JSON.stringify(claim.menu) + '\n']] : []),
+    [
+      'branch.json',
+      JSON.stringify({
+        id: claim.branch.id,
+        code: claim.branch.code,
+        name: claim.branch.name || 'PickChick',
+      }) + '\n',
+    ],
   ];
   for (const [name, text] of files) {
     const handle = await open(join(directory, name), 'wx', 0o600);

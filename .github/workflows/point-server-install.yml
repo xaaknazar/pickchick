@@ -13,6 +13,8 @@ on:
       - 'tests/operations/windows-point-install.test.ps1'
       - 'infra/windows/install-point-server.ps1'
       - 'infra/windows/install-point-services.ps1'
+      - 'infra/windows/install-point-backup.ps1'
+      - 'infra/windows/install-edge-backup.ps1'
       - 'infra/windows/point-streams-db.mjs'
       - 'infra/windows/point-install-claim.mjs'
       - 'tests/operations/point-install-claim.test.mjs'
@@ -21,6 +23,7 @@ on:
       - 'scripts/build-windows-edge-runtime.py'
       - 'scripts/build-point-kit.py'
       - 'apps/pos-desktop/point-kit.mjs'
+      - 'apps/pos-desktop/support-report.mjs'
       - 'tests/operations/point-bootstrap-command.mjs'
       - 'tests/operations/test_point_kit.py'
       - 'tests/fixtures/point-acl-030.json'
@@ -35,6 +38,7 @@ on:
       - 'tests/operations/point-install-claim.test.mjs'
       - 'infra/windows/point-services.mjs'
       - 'tests/operations/point-services.test.mjs'
+      - 'infra/windows/install-point-backup.ps1'
       - 'scripts/build-point-kit.py'
       - 'apps/pos-desktop/point-kit.mjs'
       - '.github/workflows/point-server-install.yml'
@@ -127,7 +131,7 @@ jobs:
     name: Clean Windows computer, point core install
     needs: runtime
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -170,6 +174,108 @@ jobs:
           $sha = (Get-FileHash $runtime -Algorithm SHA256).Hash.ToLowerInvariant()
           $commit = (Get-Content (Join-Path $t 'runtime\commit.txt') -Raw).Trim()
           & ./tests/operations/windows-point-install.test.ps1 -BranchId ([guid]::NewGuid()) -SourceCommit $commit -RuntimeArchive $runtime -RuntimeSha256 $sha -NodeArchive $node -PostgresArchive $pg -WinSwExecutable $winsw
+      - name: Backup phase on the fresh core, first verified copy
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (Get-Content (Join-Path $env:RUNNER_TEMP 'runtime\commit.txt') -Raw).Trim()
+          $path = (Resolve-Path 'infra/windows/install-point-backup.ps1').Path
+          $tokens = $null; $errors = $null
+          $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | ForEach-Object { Write-Host $_.Message }; throw 'Parse errors' }
+          if ([IO.File]::ReadAllBytes($path) | Where-Object { $_ -gt 127 }) { throw 'Non-ASCII bytes' }
+          Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "$($_.DriveLetter): $($_.FileSystem) $($_.DriveType) $([int]($_.SizeRemaining / 1GB)) GB free" }
+          $record = 'C:\ProgramData\PickChick\EdgeTools\point-install-' + $commit.Substring(0, 7)
+          $schema = 'schema{0:D3}' -f [int](Get-Content (Join-Path $record 'completed.json') -Raw | ConvertFrom-Json).schema
+          $secrets = @()
+          foreach ($file in Get-ChildItem 'C:\ProgramData\PickChick\EdgeTools' -Recurse -File -Force -Include 'foundation-credentials.json', 'service-credentials.json') {
+            $json = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            foreach ($p in $json.passwords.PSObject.Properties) { if ([string]$p.Value) { $secrets += [string]$p.Value } }
+          }
+          # On a point the services phase has run before this one and its `pos` step gave the fresh
+          # database the point's branch_config row (point-streams-db.mjs); here the cloud claim
+          # cannot run, so the same row is written with the owner login of the core.
+          $tools = 'C:\ProgramData\PickChick\EdgeTools\edge-0186902'
+          $nodeExe = 'C:\Program Files\PickChick\Edge\edge-0186902\node\node.exe'
+          $branchScript = Join-Path $env:RUNNER_TEMP 'ci-branch-row.mjs'
+          [IO.File]::WriteAllText($branchScript, @'
+          import { createRequire } from 'node:module';
+          import { join } from 'node:path';
+          const { Client } = createRequire(join(process.argv[2], 'package.json'))('pg');
+          const client = new Client({ connectionString: process.env.EDGE_DATABASE_URL });
+          await client.connect();
+          await client.query("INSERT INTO branch_config(id,code,name,timezone) VALUES($1,'ci','CI point','Asia/Almaty') ON CONFLICT DO NOTHING", [process.env.EDGE_BRANCH_ID]);
+          await client.end();
+          '@)
+          & $nodeExe ('--env-file=' + (Join-Path $tools 'private\edge-owner.env')) $branchScript $tools
+          if ($LASTEXITCODE -ne 0) { throw 'could not write the branch row' }
+          function Invoke-Backup {
+            $ErrorActionPreference = 'Continue'
+            $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $path -SourceCommit $commit 2>&1 | ForEach-Object { [string]$_ })
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host $_ }
+            $all = $out -join "`n"
+            foreach ($secret in $secrets) { if ($all.Contains($secret)) { throw 'A password reached the output' } }
+            if ($code -ne 0) { throw "backup phase exited $code" }
+            return @($out | Where-Object { $_.StartsWith('{') } | ForEach-Object { $_ | ConvertFrom-Json })
+          }
+          $steps = Invoke-Backup
+          $done = @($steps | Where-Object { $_.step -eq 'installed' })
+          if ($done.Count -ne 1) { throw 'the phase did not install the copies' }
+          if ($done[0].destination -notmatch '^[D-Z]:\\PickChickBackups$') { throw "unexpected destination $($done[0].destination)" }
+          if ([string]$done[0].schema -cne $schema) { throw "first copy is $($done[0].schema), the core is $schema" }
+          if ([int]$done[0].copies -lt 1) { throw 'no copy recorded' }
+          if (-not (Get-ScheduledTask -TaskPath '\PickChick\' -TaskName 'PickChickEdgeBackup')) { throw 'no backup task' }
+          if (-not @(Get-ChildItem -LiteralPath $done[0].destination -Recurse -File).Count) { throw 'no copy on the backup partition' }
+          # A continued install keeps the task of the first run.
+          $again = Invoke-Backup
+          if (-not @($again | Where-Object { $_.step -eq 'already_installed' }).Count) { throw 'the second run did not keep the task' }
+          Write-Host "PASS: copies to $($done[0].destination) ($($done[0].destinationKind)), $schema"
+      - name: Support report of the register on this core, with no secret inside
+        shell: powershell
+        env:
+          SUPPORT_OUT: ${{ runner.temp }}\PickChick-support-ci.zip
+          SUPPORT_RESULT: ${{ runner.temp }}\support-result.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = $env:RUNNER_TEMP
+          # Every password the core installer generated, and a log line that carries some of them.
+          $secrets = @()
+          foreach ($file in Get-ChildItem 'C:\ProgramData\PickChick\EdgeTools' -Recurse -File -Force -Include 'foundation-credentials.json', 'service-credentials.json') {
+            $json = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            foreach ($p in $json.passwords.PSObject.Properties) { if ([string]$p.Value) { $secrets += [string]$p.Value } }
+          }
+          if ($secrets.Count -lt 2) { throw 'The core wrote no passwords to look for' }
+          $token = -join ((1..64) | ForEach-Object { '0123456789abcdef'[(Get-Random -Maximum 16)] })
+          $planted = 'C:\ProgramData\PickChick\Edge\logs'
+          $null = New-Item -ItemType Directory -Force -Path $planted
+          Set-Content -LiteralPath (Join-Path $planted 'ci-planted.log') -Encoding ASCII -Value @(
+            ('DATABASE_URL=postgres://pickchick_edge:' + $secrets[0] + '@127.0.0.1:5432/edge'),
+            ('Authorization: Bearer ' + $token), ('password=' + $secrets[1]), 'edge ready on 127.0.0.1:3101')
+          $text = node --input-type=module -e "const m = await import(new URL('apps/pos-desktop/support-report.mjs', 'file:///' + process.cwd().replaceAll('\\', '/') + '/')); process.stdout.write(m.supportScript({ output: process.env.SUPPORT_OUT, result: process.env.SUPPORT_RESULT, version: '0.0.0-ci' }))"
+          if ($LASTEXITCODE -ne 0) { throw 'No script' }
+          $ps1 = Join-Path $t 'support-report.ps1'
+          [IO.File]::WriteAllText($ps1, ($text -join "`n"), [Text.Encoding]::ASCII)
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1
+          Write-Host "Collected in $([int]$watch.Elapsed.TotalSeconds) s"
+          $result = Get-Content -LiteralPath $env:SUPPORT_RESULT -Raw | ConvertFrom-Json
+          if ($result.format -ne 'pickchick-support-report-v1' -or $result.state -ne 'done') { throw "Report failed: $($result.code)" }
+          $out = Join-Path $t 'support-out'
+          Expand-Archive -LiteralPath $env:SUPPORT_OUT -DestinationPath $out
+          Get-ChildItem $out -Recurse -File | ForEach-Object { Write-Host ($_.FullName.Substring($out.Length) + ' ' + $_.Length) }
+          $summary = Get-Content -LiteralPath (Join-Path $out 'summary.txt') -Raw
+          foreach ($want in 'PickChick services', 'PickChickPostgres', 'PickChickEdge', 'Edge /health/ready', 'Disks', 'Clock') {
+            if ($summary -notlike "*$want*") { throw "The summary lacks: $want" }
+          }
+          if (-not (Test-Path (Join-Path $out 'windows-events.txt'))) { throw 'No Windows events' }
+          $files = @(Get-ChildItem (Join-Path $out 'files') -Recurse -File)
+          if (-not ($files | Where-Object { $_.Name -eq 'ci-planted.log' })) { throw 'The planted log is missing' }
+          if ($files | Where-Object { $_.FullName -match '\\(private|claim)\\|\.(env|xml|key|pem)$' }) { throw 'A private file was packed' }
+          $all = (Get-ChildItem $out -Recurse -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+          foreach ($secret in @($secrets) + $token) { if ($all.Contains($secret)) { throw 'A secret reached the report' } }
+          if ($all -notlike '*edge ready on 127.0.0.1:3101*') { throw 'Masking ate a plain line' }
+          Write-Host "$($files.Count) files, $($secrets.Count) passwords and a token kept out"
 
   windows-register:
     name: Install from the register, bootstrap on a clean computer
@@ -205,10 +311,16 @@ jobs:
           foreach ($pin in @(
               @('https://nodejs.org/dist/v24.21.0/node-v24.21.0-win-x64.zip', 'node-v24.21.0-win-x64.zip'),
               @('https://get.enterprisedb.com/postgresql/postgresql-18.6-3-windows-x64-binaries.zip', 'postgresql-18.6-3-windows-x64-binaries.zip'),
-              @('https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe', 'WinSW.NET461.exe'))) {
+              @('https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe', 'WinSW.NET461.exe'),
+              @('https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe', 'VC_redist.x64.exe'))) {
             Invoke-WebRequest -UseBasicParsing -Uri $pin[0] -OutFile (Join-Path $staging $pin[1])
           }
           [IO.File]::WriteAllText((Join-Path $staging 'code.txt'), 'K7M2Q9XRTP')
+          # What a stopped earlier attempt leaves (03.12.2026 monoblock): partial files and the database service.
+          $null = New-Item -ItemType Directory -Force -Path 'C:\Program Files\PickChick\Postgres\18.6-3\bin', 'C:\ProgramData\PickChick\EdgeTools\edge-0186902\private'
+          [IO.File]::WriteAllText('C:\Program Files\PickChick\Postgres\18.6-3\bin\partial.txt', 'x')
+          & sc.exe create PickChickPostgres binPath= 'C:\Windows\System32\cmd.exe' start= demand | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'could not make the leftover service' }
           $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           $encodedFile = Join-Path $t 'bootstrap.txt'
           node tests/operations/point-bootstrap-command.mjs $staging ([guid]::NewGuid().ToString()) 'https://point-install.invalid' $sid $encodedFile
@@ -220,6 +332,7 @@ jobs:
           $status | ForEach-Object { Write-Host ($_ | ConvertTo-Json -Compress) }
           $states = @($status | ForEach-Object { $_.state })
           foreach ($want in @('elevated', 'checked', 'core_ready')) { if ($states -notcontains $want) { throw "missing state $want" } }
+          if (-not @($status | Where-Object { $_.state -eq 'step' -and $_.step -eq 'cleared_stopped_install' }).Count) { throw 'the leftovers of the stopped attempt were not cleared' }
           $last = $status[-1]
           if ($exit -ne 1 -or $last.state -ne 'failed' -or $last.code -notmatch '^CLAIM_[A-Z_]+$') { throw 'the bootstrap did not stop at the claim' }
           if (Test-Path (Join-Path $staging 'code.txt')) { throw 'the code stayed in the desk folder' }
@@ -235,6 +348,30 @@ jobs:
           Write-Host ($ready | ConvertTo-Json -Compress -Depth 4)
           if ($ready.dependencies.database -ne 'up') { throw 'edge database is not up' }
           # The bootstrap's expected exit 1 is still in $LASTEXITCODE, which the runner would report.
+          exit 0
+      - name: A second attempt continues where the first stopped, with the same tunnel key
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = $env:RUNNER_TEMP
+          $staging = Join-Path $t 'PickChickPOS\point-kit'
+          $key = 'C:\ProgramData\PickChick\FulfillmentSync\cloud-tunnel_ed25519.pub'
+          if (-not (Test-Path $key)) { throw 'the first attempt made no tunnel key' }
+          $before = (Get-FileHash $key -Algorithm SHA256).Hash
+          $lines = @(Get-Content 'C:\ProgramData\PickChickPointKit\out\status.jsonl').Count
+          # A new code from the back office (the first one was refused); same register command.
+          [IO.File]::WriteAllText((Join-Path $staging 'code.txt'), '4827')
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ([IO.File]::ReadAllText((Join-Path $t 'bootstrap.txt')))
+          $exit = $LASTEXITCODE
+          $status = @(Get-Content 'C:\ProgramData\PickChickPointKit\out\status.jsonl' | Select-Object -Skip $lines | ForEach-Object { $_ | ConvertFrom-Json })
+          $status | ForEach-Object { Write-Host ($_ | ConvertTo-Json -Compress) }
+          $steps = @($status | Where-Object { $_.state -eq 'step' } | ForEach-Object { $_.step })
+          if (@($status | Where-Object { $_.state -eq 'step' -and $_.phase -eq 'install-point-server' }).Count) { throw 'the core was installed again' }
+          foreach ($want in @('resume', 'directories', 'tunnel_key')) { if ($steps -notcontains $want) { throw "missing step $want" } }
+          if ((Get-FileHash $key -Algorithm SHA256).Hash -ne $before) { throw 'the tunnel key was made again' }
+          $last = $status[-1]
+          if ($exit -ne 1 -or $last.state -ne 'failed' -or $last.code -notmatch '^CLAIM_[A-Z_]+$') { throw 'the second attempt did not reach the claim' }
+          if (Test-Path (Join-Path $staging 'code.txt')) { throw 'the code stayed in the desk folder' }
           exit 0
       - name: Phase logs of the register's bootstrap
         if: failure()

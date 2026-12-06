@@ -96,6 +96,18 @@ contextBridge.exposeInMainWorld('pickchickPosPairing', {
 // «Установить основную кассу» (owner 02.12.2026, point-install.mjs): its own channel, only the
 // typed 4-digit code crosses, as text. Main answers {ok:true, point}, {ok:true, started} or
 // {ok:false, code, message}.
+// iiko item 4: {desk_ahead_ms: number|null}, this desk's clock minus the cloud's.
+contextBridge.exposeInMainWorld('pickchickPosClock', {
+  cloudOffset: () => ipcRenderer.invoke('pickchick-pos:clock-v1'),
+});
+
+// iiko item 8: «Собрать отчёт для поддержки». collect() -> {ok, name, bytes} or {ok:false, message};
+// show() opens the folder with the last report.
+contextBridge.exposeInMainWorld('pickchickPosSupport', {
+  collect: () => ipcRenderer.invoke('pickchick-pos:support-v1', 'collect'),
+  show: () => ipcRenderer.invoke('pickchick-pos:support-v1', 'show'),
+});
+
 contextBridge.exposeInMainWorld('pickchickPosInstall', {
   inspect: (code) =>
     ipcRenderer.invoke('pickchick-pos:point-install-v1', {
@@ -107,7 +119,10 @@ contextBridge.exposeInMainWorld('pickchickPosInstall', {
       operation: 'install',
       code: typeof code === 'string' ? code.slice(0, 40) : '',
     }),
-  // Progress of the started install: {ok:true, progress:{phase, text}}.
+  // Progress of the started install: {ok:true, resumable, progress:{phase, text}}.
   status: () =>
     ipcRenderer.invoke('pickchick-pos:point-install-v1', { operation: 'status', code: '' }),
+  // «Продолжить установку» of an install that stopped after its claim; no code crosses.
+  resume: () =>
+    ipcRenderer.invoke('pickchick-pos:point-install-v1', { operation: 'resume', code: '' }),
 });

@@ -70,20 +70,60 @@ if (config.pairing === true) {
   await new Promise(() => {});
 }
 const renderer = new TemplateView(template, root);
+/** This desk's clock minus the cloud's (ms), when the desktop could measure it; else null. */
+let deskClockAhead = null;
+// «Собрать отчёт для поддержки» (iiko item 8): idle -> busy -> done (tap opens the folder) or
+// failed (tap tries again).
+const SUPPORT_IDLE = 'Собрать отчёт для поддержки';
+let support = { state: 'idle', text: SUPPORT_IDLE };
+async function supportTap() {
+  const api = globalThis.pickchickPosSupport;
+  if (!api || support.state === 'busy') return;
+  if (support.state === 'done') {
+    void api.show().catch(() => {});
+    return;
+  }
+  support = {
+    state: 'busy',
+    text: 'Собираем отчёт. Windows попросит разрешение - нажмите «Да». Это до пары минут.',
+  };
+  schedule();
+  let answer;
+  try {
+    answer = await api.collect();
+  } catch {
+    answer = null;
+  }
+  support =
+    answer?.ok === true && typeof answer.name === 'string'
+      ? {
+          state: 'done',
+          text: `Отчёт на рабочем столе: ${answer.name.slice(0, 80)}. Нажмите, чтобы открыть папку.`,
+        }
+      : {
+          state: 'failed',
+          text:
+            (typeof answer?.message === 'string' && answer.message
+              ? answer.message.slice(0, 200)
+              : 'Не удалось собрать отчёт.') + ' Нажмите, чтобы повторить.',
+        };
+  schedule();
+}
 const reference = new ReferenceView(() => schedule());
-const time = (value) =>
-  new Date(value ?? Date.now()).toLocaleTimeString('ru-RU', {
-    timeZone: 'Asia/Almaty',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-const date = (value) =>
-  new Date(value ?? Date.now()).toLocaleDateString('ru-RU', {
-    timeZone: 'Asia/Almaty',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
+// One formatter each: toLocale*String builds a new one on every call, many times per redraw.
+const TIME = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Asia/Almaty',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const DATE = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Asia/Almaty',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const time = (value) => TIME.format(new Date(value ?? Date.now()));
+const date = (value) => DATE.format(new Date(value ?? Date.now()));
 let lastRender = '',
   successTimer = null,
   wizardDrinks = {},
@@ -605,10 +645,12 @@ function draw() {
   // Red: no connection to the cashier server; yellow: no internet, the cashier keeps working.
   // Yellow as well: the stop-list on screen is not being refreshed.
   // Red as well: an operation of this desk's Kaspi terminal that nobody finishes (P0-4).
+  // Yellow as well (iiko item 4): the server's disk or clock, or a large database.
   const connection = connectionLabel({
     ...m,
     stopsStale: model.stopsStale,
     terminalRecovery: model.terminalRecovery,
+    deskClockAheadOfCloudMs: deskClockAhead,
   });
   Object.assign(v, {
     branchLabel: config.branchLabel ?? 'Локальная точка',
@@ -624,6 +666,10 @@ function draw() {
     closePinKeys: pinKeys('closePin', true),
     pinError: signing ? 'Проверяем PIN...' : s.pinErr,
     staffHint: 'Личный PIN выдаёт управляющий. Проверка на локальном сервере.',
+    // iiko item 8: a zip for support on the desktop, from the lock screen (no PIN needed).
+    supportAvailable: typeof globalThis.pickchickPosSupport?.collect === 'function',
+    supportLabel: support.text,
+    supportTap: supportTap,
     connLabel: connection.label,
     connDot: { ok: 'var(--green)', warn: '#F0C240', down: 'var(--red)' }[connection.tone],
     kkmLine: 'Оплата и фискальный чек не подключены',
@@ -1467,7 +1513,7 @@ function dayOrders() {
   const s = reference.state,
     d = daysShown();
   return model.state.orders.filter((o) => {
-    const day = new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' });
+    const day = almatyToday(new Date(o.created_at));
     return (
       (s.dayFilter === 'all' || dayChannel(o).filter === s.dayFilter) &&
       day >= d.from &&
@@ -1637,6 +1683,26 @@ function cashDialog(direction) {
 }
 model.subscribe(schedule);
 schedule();
+// iiko item 4: this desk's clock against the cloud's (desktop only; main asks the cloud at most
+// every 10 minutes). With the server's offset from this desk the header warns past a minute.
+const clockApi = globalThis.pickchickPosClock;
+if (typeof clockApi?.cloudOffset === 'function') {
+  const readClock = async () => {
+    let next = null;
+    try {
+      const answer = await clockApi.cloudOffset();
+      if (Number.isSafeInteger(answer?.desk_ahead_ms)) next = answer.desk_ahead_ms;
+    } catch {
+      next = null;
+    }
+    if (next !== deskClockAhead) {
+      deskClockAhead = next;
+      schedule();
+    }
+  };
+  void readClock();
+  setInterval(readClock, 60000);
+}
 await model.boot();
 if (model.state.actor) {
   await model.refreshStops();

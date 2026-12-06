@@ -3,7 +3,8 @@
 // installer with the installed Node and the owner environment:
 //
 //   node --env-file=<edge-owner.env> point-streams-db.mjs pos <appRoot> <claimDir>
-//     before PickChickPosSync starts: local_order_streams gets the producer of the cloud binding
+//     before PickChickPosSync starts: branch_config gets the point's row (branch.json of the
+//     claim) when the fresh database has none, local_order_streams the producer of the cloud binding
 //     (pos-sync.json), then provisionEdgePosSync keeps it, exactly as the operator setup
 //     (scripts/pos-order-sync-setup.mjs edge) on a server whose producer the cloud already knows.
 //   node --env-file=<edge-owner.env> point-streams-db.mjs fulfillment <appRoot> <claimDir>
@@ -86,6 +87,15 @@ export async function readClaimScope(claimDir, read = readClaimJson) {
   const identity = await read(claimDir, 'device-identity.json');
   const fulfillment = await read(claimDir, 'fulfillment.json');
   const pos = await read(claimDir, 'pos-sync.json');
+  // Claims before 03.12.2026 have no branch.json; bindPosStream then names the point itself.
+  const optional = (name) =>
+    read(claimDir, name).catch((error) => {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    });
+  const branch = await optional('branch.json');
+  // Only a replacement server of a point that already published menus has menu.json.
+  const menu = await optional('menu.json');
   const scope = {
     branchId: identity.branch_id,
     deviceId: identity.device_id,
@@ -99,11 +109,46 @@ export async function readClaimScope(claimDir, read = readClaimJson) {
     scope.posProducerId === scope.fulfillmentProducerId
   )
     throw new Error('Invalid claim scope');
+  if (branch) {
+    if (
+      branch.id !== scope.branchId ||
+      typeof branch.code !== 'string' ||
+      !/^[\w.-]{1,40}$/.test(branch.code) ||
+      typeof branch.name !== 'string' ||
+      branch.name.length < 1 ||
+      branch.name.length > 200
+    )
+      throw new Error('Invalid claim scope');
+    scope.branch = { code: branch.code, name: branch.name };
+  }
+  if (menu) {
+    if (!UUID.test(menu.producer_id ?? '')) throw new Error('Invalid claim scope');
+    scope.menuProducerId = menu.producer_id;
+  }
   return scope;
 }
 
 /** `pos` (module comment). `lib` is @pickchick/pos-order-sync. */
 export async function bindPosStream(pool, scope, lib) {
+  // A fresh point database has no branch yet (03.12.2026 monoblock: local_order_streams
+  // branch_id_fkey): its row comes from the claim, as the old installer's local draft made it.
+  const branch = scope.branch ?? { code: 'point', name: 'PickChick' };
+  await pool.query(
+    "INSERT INTO branch_config(id,code,name,timezone) VALUES($1,$2,$3,'Asia/Almaty') ON CONFLICT DO NOTHING",
+    [scope.branchId, branch.code, branch.name],
+  );
+  const present = (await pool.query('SELECT id FROM branch_config')).rows;
+  if (present.length !== 1 || present[0].id !== scope.branchId) throw new Error('BRANCH_CONFLICT');
+  // A replacement server starts with an empty menu cursor, while the cloud offers the oldest
+  // publication the old server left unacknowledged (03.12.2026: No. 17, refused as CONFLICT
+  // forever). The same fence a restored edge gets (edge023): one forward skip from 0, then
+  // strict order again. Never over a cursor this database already has.
+  if (scope.menuProducerId)
+    await pool.query(
+      `INSERT INTO menu_sync_state(branch_id,producer_id,last_sequence,restore_resync_from)
+       VALUES($1,$2,0,0) ON CONFLICT(branch_id) DO NOTHING`,
+      [scope.branchId, scope.menuProducerId],
+    );
   await pool.query(
     'INSERT INTO local_order_streams(branch_id,producer_id) VALUES($1,$2) ON CONFLICT(branch_id) DO NOTHING',
     [scope.branchId, scope.posProducerId],
@@ -155,11 +200,22 @@ export async function provisionPointFulfillment(pool, scope, { db, fulfillment }
       routing,
     });
     const kds = await fulfillment.provisionKdsStations(client, scope.branchId);
+    // Menu and kitchen are ready: the point takes orders (04.12.2026 monoblock: a fresh server kept
+    // the 001 default «closed», every sale BRANCH_UNAVAILABLE, and the register has no switch).
+    // Only a branch nobody ever switched (version 1); the old installer's local service did the same.
+    const opened = (
+      await client.query(
+        `UPDATE branch_config SET ordering_enabled=true,ordering_version=ordering_version+1
+         WHERE id=$1 AND NOT ordering_enabled AND ordering_version=1 RETURNING id`,
+        [scope.branchId],
+      )
+    ).rows.length;
     return {
       state: 'provisioned',
       created: true,
       routes: routing.routes.length,
       kds_stations: kds.stations.length,
+      ordering: opened ? 'opened' : 'kept',
     };
   });
 }

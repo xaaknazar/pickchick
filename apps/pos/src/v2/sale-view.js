@@ -53,6 +53,11 @@ export function paymentTiles(config) {
   return methods;
 }
 const CHANNEL_LABELS = { hall: 'ЗАЛ', yandex_eda: 'ЯНДЕКС ЕДА', glovo: 'GLOVO' };
+/** Hall payment screen tiles that turn the order into an aggregator one (iiko: payment types). */
+const CHANNEL_TILES = [
+  ['yandex_eda', 'ЯНДЕКС ЕДА', 'Я', 'var(--ya)'],
+  ['glovo', 'GLOVO', 'G', '#C79A00'],
+];
 /** "в Яндекс Еде", "в Glovo"; "Яндекс Еды", "Glovo". */
 const IN_CHANNEL = { yandex_eda: 'в Яндекс Еде', glovo: 'в Glovo' };
 const OF_CHANNEL = { yandex_eda: 'Яндекс Еды', glovo: 'Glovo' };
@@ -227,6 +232,19 @@ export class SaleView {
     this.setState({
       screen: 'pay',
       method: isAggregator(this.draft.channel) ? 'aggregator' : null,
+    });
+  }
+  /**
+   * Яндекс Еда or Glovo tile on the hall payment screen: the order becomes the aggregator's
+   * (its prices, takeaway), the number from the tablet is asked, then the new total is repeated.
+   */
+  toAggregator(channel) {
+    this.model.setChannel(channel);
+    if (this.draft.channel !== channel) return;
+    this.setState({
+      screen: null,
+      method: null,
+      entry: { purpose: 'ref', value: '', thenPay: true },
     });
   }
   pick(method) {
@@ -419,7 +437,7 @@ export class SaleView {
     this.setState({ entry: { purpose, value: value ?? '', onSave } });
   }
   async saveEntry() {
-    const { purpose, value, onSave } = this.state.entry;
+    const { purpose, value, onSave, thenPay } = this.state.entry;
     const text = value.trim();
     if (onSave) {
       const spec = ENTRIES[purpose];
@@ -448,6 +466,7 @@ export class SaleView {
       receipt: 'receipt',
     }[purpose];
     this.setState({ entry: null, ...(field ? { [field]: text } : {}) });
+    if (purpose === 'ref' && thenPay) await this.startPayment();
   }
   async approvalDigit(digit) {
     const pin = (this.state.approvalPin + digit).slice(0, this.pinLength);
@@ -527,7 +546,9 @@ export class SaleView {
     const ready = !empty && d.serviceModeChosen && (!aggregator || this.refValid());
     const total = legacy.totalLabel;
     return {
-      saleChannelBar: channels.length > 1,
+      // Owner 04.12.2026 «как в iiko»: the order screen shows no channel tabs; Яндекс Еда and
+      // Glovo are payment tiles. The tabs come back only on an aggregator order, to return to hall.
+      saleChannelBar: channels.length > 1 && aggregator,
       saleChannels: channels.map((code) => {
         const on = d.channel === code;
         return {
@@ -647,9 +668,21 @@ export class SaleView {
             d.channel === 'glovo' ? '#C79A00' : 'var(--ya)',
           ],
         ].filter(() => methodEnabled(config, aggregatorMethod(d.channel)))
-      : paymentTiles(config).filter(([code]) =>
-          code === 'mixed' ? mixableMethods(config).length >= 2 : methodEnabled(config, code),
-        );
+      : [
+          ...paymentTiles(config).filter(([code]) =>
+            code === 'mixed' ? mixableMethods(config).length >= 2 : methodEnabled(config, code),
+          ),
+          ...CHANNEL_TILES.filter(([channel]) => saleChannelEnabled(config, channel)).map(
+            ([channel, label, icon, color]) => [
+              'channel:' + channel,
+              config?.register_settings
+                ? paymentName(config, aggregatorMethod(channel)).toLocaleUpperCase('ru-RU')
+                : label,
+              icon,
+              color,
+            ],
+          ),
+        ];
     const payment = this.payment();
     const values = {
       saleTiles: tiles.map(([code, label, icon, color]) => {
@@ -664,7 +697,9 @@ export class SaleView {
           bg: on ? 'rgba(0,71,187,.08)' : '#fff',
           border: on ? 'var(--blue)' : 'transparent',
           fg: on ? 'var(--blue)' : 'var(--n900)',
-          pick: g(() => this.pick(code)),
+          pick: g(() =>
+            code.startsWith('channel:') ? this.toAggregator(code.slice(8)) : this.pick(code),
+          ),
         };
       }),
       salePanelNone: !s.method,

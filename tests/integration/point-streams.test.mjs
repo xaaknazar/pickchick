@@ -64,6 +64,45 @@ test('the register sales stream keeps the producer the cloud bound', () =>
     );
   }));
 
+test('a replacement server applies the oldest menu the old server left unacknowledged', () =>
+  withSyncDatabases(async (c) => {
+    // The old server applied and acknowledged release 1; the cloud now offers release 2 only.
+    const first = await publishMenu(c.cloud.pool, c.menu(1));
+    await c.cloud.pool.query(
+      "UPDATE outbox_events SET acknowledged_at=now() WHERE event_id=$1 AND event_type='menu.published'",
+      [first.event_id],
+    );
+    const second = await publishMenu(c.cloud.pool, c.menu(2));
+    const isConflict = (error) => error.code === 'CONFLICT';
+    // Without the claim's menu.json the fresh database waits for No. 1 forever.
+    await assert.rejects(applyMenu(c.edge.pool, c.branch, second), isConflict);
+    const scope = { ...scopeOf(c), menuProducerId: second.producer_id };
+    await bindPosStream(c.edge.pool, scope, posSync);
+    await bindPosStream(c.edge.pool, scope, posSync);
+    assert.deepEqual(
+      (
+        await c.edge.pool.query(
+          'SELECT producer_id,last_sequence::int AS s,restore_resync_from::int AS r FROM menu_sync_state',
+        )
+      ).rows,
+      [{ producer_id: second.producer_id, s: 0, r: 0 }],
+    );
+    await applyMenu(c.edge.pool, c.branch, second);
+    assert.equal(
+      (await c.edge.pool.query('SELECT release_id FROM active_menu')).rows[0].release_id,
+      second.aggregate_id,
+    );
+    // Strict order again, and a second bind never moves the cursor back.
+    await bindPosStream(c.edge.pool, scope, posSync);
+    await publishMenu(c.cloud.pool, c.menu(3));
+    const fourth = await publishMenu(c.cloud.pool, c.menu(4));
+    await assert.rejects(applyMenu(c.edge.pool, c.branch, fourth), isConflict);
+    assert.equal(
+      (await c.edge.pool.query('SELECT last_sequence::int AS s FROM menu_sync_state')).rows[0].s,
+      2,
+    );
+  }));
+
 test('kitchen: waits for the first menu, then stations, routing and KDS; menu sync extends it', () =>
   withSyncDatabases(async (c) => {
     const scope = scopeOf(c);
@@ -81,6 +120,17 @@ test('kitchen: waits for the first menu, then stations, routing and KDS; menu sy
     assert.equal(done.created, true);
     assert.equal(done.kds_stations, 6);
     assert.ok(done.routes >= first.items.length);
+    // The fresh point takes orders once its kitchen exists (no register switch is needed).
+    assert.equal(done.ordering, 'opened');
+    assert.deepEqual(
+      (
+        await c.edge.pool.query(
+          'SELECT ordering_enabled,ordering_version FROM branch_config WHERE id=$1',
+          [c.branch],
+        )
+      ).rows[0],
+      { ordering_enabled: true, ordering_version: 2 },
+    );
     const config = (
       await c.edge.pool.query(
         'SELECT organization_id,device_id,cloud_producer_id,active_routing_version FROM fulfillment_config WHERE branch_id=$1',
@@ -197,6 +247,60 @@ test('first routing needs the published kitchen field; the claim scope is checke
   };
   const read = async (_dir, name) => files[name];
   assert.equal((await readClaimScope('/claim', read)).branchId, branch);
+  assert.equal((await readClaimScope('/claim', read)).branch, undefined);
+  files['branch.json'] = { id: branch, code: 'ABAY', name: 'ТЦ Abay Plaza' };
+  assert.deepEqual((await readClaimScope('/claim', read)).branch, {
+    code: 'ABAY',
+    name: 'ТЦ Abay Plaza',
+  });
+  files['branch.json'] = { id: randomUUID(), code: 'ABAY', name: 'x' };
+  await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
+  delete files['branch.json'];
+  const menuProducer = randomUUID();
+  files['menu.json'] = { producer_id: menuProducer };
+  assert.equal((await readClaimScope('/claim', read)).menuProducerId, menuProducer);
+  files['menu.json'] = { producer_id: 'x' };
+  await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
+  delete files['menu.json'];
+  assert.equal((await readClaimScope('/claim', read)).menuProducerId, undefined);
   files['pos-sync.json'] = { ...files['fulfillment.json'] };
   await assert.rejects(readClaimScope('/claim', read), /Invalid claim scope/);
+});
+
+test('a fresh point database gets its branch row from the claim before the sales stream', async () => {
+  const branch = randomUUID();
+  const rows = [];
+  const pool = {
+    async query(sql, params) {
+      if (sql.startsWith('INSERT INTO branch_config')) {
+        if (!rows.length) rows.push({ id: params[0], code: params[1], name: params[2] });
+        return { rows: [] };
+      }
+      if (sql === 'SELECT id FROM branch_config') return { rows: rows.map(({ id }) => ({ id })) };
+      if (sql.startsWith('INSERT INTO local_order_streams')) {
+        assert.equal(rows[0]?.id, params[0], 'the branch exists before its stream');
+        return { rows: [] };
+      }
+      throw new Error('unexpected ' + sql);
+    },
+  };
+  const scope = {
+    branchId: branch,
+    deviceId: randomUUID(),
+    organizationId: randomUUID(),
+    fulfillmentProducerId: randomUUID(),
+    posProducerId: randomUUID(),
+    branch: { code: 'ABAY', name: 'ТЦ Abay Plaza' },
+  };
+  const lib = { provisionEdgePosSync: async () => ({ producerId: scope.posProducerId }) };
+  assert.deepEqual(await bindPosStream(pool, scope, lib), {
+    state: 'bound',
+    producer_id: scope.posProducerId,
+  });
+  assert.deepEqual(rows, [{ id: branch, code: 'ABAY', name: 'ТЦ Abay Plaza' }]);
+  // Another point's database is refused, nothing is bound to it.
+  await assert.rejects(
+    bindPosStream(pool, { ...scope, branchId: randomUUID() }, lib),
+    /BRANCH_CONFLICT/,
+  );
 });

@@ -54,6 +54,7 @@ for (const path of [
     'lan-pairing.mjs',
     'point-install.mjs',
     'point-kit.mjs',
+    'support-report.mjs',
     'package.json',
     'package-lock.json',
     'electron-builder.yml',

@@ -338,7 +338,8 @@ test('discovery runs a bounded number of probes at once, about a second each, ne
     const most = Math.max(...at.map((t) => at.filter((u) => u >= t && u < t + 100).length));
     assert.ok(most <= 8, `at most 8 probes at once, saw ${most}`);
     assert.ok(took >= 5 * 150 - 50 && took < 5000, `five rounds of 150 ms, took ${took}`);
-    assert.deepEqual(dialed.slice(0, 4), ['10.40.0.20', '10.40.0.22', '10.40.0.19', '10.40.0.23']);
+    // This computer's own gateway first (a desk on the point server), then the subnet.
+    assert.deepEqual(dialed.slice(0, 4), ['127.0.0.1', '10.40.0.20', '10.40.0.22', '10.40.0.19']);
   } finally {
     for (const socket of held) socket.destroy();
     await stop(silent);
@@ -444,7 +445,7 @@ test('«Подключить»: the real gateway is found, an impostor nearby is
     const terminalId = linked.config.terminalId;
     assert.equal(linked.name, 'Касса 2');
     assert.equal(point.edge.pending.size, 0, 'the code is spent');
-    assert.equal(dialed[0], '10.40.0.20', 'nearest first');
+    assert.deepEqual(dialed.slice(0, 2), ['127.0.0.1', '10.40.0.20'], 'own computer, then nearest');
 
     // The impostor saw a proof request and nothing else; never the code, never the key hash.
     assert.deepEqual(
@@ -650,6 +651,37 @@ test('the desk on the point server itself pairs over 127.0.0.1 and keeps that ad
     const answer = await handler(new Request(new URL('/edge/v1/session', APP_URL)));
     assert.equal(answer.status, 200);
     assert.equal(point.edge.received.at(-1).path, '/edge/v1/session');
+  } finally {
+    await point.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test('«Добавить кассу» on the point server itself finds its own gateway over 127.0.0.1', async () => {
+  // 03.12.2026 monoblock: the installer's desk code ran out; a back-office code typed on the
+  // server found nothing, because the subnet scan skips this computer's own addresses.
+  const point = await pointServer();
+  point.net.server = '127.0.0.1';
+  point.net.client = '127.0.0.1';
+  const profile = await profileDir();
+  const configPath = join(profile, 'config.json');
+  try {
+    const closed = await closedPort();
+    const dialed = [];
+    const linked = await linkDesk({
+      profile,
+      configPath,
+      code: CODE,
+      validate: validateConfig,
+      interfaces: desk(SERVER),
+      dial: lanDial(new Map([['127.0.0.1', point.port]]), closed, dialed),
+      limit: 40,
+    });
+    assert.equal(dialed[0], '127.0.0.1');
+    assert.ok(!dialed.includes(SERVER), 'never its own LAN address');
+    assert.equal(point.edge.pending.size, 0, 'the code is spent');
+    assert.equal(JSON.parse(await readFile(configPath, 'utf8')).edgeHost, '127.0.0.1');
+    assert.equal(linked.config.edgeHost, '127.0.0.1');
   } finally {
     await point.close();
     await rm(profile, { recursive: true, force: true });

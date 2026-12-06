@@ -219,7 +219,7 @@ async function readState(client, branchId, lock = false) {
          f.last_fetched_at,f.client_version FROM local_terminals t
        LEFT JOIN pos_config_fetches f ON f.terminal_id=t.id AND f.branch_id=t.branch_id
        WHERE t.branch_id=$1 AND t.active AND NOT t.device_access_managed
-         ${managed ? 'AND NOT EXISTS(SELECT 1 FROM terminal_access_registry r WHERE r.terminal_id=t.id)' : ''}
+         ${managed ? "AND NOT EXISTS(SELECT 1 FROM terminal_access_registry r WHERE r.terminal_id=t.id AND r.mode<>'pos')" : ''}
          AND (EXISTS(SELECT 1 FROM local_cash_shifts c WHERE c.terminal_id=t.id AND c.branch_id=t.branch_id
                 AND (c.state='open' OR c.opened_at>clock_timestamp()-make_interval(days=>$2)))
            OR EXISTS(SELECT 1 FROM staff_sessions s JOIN local_staff p ON p.id=s.staff_id AND p.branch_id=s.branch_id
@@ -441,7 +441,7 @@ export async function setDeskNumber(pool, branchId, { terminal_id, desk_number, 
     const terminal = (
       await client.query(
         `SELECT t.id::text AS id,t.active,t.device_access_managed,t.desk_number,
-           EXISTS(SELECT 1 FROM terminal_access_registry r WHERE r.terminal_id=t.id) AS registered
+           EXISTS(SELECT 1 FROM terminal_access_registry r WHERE r.terminal_id=t.id AND r.mode<>'pos') AS registered
          FROM local_terminals t WHERE t.id=$1 AND t.branch_id=$2 FOR UPDATE OF t`,
         [terminal_id, branchId],
       )
