@@ -2951,6 +2951,10 @@
         {
           "label": "Настройки точки и тексты чека (облако 102, точка 038, код готов)",
           "path": "docs/operations/backoffice-admin.md"
+        },
+        {
+          "label": "Права функций в роли, поиск в журнале, перенос входа в базу (код готов)",
+          "path": "docs/operations/backoffice-admin.md"
         }
       ],
       "acceptance": [
