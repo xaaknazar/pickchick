@@ -28,8 +28,9 @@ function Get-WebkassaBytesHash([byte[]]$Bytes) {
  $h=[Security.Cryptography.SHA256]::Create();try{return [BitConverter]::ToString($h.ComputeHash($Bytes)).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()}
 }
 function Assert-WebkassaAccount([byte[]]$Bytes) {
- # Same rules as readWebkassaAccount (packages/webkassa): only Webkassa hosts, a SWK cashbox and
- # five present string fields. Errors never quote a value.
+ # Same rules as readWebkassaAccount (packages/webkassa): only Webkassa hosts, a SWK cashbox,
+ # five present string fields and optionally the separate SWK cashbox of the app and kiosk
+ # receipts (kioskCashboxUniqueNumber, owner 27.11). Errors never quote a value.
  if($Bytes.Length -lt 2 -or $Bytes.Length -gt 4096){throw 'Account file size is wrong.'}
  $text=[Text.UTF8Encoding]::new($false,$true).GetString($Bytes).TrimStart([char]0xFEFF)
  try{$a=$text|ConvertFrom-Json}catch{throw 'Account file is not JSON.'}
@@ -38,10 +39,16 @@ function Assert-WebkassaAccount([byte[]]$Bytes) {
  foreach($key in @('baseUrl','apiKey','login','password','cashboxUniqueNumber')){
   if($names -cnotcontains $key -or $a.$key -isnot [string] -or $a.$key.Length -lt 1 -or $a.$key.Length -gt 500 -or $a.$key -match '[\x00-\x1f]'){throw ('Account field missing or invalid: '+$key)}
  }
- foreach($name in $names){if(@('baseUrl','apiKey','login','password','cashboxUniqueNumber') -cnotcontains $name){throw 'Unknown account field.'}}
+ foreach($name in $names){if(@('baseUrl','apiKey','login','password','cashboxUniqueNumber','kioskCashboxUniqueNumber') -cnotcontains $name){throw 'Unknown account field.'}}
  if($a.baseUrl -cnotmatch '^https://(devkkm|kkm)\.webkassa\.kz/?$'){throw 'Account baseUrl must be a Webkassa host.'}
  if($a.cashboxUniqueNumber -cnotmatch '^SWK\d{8}$'){throw 'Account cashbox must be SWK and 8 digits.'}
- return [ordered]@{host=([Uri]$a.baseUrl).Host;cashbox=$a.cashboxUniqueNumber}
+ $summary=[ordered]@{host=([Uri]$a.baseUrl).Host;cashbox=$a.cashboxUniqueNumber}
+ if($names -ccontains 'kioskCashboxUniqueNumber'){
+  if($a.kioskCashboxUniqueNumber -isnot [string] -or $a.kioskCashboxUniqueNumber -cnotmatch '^SWK\d{8}$'){throw 'Account kiosk cashbox must be SWK and 8 digits.'}
+  if($a.kioskCashboxUniqueNumber -ceq $a.cashboxUniqueNumber){throw 'Account kiosk cashbox must differ from the point cashbox.'}
+  $summary['kiosk_cashbox']=$a.kioskCashboxUniqueNumber
+ }
+ return $summary
 }
 function Wait-WebkassaEdgeReady([int]$Seconds=120) {
  $until=[DateTime]::UtcNow.AddSeconds($Seconds)

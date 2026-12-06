@@ -25,6 +25,13 @@ $bad=(Copy-Account);$bad.baseUrl='https://evil.example/';Rejects {Assert-Webkass
 $bad=(Copy-Account);$bad.baseUrl='http://devkkm.webkassa.kz';Rejects {Assert-WebkassaAccount (Bytes $bad)} 'Plain http'
 $bad=(Copy-Account);$bad.cashboxUniqueNumber='ABC1';Rejects {Assert-WebkassaAccount (Bytes $bad)} 'Cashbox shape'
 $bad=(Copy-Account);$bad.extra='x';Rejects {Assert-WebkassaAccount (Bytes $bad)} 'Unknown field'
+$kiosk=(Copy-Account);$kiosk.kioskCashboxUniqueNumber='SWK00000002';$r=Assert-WebkassaAccount (Bytes $kiosk)
+Check ($r.cashbox -ceq 'SWK00000001' -and $r.kiosk_cashbox -ceq 'SWK00000002') 'Optional kiosk cashbox accepted and summarised'
+Check (-not (($r|ConvertTo-Json) -match 'synthetic-secret')) 'Kiosk summary carries no secret'
+Check (-not (Assert-WebkassaAccount (Bytes $good)).Contains('kiosk_cashbox')) 'No kiosk cashbox without the field'
+$bad=(Copy-Account);$bad.kioskCashboxUniqueNumber='SWK00000001';Rejects {Assert-WebkassaAccount (Bytes $bad)} 'Kiosk cashbox equal to the point cashbox'
+$bad=(Copy-Account);$bad.kioskCashboxUniqueNumber='KIOSK1';Rejects {Assert-WebkassaAccount (Bytes $bad)} 'Kiosk cashbox shape'
+$bad=(Copy-Account);$bad.kioskCashboxUniqueNumber=7;Rejects {Assert-WebkassaAccount (Bytes $bad)} 'Kiosk cashbox number type'
 $bad=(Copy-Account);$bad.password="synthetic-secret`n";Rejects {Assert-WebkassaAccount (Bytes $bad)} 'Control character'
 Rejects {Assert-WebkassaAccount ([Text.Encoding]::UTF8.GetBytes('[1,2]'))} 'Array'
 Rejects {Assert-WebkassaAccount ([Text.Encoding]::UTF8.GetBytes('synthetic-secret'))} 'Not JSON'
