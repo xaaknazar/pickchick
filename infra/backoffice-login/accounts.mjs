@@ -251,16 +251,19 @@ export async function main(argv, { pool: given } = {}) {
     let moved;
     try {
       const pool = given ?? (await ownerPool());
-      const client = await pool.connect();
       try {
-        await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
-        moved = await moveAccountToDatabase(client, entry);
-        await client.query('COMMIT');
-      } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
-        throw e;
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+          moved = await moveAccountToDatabase(client, entry);
+          await client.query('COMMIT');
+        } catch (e) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw e;
+        } finally {
+          client.release();
+        }
       } finally {
-        client.release();
         if (!given) await pool.end();
       }
     } catch (e) {
