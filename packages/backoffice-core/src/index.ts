@@ -82,6 +82,7 @@ import {
   menuDishesWritable,
   readMenuDishes,
 } from './menu-dishes.js';
+import { isWoltPricesQuery, readWoltPrices } from './wolt-prices.js';
 import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from './stock-v2.js';
 import { readSalesReport } from './sales-report.js';
 import { readKitchenSpeed } from './kitchen-speed.js';
@@ -203,6 +204,7 @@ export * from './event-journal.js';
 export * from './costing.js';
 export * from './nomenclature.js';
 export * from './menu-dishes.js';
+export * from './wolt-prices.js';
 export * from './realization.js';
 export * from './store-documents.js';
 export * from './store-sales-acts.js';
@@ -951,6 +953,8 @@ export class Backoffice {
           (await menuDishesReady(db))
             ? {
                 menu_dishes: true,
+                // «Цены Wolt из iiko» (06.12): GET .../ops/nomenclature?menu=wolt_prices.
+                menu_wolt_prices: true,
                 ...(nomenclatureEdit && (await menuDishesWritable(db))
                   ? { menu_dishes_edit: true }
                   : {}),
@@ -1037,6 +1041,12 @@ export class Backoffice {
         requirePermission(actor.effective, 'finance.read', true);
         // «Единое меню» (02.12, cloud 086): `{menu: 'dishes'}`, the menu against the dishes. It
         // rides this view because the public gateway lists the views (no gateway release).
+        // «Цены Wolt из iiko» (06.12): `{menu: 'wolt_prices'}`, read only (wolt-prices.ts); the
+        // cabinet writes the confirmed prices into the catalog draft by the editor's own save.
+        if (isWoltPricesQuery(input)) {
+          if (!(await nomenclatureReady(db))) throw new ErrorCode('NOT_READY');
+          return readWoltPrices(db, branch, input, new Date());
+        }
         if (isMenuQuery(input)) {
           if (!(await nomenclatureReady(db))) throw new ErrorCode('NOT_READY');
           return readMenuDishes(db, branch, input, new Date());

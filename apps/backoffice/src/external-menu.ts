@@ -87,10 +87,19 @@ export type ExternalMenuContext = {
   disabled: boolean;
   /** Stage changed products into the draft; throws with a message the view shows. */
   apply: (products: Product[]) => void;
+  /**
+   * «Цены Wolt из iiko» (owner 06.12.2026, wolt-prices.ts): opens the comparison with the Wolt
+   * dishes «В …» of the nomenclature; absent without the server capability and the rights.
+   */
+  woltFromIiko?: (() => void) | undefined;
 };
 
 /** View state kept between renders (every draft change re-renders the page). */
-const view = { query: '', filter: 'all' as ExternalFilter, focus: '', error: '' };
+const view = { query: '', filter: 'all' as ExternalFilter, focus: '', error: '', notice: '' };
+/** A one-time message above the table (the Wolt prices from iiko went into the draft). */
+export function setExternalNotice(text: string) {
+  view.notice = text;
+}
 
 export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContext) {
   const products = ctx.payload.products;
@@ -132,6 +141,13 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
   }
   stats.dataset.testid = 'external-menu-summary';
   intro.append(stats);
+  if (view.notice) {
+    const n = el('p', 'notice', view.notice);
+    n.setAttribute('role', 'status');
+    n.dataset.testid = 'external-menu-notice';
+    intro.append(n);
+    view.notice = '';
+  }
   if (view.error) {
     const e = el('p', 'notice error', view.error);
     e.setAttribute('role', 'alert');
@@ -185,6 +201,16 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
   );
   copyButton.disabled = ctx.disabled || !copyable.length;
   filters.append(copyButton);
+  if (ctx.woltFromIiko) {
+    const wolt = button(
+      'Цены Wolt из iiko',
+      () => ctx.woltFromIiko?.(),
+      'button small external-copy',
+      'external-wolt-iiko',
+    );
+    wolt.disabled = ctx.disabled;
+    filters.append(wolt);
+  }
   panel.append(filters);
   const wrap = el('div', 'table-scroll'),
     table = el('table'),
