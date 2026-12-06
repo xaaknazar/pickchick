@@ -6,7 +6,7 @@
  * page is inventory.ts. Used only while GET branches/:id reports capabilities.stock_reports;
  * without it the cabinet asks for none of this and the stock page is the bo-ui one.
  */
-import { almatyDateTime } from './ui-fixes.js';
+import { almatyDateTime, tenge } from './ui-fixes.js';
 import { csvTenge, csvTextCell } from './sales-report-model.js';
 import { csvQuantity, displayQuantity } from './inventory-model.js';
 import { stallText, type ConsumptionBacklog } from './autoconsume-model.js';
@@ -484,5 +484,137 @@ export function reorderRequest(
       ),
     },
     mixed: kinds.size > 1,
+  };
+}
+
+export type StockPrintSheet = {
+  title: string;
+  meta: string[];
+  headers: string[];
+  rows: string[][];
+  footer: string[];
+  signatures: string[];
+};
+
+/** A4 print sheet for «Остатки» (filtered rows, book value and value at last purchase price). */
+export function balancesPrintModel(
+  rows: readonly BalanceRow[],
+  asOf: string,
+  consumption?: StockConsumption | null,
+): StockPrintSheet {
+  let book = 0n;
+  let lastPrice = 0n;
+  let hasLastPrice = false;
+  const body = rows.map((r, idx) => {
+    book += BigInt(r.value_minor);
+    if (r.value_last_price_minor !== null) {
+      lastPrice += BigInt(r.value_last_price_minor);
+      hasLastPrice = true;
+    }
+    return [
+      String(idx + 1),
+      r.name,
+      displayQuantity(r.quantity, r.unit),
+      displayQuantity(r.minimum, r.unit),
+      balanceState(r),
+      tenge(r.value_minor),
+      r.value_last_price_minor === null ? 'нет закупки' : tenge(r.value_last_price_minor),
+    ];
+  });
+  const meta = [`На ${almatyDateTime(asOf)}`, `Позиций в ведомости: ${rows.length}.`];
+  const banner = consumption ? salesBanner(consumption, asOf) : null;
+  if (banner) meta.push(banner);
+  return {
+    title: 'Ведомость остатков склада',
+    meta,
+    headers: ['№', 'Ингредиент', 'Остаток', 'Минимум', 'Состояние', 'Сумма', 'По последней цене'],
+    rows: body,
+    footer: [
+      '',
+      'Итого',
+      '',
+      '',
+      '',
+      tenge(book.toString()),
+      hasLastPrice ? tenge(lastPrice.toString()) : '-',
+    ],
+    signatures: [
+      'Кладовщик: ____________________   Подпись: __________',
+      'Управляющий: ____________________   Подпись: __________',
+    ],
+  };
+}
+
+/** A4 print sheet for «Движение по позициям» (opening, in, out, closing). */
+export function turnoverPrintModel(
+  turnover: Turnover,
+  window: { start_date: string; end_date: string },
+  consumption?: StockConsumption | null,
+  asOf?: string,
+): StockPrintSheet {
+  const span = `${dmy(window.start_date)} - ${dmy(window.end_date)}`;
+  const meta = [`Период: ${span}`, `Позиций: ${turnover.rows.length}.`];
+  const banner = consumption && asOf ? salesBanner(consumption, asOf) : null;
+  if (banner) meta.push(banner);
+  if (turnover.mismatches.length)
+    meta.push(`Внимание: обнаружены расхождения в строках (${turnover.mismatches.length}).`);
+  const rows = turnover.rows.map((r, idx) => [
+    String(idx + 1),
+    r.name,
+    displayQuantity(r.opening.quantity, r.unit),
+    displayQuantity(r.in.quantity, r.unit),
+    displayQuantity(r.out.quantity, r.unit),
+    displayQuantity(r.closing.quantity, r.unit),
+    tenge(r.closing.value_minor),
+  ]);
+  return {
+    title: `Движение по позициям за ${span}`,
+    meta,
+    headers: ['№', 'Ингредиент', 'На начало', 'Пришло', 'Ушло', 'На конец', 'Сумма на конец'],
+    rows,
+    footer: [
+      '',
+      'Итого',
+      tenge(turnover.totals.opening.value_minor),
+      tenge(turnover.totals.in.value_minor),
+      tenge(turnover.totals.out.value_minor),
+      '',
+      tenge(turnover.totals.closing.value_minor),
+    ],
+    signatures: [
+      'Бухгалтер: ____________________   Подпись: __________',
+      'Управляющий: ____________________   Подпись: __________',
+    ],
+  };
+}
+
+/** A4 print sheet for «К заказу» (suggested order quantities and estimated cost). */
+export function reorderPrintModel(view: StockReorderView): StockPrintSheet {
+  const meta = [
+    `Расчёт на ${almatyDateTime(view.as_of)}`,
+    `Ниже цели: ${view.totals.below}, рядом с минимумом: ${view.totals.near}, позиций: ${view.rows.length}.`,
+  ];
+  const banner = salesBanner(view.consumption, view.as_of);
+  if (banner) meta.push(banner);
+  const rows = view.rows.map((r, idx) => [
+    String(idx + 1),
+    r.name + (r.meat ? ' (мясо)' : ''),
+    r.supply_kind ? (SUPPLY_KIND_LABELS[r.supply_kind] ?? r.supply_kind) : '-',
+    displayQuantity(r.balance, r.unit),
+    targetText(r, view.rule.meat_days),
+    daysLeftText(r.days_left),
+    displayQuantity(r.hint, r.unit),
+    r.hint_value_minor === null ? 'нет цены' : tenge(r.hint_value_minor),
+  ]);
+  return {
+    title: `Ведомость к заказу на ${dmy(view.today)}`,
+    meta,
+    headers: ['№', 'Ингредиент', 'Откуда', 'Остаток', 'Цель', 'Хватит на', 'Заказать', 'Сумма'],
+    rows,
+    footer: ['', 'Итого к заказу', '', '', '', '', '', tenge(view.totals.hint_value_minor)],
+    signatures: [
+      'Начальник смены: ____________________   Подпись: __________',
+      'Управляющий: ____________________   Подпись: __________',
+    ],
   };
 }

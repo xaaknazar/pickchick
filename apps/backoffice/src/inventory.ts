@@ -43,10 +43,12 @@ import {
   balanceRows,
   balanceState,
   balancesCsv,
+  balancesPrintModel,
   daysLeftText,
   defaultSelection,
   perDayText,
   reorderCsv,
+  reorderPrintModel,
   reorderRequest,
   reorderRuleText,
   rowReconciles,
@@ -55,9 +57,11 @@ import {
   targetText,
   turnoverCsv,
   turnoverOf,
+  turnoverPrintModel,
   type BalanceFilter,
   type StockBalancesView,
   type StockConsumption,
+  type StockPrintSheet,
   type StockReorderView,
 } from './stock-reports-model.js';
 import type { RequestForm } from './supply-model.js';
@@ -1304,7 +1308,11 @@ export class InventoryView {
           ),
         );
       const moved = view === 'movement' ? turnoverOf(r) : null;
-      if (moved)
+      if (moved) {
+        const onTurnoverPrint = () => {
+          const sheet = turnoverPrintModel(moved.turnover, r, moved.consumption, r.as_of);
+          printStockSheet(sheet, 'stock-turnover-sheet');
+        };
         files.append(
           button(
             'CSV движения по позициям',
@@ -1312,7 +1320,9 @@ export class InventoryView {
             'button',
             'inventory-turnover-csv',
           ),
+          button('Печать движения', onTurnoverPrint, 'button subtle', 'inventory-turnover-print'),
         );
+      }
       files.append(
         button(
           'CSV строк документов',
@@ -1642,7 +1652,13 @@ export class InventoryView {
         'inventory-filter',
       ),
     );
-    const actions = el('div', 'op-actions');
+    const actions = el('div', 'op-actions stock-reorder-tools');
+    const onBalancesPrint = () => {
+      const v = this.serverBalances;
+      if (!v) return;
+      const rows = balanceRows(v, this.query, this.filter as BalanceFilter);
+      printStockSheet(balancesPrintModel(rows, v.as_of, v.consumption), 'stock-balances-sheet');
+    };
     actions.append(
       button(
         'Скачать CSV',
@@ -1657,6 +1673,7 @@ export class InventoryView {
         'button',
         'stock-balances-csv',
       ),
+      button('Печать', onBalancesPrint, 'button subtle', 'stock-balances-print'),
       button(
         'Обновить',
         () => {
@@ -1746,6 +1763,9 @@ export class InventoryView {
         rights.id = 'stock-reorder-request-why';
         tools.append(b);
       }
+      const onReorderPrint = () => printStockSheet(reorderPrintModel(v), 'stock-reorder-sheet');
+      const reorderPrint = button('Печать', onReorderPrint, 'button subtle', 'stock-reorder-print');
+      reorderPrint.disabled = v.rows.length === 0;
       tools.append(
         button(
           'Скачать CSV',
@@ -1753,6 +1773,7 @@ export class InventoryView {
           'button',
           'stock-reorder-csv',
         ),
+        reorderPrint,
         button(
           'Обновить',
           () => {
@@ -2103,5 +2124,30 @@ function printCosting(rows: CostingRow[], asOf: string) {
     t.append(row);
   }
   root.append(t, el('p', '', 'Проверил: ____________________   Подпись: __________'));
+  printRoot(root);
+}
+/** A4 print sheet for «Остатки», «Движение по позициям» and «К заказу». */
+function printStockSheet(sheet: StockPrintSheet, testId: string) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = testId;
+  root.append(el('h1', '', sheet.title));
+  for (const line of sheet.meta) root.append(el('p', '', line));
+  const t = el('table', 'costing-sheet');
+  const head = el('tr');
+  for (const h of sheet.headers) head.append(el('th', '', h));
+  t.append(head);
+  for (const r of sheet.rows) {
+    const tr = el('tr');
+    for (const cell of r) tr.append(el('td', '', cell));
+    t.append(tr);
+  }
+  if (sheet.footer.length) {
+    const foot = el('tr');
+    for (const cell of sheet.footer) foot.append(el('th', '', cell));
+    t.append(foot);
+  }
+  root.append(t);
+  for (const sig of sheet.signatures) root.append(el('p', '', sig));
   printRoot(root);
 }
