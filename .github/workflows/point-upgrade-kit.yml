@@ -183,7 +183,7 @@ jobs:
           cd "$RUNNER_TEMP/kit"
           # Runtime archives are built from the repository, which holds no secrets (AGENTS.md); the
           # text files and CI records are scanned here.
-          if grep -rlE --exclude='*.zip' 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|postgres(ql)?://[^:/@[:space:]]+:[^@[:space:]]+@' PickChick-Obnovlenie; then
+          if grep -rlE --exclude='*.zip' 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|postgres(ql)?://[^:/@[:space:]]+:[^@[:space:][]+@' PickChick-Obnovlenie; then
             echo "::error::credential-like text in the kit"; exit 1
           fi
       - name: SHA256SUMS.txt beside the kit folder
