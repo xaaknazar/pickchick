@@ -60,7 +60,9 @@ import {
   submitCommand,
   supplierKindFor,
   supplierPayload,
+  supplierPricesCsv,
   supplierSaveCommand,
+  suppliersCsv,
   tengeInput,
   totalText,
   type PriceForm,
@@ -1397,6 +1399,10 @@ export class SupplyPage {
       p.append(el('p', 'op-note', this.loading ? 'Загружаем поставщиков...' : ''));
       return;
     }
+    if (v.suppliers.length) {
+      const onCsv = () => download(`pickchick-suppliers-${v.today}.csv`, suppliersCsv(v));
+      actions.append(button('Скачать CSV', onCsv, 'button subtle', 'sp-suppliers-csv'));
+    }
     const rows = v.suppliers.map((s) => {
       const state = el(
         'span',
@@ -1723,6 +1729,14 @@ export class SupplyPage {
           acts,
         ];
       });
+      const prices = v.prices ?? [];
+      if (prices.length) {
+        const bar = el('div', 'op-actions sp-list-actions');
+        const onCsv = () =>
+          download(`pickchick-prices-${v.today}.csv`, supplierPricesCsv(s, prices, v.today));
+        bar.append(button('Скачать CSV', onCsv, 'button subtle', 'sp-prices-csv'));
+        body.append(bar);
+      }
       body.append(
         table(
           ['Позиция', 'Цена', 'С какого дня', 'Сейчас', 'Откуда цена', ''],

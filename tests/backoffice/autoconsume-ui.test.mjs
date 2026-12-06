@@ -18,6 +18,7 @@ import {
   almatyInput,
   approveCommand,
   backlogOf,
+  consumptionQueueCsv,
   consumptionView,
   coverageText,
   coverageWarning,
@@ -31,6 +32,7 @@ import {
   linkStatus,
   linkTargets,
   linkText,
+  menuLinksCsv,
   menuLinksView,
   modeConsequence,
   modeText,
@@ -515,4 +517,103 @@ test('links: titles, statuses, filters, editor and approval commands', () => {
     'Автоматически по продаже кассы',
   );
   assert.equal(documentDetail({ kind: 'consumption', source_ref: null }), '-');
+});
+
+test('consumptionQueueCsv and menuLinksCsv export formula-safe rows without long dashes', () => {
+  const queue = consumptionView(
+    {
+      schema_version: 1,
+      branch_id: branch,
+      as_of: '2026-11-19T12:00:00.000Z',
+      settings: {
+        autoconsume_mode: 'on',
+        start_at: '2026-11-19T05:00:00.000Z',
+        revision: 1,
+        updated_by_name: 'Управляющий',
+        updated_at: '2026-11-19T05:00:00.000Z',
+      },
+      coverage: {
+        days: 7,
+        sold_lines: 10,
+        linked_lines: 9,
+        share_bp: 9000,
+        missing: [],
+        truncated: false,
+      },
+      counts: { blocked: 1 },
+      items: [
+        {
+          id: randomUUID(),
+          source: 'pos',
+          display_number: 72,
+          sold_at: '2026-11-19T07:00:00.000Z',
+          state: 'blocked',
+          reason: null,
+          detail: {
+            problems: [{ code: 'LINK_NOT_APPROVED', name: '=СУММ(A1)' }],
+            needs: [{ name: 'Синтетический картофель', quantity: '150', unit: 'g' }],
+          },
+          document_id: null,
+        },
+      ],
+      truncated: false,
+    },
+    branch,
+  );
+  const qCsv = consumptionQueueCsv(queue);
+  assert.deepEqual(qCsv[1], ['Показано продаж', '1']);
+  assert.equal(qCsv[4][0], 'Касса №72');
+  assert.equal(qCsv[4][2], 'Не списано');
+  assert.match(qCsv[4][3], /=СУММ\(A1\)/);
+  assert.match(qCsv[4][4], /Синтетический картофель 0,15 кг/);
+
+  const links = menuLinksView(
+    {
+      schema_version: 1,
+      branch_id: branch,
+      catalog: { version: 4, published_at: '2026-11-19T05:00:00.000Z' },
+      coverage: { items: 2, linked: 1, approved: 0, without_link: 1 },
+      orphans: [],
+      items: [
+        {
+          catalog_key: 'burger',
+          kind: 'product',
+          name_ru: '=Бургер',
+          listed: true,
+          link: {
+            status: 'draft',
+            effect: 'consume',
+            revision: 1,
+            updated_by_name: '+Менеджер',
+            updated_at: '2026-11-19T06:00:00.000Z',
+            approved_by_name: null,
+            lines: [{ name: 'Булка', quantity: '1', unit: 'pcs' }],
+          },
+        },
+        {
+          catalog_key: 'cola',
+          kind: 'product',
+          name_ru: 'Кола',
+          listed: true,
+          link: null,
+        },
+      ],
+    },
+    branch,
+  );
+  const allCsv = menuLinksCsv(links, 'all');
+  assert.deepEqual(allCsv[0], ['Связи меню со складом PickChick', 'Версия 4']);
+  assert.deepEqual(allCsv[1], ['Позиций в выгрузке', '2']);
+  assert.equal(allCsv[4][0], "'=Бургер");
+  assert.equal(allCsv[4][1], 'Да');
+  assert.equal(allCsv[4][4].startsWith("'+Менеджер"), true);
+  const missingCsv = menuLinksCsv(links, 'missing');
+  assert.deepEqual(missingCsv[1], ['Позиций в выгрузке', '1']);
+  assert.equal(missingCsv[4][0], 'Кола');
+  assert.equal(missingCsv[4][1], 'Да');
+  for (const rows of [qCsv, allCsv, missingCsv]) {
+    for (const line of rows) {
+      for (const value of line) assert.doesNotMatch(value, LONG_DASHES);
+    }
+  }
 });

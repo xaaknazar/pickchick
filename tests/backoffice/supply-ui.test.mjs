@@ -43,6 +43,8 @@ import {
   requestsCsv,
   supplierKindFor,
   supplierPayload,
+  supplierPricesCsv,
+  suppliersCsv,
   suppliersView,
   supplyRequestsView,
   tengeInput,
@@ -547,4 +549,98 @@ test('suppliers and prices: the view, the price in force, the price and supplier
   });
   assert.equal(supplierPayload('   ', 'bakery', true).payload, null);
   assert.equal(supplierPayload('а'.repeat(121), 'bakery', true).payload, null);
+});
+
+test('suppliersCsv and supplierPricesCsv export formula-safe rows without long dashes', () => {
+  const supplierId = randomUUID();
+  const view = suppliersView(
+    {
+      schema_version: 1,
+      branch_id: branch,
+      view: 'suppliers',
+      today: TODAY,
+      suppliers: [
+        {
+          id: supplierId,
+          name: '=Поставщик-1',
+          kind: 'supplier',
+          active: true,
+          revision: 1,
+          prices: 2,
+          last_valid_from: TODAY,
+          created_by_name: null,
+          created_at: '2026-11-19T05:00:00.000Z',
+          updated_by_name: null,
+          updated_at: '2026-11-19T05:00:00.000Z',
+        },
+        {
+          id: randomUUID(),
+          name: 'Пекарня архив',
+          kind: 'bakery',
+          active: false,
+          revision: 2,
+          prices: 0,
+          last_valid_from: null,
+          created_by_name: null,
+          created_at: '2026-11-18T05:00:00.000Z',
+          updated_by_name: null,
+          updated_at: '2026-11-18T05:00:00.000Z',
+        },
+      ],
+      truncated: { suppliers: false },
+      id: supplierId,
+      prices: [
+        {
+          supplier_id: supplierId,
+          ingredient_id: fillet,
+          ingredient_name: '+Филе куриное',
+          ingredient_unit: 'g',
+          unit: 'kg',
+          price_minor: '250050',
+          valid_from: TODAY,
+          in_force: true,
+          source: 'manual',
+          revision: 2,
+          updated_by_name: 'Управляющий',
+          updated_at: '2026-11-19T08:00:00.000Z',
+        },
+        {
+          supplier_id: supplierId,
+          ingredient_id: bun,
+          ingredient_name: 'Булка',
+          ingredient_unit: 'pcs',
+          unit: 'pcs',
+          price_minor: '12000',
+          valid_from: '2026-11-25',
+          in_force: false,
+          source: 'import',
+          revision: 1,
+          updated_by_name: null,
+          updated_at: '2026-11-19T08:00:00.000Z',
+        },
+      ],
+    },
+    branch,
+  );
+  const sCsv = suppliersCsv(view);
+  assert.equal(sCsv.length, 3);
+  assert.deepEqual(sCsv[1], ["'=Поставщик-1", 'Поставщик', '2', '19.11.2026', 'Работает']);
+  assert.deepEqual(sCsv[2], ['Пекарня архив', 'Пекарня', '0', '', 'В архиве']);
+
+  const pCsv = supplierPricesCsv(view.suppliers[0], view.prices, TODAY);
+  assert.deepEqual(pCsv[0], ['Поставщик', "'=Поставщик-1", 'Поставщик']);
+  assert.equal(pCsv[3][0], "'+Филе куриное");
+  assert.equal(pCsv[3][1], '2500,50');
+  assert.equal(pCsv[3][2], 'кг');
+  assert.equal(pCsv[3][3], '19.11.2026');
+  assert.equal(pCsv[3][4], 'В силе');
+  assert.equal(pCsv[3][5], 'Вручную');
+  assert.equal(pCsv[3][6], '2');
+  assert.equal(pCsv[4][4], 'Будет');
+  assert.equal(pCsv[4][5], 'Импорт');
+  for (const rows of [sCsv, pCsv]) {
+    for (const line of rows) {
+      for (const value of line) assert.doesNotMatch(value, LONG_DASH);
+    }
+  }
 });

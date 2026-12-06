@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { FinanceModel, minor, money, csv } from '../../apps/backoffice/dist/finance-model.js';
 import { ApiError } from '../../apps/backoffice/dist/api.js';
 import {
+  financeReportPrintModel,
   reportData,
   timeSeries,
   percent,
@@ -194,4 +195,87 @@ test('late responses cannot restore a logged-out accounting session', async () =
   await p;
   assert.equal(m.data, null);
   assert.equal(m.actor, '');
+});
+
+test('financeReportPrintModel builds A4 sheet for PnL and Cashflow without long dashes', () => {
+  const d = {
+    ...snapshot(randomUUID()),
+    centers: { restaurant: 'Зал Абай Плаза' },
+    groups: {
+      revenue: 'Выручка',
+      cogs: 'Себестоимость',
+      rent: 'Аренда и коммунальные',
+      other: 'Прочие операционные',
+    },
+    categories: [
+      {
+        id: 'sales',
+        name: 'Продажи зала',
+        group: 'revenue',
+        direction: 'in',
+        cashflow: 'operating',
+      },
+      {
+        id: 'food',
+        name: 'Продукты по ТТК',
+        group: 'cogs',
+        direction: 'out',
+        cashflow: 'operating',
+      },
+      {
+        id: 'rent',
+        name: 'Аренда',
+        group: 'rent',
+        direction: 'out',
+        cashflow: 'operating',
+      },
+      {
+        id: 'equip',
+        name: 'Покупка фритюрницы',
+        group: 'none',
+        direction: 'out',
+        cashflow: 'investing',
+      },
+    ],
+    summaries: [
+      { category_id: 'sales', center: 'restaurant', cash_minor: '1000000', pnl_minor: '1000000' },
+      { category_id: 'food', center: 'restaurant', cash_minor: '300000', pnl_minor: '300000' },
+      { category_id: 'rent', center: 'restaurant', cash_minor: '200000', pnl_minor: '200000' },
+      { category_id: 'equip', center: 'restaurant', cash_minor: '150000', pnl_minor: '0' },
+    ],
+  };
+  const pnl = financeReportPrintModel(d, 'pnl', '2026-10-01', '2026-10-31', 'restaurant');
+  assert.equal(pnl.title, 'Отчёт о прибылях и убытках (ОПиУ)');
+  assert.equal(pnl.meta[0], 'Период: 01.10.2026 - 31.10.2026');
+  assert.equal(pnl.meta[1], 'Подразделение: Зал Абай Плаза');
+  assert.deepEqual(pnl.headers, ['Статья', 'Сумма', '% выручки']);
+  const totalLabels = pnl.rows.filter((r) => r.emphasis === 'total').map((r) => r.cells[0]);
+  assert.deepEqual(totalLabels, [
+    'Валовая прибыль после комиссий',
+    'Итого операционные расходы',
+    'Операционная прибыль / убыток',
+    'Результат по внесённым данным',
+  ]);
+  assert.equal(pnl.rows.at(-1).cells[2], '50,0%');
+  assert.equal(pnl.signatures.length, 2);
+
+  const cash = financeReportPrintModel(d, 'cash', '2026-10-01', '2026-10-31', 'all');
+  assert.equal(cash.title, 'Движение денежных средств (ДДС)');
+  assert.equal(cash.meta[1], 'Подразделение: Все подразделения');
+  assert.deepEqual(cash.headers, ['Статья', 'Сумма']);
+  const hasEquipment = cash.rows.some((r) => r.cells[0].includes('Покупка фритюрницы'));
+  assert.equal(hasEquipment, true);
+  assert.equal(cash.rows.at(-1).cells[0], 'Чистый денежный поток');
+  for (const sheet of [pnl, cash]) {
+    const texts = [
+      sheet.title,
+      ...sheet.meta,
+      ...sheet.totals.flat(),
+      ...sheet.headers,
+      ...sheet.rows.flatMap((r) => r.cells),
+      ...sheet.notes,
+      ...sheet.signatures,
+    ];
+    for (const t of texts) assert.doesNotMatch(t, /[–—]/);
+  }
 });
