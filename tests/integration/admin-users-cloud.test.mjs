@@ -386,6 +386,108 @@ const invitedCommand = (c) => ({
   role_id: SYSTEM_ROLE_IDS.analyst,
 });
 
+test('100: the role editor shows a P1 right only while its feature is on; a save keeps it', () =>
+  setup(async (c) => {
+    const client = await c.cloud.pool.connect();
+    try {
+      await designateFirstOwner(client, c.owner.actor_id);
+    } finally {
+      client.release();
+    }
+    const JOURNAL = { ...ON, BACKOFFICE_EVENT_JOURNAL_ENABLED: 'true' };
+    const NO_JOURNAL = { ...ON, BACKOFFICE_EVENT_JOURNAL_ENABLED: 'false' };
+    const rights = (body) => body.groups.flatMap((g) => g.permissions.map((p) => p.code));
+    const stored = async (id) =>
+      (await c.q('SELECT permissions,revision FROM bo_roles WHERE id=$1', [id]))[0];
+    let role;
+    // «Журнал событий» on: audit.read is a right of the editor, the owner holds it.
+    await withEnv(JOURNAL, () =>
+      api(c, async (url) => {
+        const owner = admin(url, c, c.owner.token);
+        const read = await owner.read();
+        assert.equal(read.status, 200, JSON.stringify(read.body));
+        assert.ok(rights(read.body).includes('audit.read'));
+        assert.ok(read.body.me.permissions.includes('audit.read'));
+        // No other P1 feature is on: none of its rights is shown, not even in a ready role.
+        assert.ok(!rights(read.body).includes('discounts.write'));
+        assert.ok(!read.body.me.permissions.includes('discounts.write'));
+        const manager = read.body.roles.find((r) => r.id === SYSTEM_ROLE_IDS.manager);
+        assert.ok(manager.permissions.includes('audit.read'));
+        assert.ok(!manager.permissions.includes('discounts.write'));
+        assert.ok(!read.body.groups.some((g) => g.code === 'discounts'));
+        const saved = await owner.send({
+          type: 'save_role',
+          name: 'Синтетический ревизор',
+          base_role: 'accountant',
+          permissions: ['finance.read', 'audit.read'],
+        });
+        assert.equal(saved.status, 200, JSON.stringify(saved.body));
+        assert.deepEqual(saved.body.permissions, ['reports.read', 'finance.read', 'audit.read']);
+        role = saved.body.role_id;
+      }),
+    );
+    // Off: the right is not shown anywhere, a save neither takes it away nor gives it.
+    await withEnv(NO_JOURNAL, () =>
+      api(c, async (url) => {
+        const owner = admin(url, c, c.owner.token);
+        const read = await owner.read();
+        assert.equal(read.status, 200);
+        assert.ok(!rights(read.body).includes('audit.read'));
+        assert.ok(!read.body.me.permissions.includes('audit.read'));
+        const own = read.body.roles.find((r) => r.id === role);
+        assert.deepEqual(own.permissions, ['reports.read', 'finance.read']);
+        // The editor sends what it shows; a hidden right in the request changes nothing.
+        const changed = await owner.send({
+          type: 'save_role',
+          role_id: role,
+          expected_revision: 1,
+          name: 'Синтетический ревизор',
+          base_role: 'accountant',
+          permissions: ['finance.read', 'reconciliation.read'],
+        });
+        assert.equal(changed.status, 200, JSON.stringify(changed.body));
+        assert.deepEqual(changed.body.permissions, [
+          'reports.read',
+          'finance.read',
+          'reconciliation.read',
+        ]);
+        assert.deepEqual(await stored(role), {
+          permissions: ['reports.read', 'finance.read', 'reconciliation.read', 'audit.read'],
+          revision: 2,
+        });
+        const fresh = await owner.send({
+          type: 'save_role',
+          name: 'Синтетический ревизор два',
+          base_role: 'analyst',
+          permissions: ['audit.read', 'discounts.write'],
+        });
+        assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+        assert.deepEqual((await stored(fresh.body.role_id)).permissions, ['reports.read']);
+        // A person with the role keeps reading nothing the feature does not offer.
+        const invited = await owner.send({
+          type: 'invite',
+          name: 'Синтетический ревизор',
+          username: 'synth.auditor',
+          branch_id: c.branch,
+          role_id: role,
+        });
+        assert.equal(invited.status, 200, JSON.stringify(invited.body));
+      }),
+    );
+    // On again: the kept right is back in the editor and in the role.
+    await withEnv(JOURNAL, () =>
+      api(c, async (url) => {
+        const read = await admin(url, c, c.owner.token).read();
+        assert.deepEqual(read.body.roles.find((r) => r.id === role).permissions, [
+          'reports.read',
+          'finance.read',
+          'reconciliation.read',
+          'audit.read',
+        ]);
+      }),
+    );
+  }));
+
 test('100: the flag off reads nothing of 100; the API role gets exactly the grants', () =>
   setup(async (c) => {
     const client = await c.cloud.pool.connect();

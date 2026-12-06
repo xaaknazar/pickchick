@@ -26,6 +26,7 @@ import {
   roleNameProblem,
   roleOn,
   rolesText,
+  editorRights,
   saveRoleCommand,
   templateRights,
   usernameProblem,
@@ -627,7 +628,7 @@ export class AdminUsersPage {
     let name = role?.name ?? '';
     let base: string = role?.base_role ?? 'analyst';
     const own = (list: readonly string[]) => list.filter((p) => v.me.permissions.includes(p));
-    let rights = new Set(role ? role.permissions : own(templateRights(v, base)));
+    let rights = new Set(editorRights(v, role ? role.permissions : own(templateRights(v, base))));
     this.form(
       role ? `Роль: ${role.name}` : 'Новая роль',
       'au-role-editor',
@@ -655,7 +656,7 @@ export class AdminUsersPage {
             (x) => {
               base = x;
               if (!role) {
-                rights = new Set(own(templateRights(v, base)));
+                rights = new Set(editorRights(v, own(templateRights(v, base))));
                 draw();
               }
             },
@@ -667,6 +668,11 @@ export class AdminUsersPage {
             role
               ? 'Изменения действуют у всех, кому выдана роль, при следующем запросе.'
               : 'Основа задаёт права по умолчанию. Их можно добавить или убрать.',
+          ),
+          el(
+            'p',
+            'op-note',
+            'Права выключенных функций здесь не показаны. В роли они остаются как были.',
           ),
           holder,
         );

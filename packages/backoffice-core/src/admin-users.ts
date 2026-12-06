@@ -13,8 +13,7 @@ import { BackofficeError, parse } from './model.js';
 import {
   BACKOFFICE_ADMIN_PERMISSIONS,
   BACKOFFICE_ALL_PERMISSIONS,
-  BACKOFFICE_P1_PERMISSIONS,
-  BACKOFFICE_P2_PERMISSIONS,
+  BACKOFFICE_PERMISSIONS,
   SYSTEM_ROLE_IDS,
   SYSTEM_ROLE_NAMES,
   can,
@@ -26,6 +25,8 @@ import {
   type BackofficeRole,
   type SystemRoleCode,
 } from './roles.js';
+import { featureAvailability, featureRightLists } from './feature-rights.js';
+import type { BackofficeOptions } from './stops.js';
 
 /**
  * «Администрирование», slice 1 «Пользователи и роли» (cloud 100, owner 05.12.2026;
@@ -44,6 +45,10 @@ import {
  *   apps/backoffice/staff-auth.mjs; five failures in a row pause the login for 15 minutes; a
  *   session is 12 hours, or 30 days with «Не выходить». Disabling, resetting or changing the role
  *   never needs the old session to end by itself: disabling and resetting revoke every session.
+ * - «Права P1 видны в роли, только пока включена их функция»: the role editor lists a P1 or
+ *   second-wave right only while its feature is available (feature-rights.ts, the same list as
+ *   permissions[] of GET branches/:id). A saved own role keeps its hidden rights exactly as they
+ *   were; a hidden right in the request is ignored, so the editor can neither give nor take one.
  */
 export const ADMIN_USERS = Symbol('ADMIN_USERS');
 export const ADMIN_USERS_PERMISSION = 'admin.users' as const;
@@ -212,6 +217,44 @@ export async function adminUsersWritable(db: Db): Promise<boolean> {
   return r.rows[0]?.ok === true;
 }
 
+/**
+ * The rights the editor shows: every P0 right, the P1 and second-wave rights of the available
+ * features (`p1`, `p2`) and the two rights of «Владелец».
+ */
+export function shownRights(
+  p1: readonly string[] = [],
+  p2: readonly string[] = [],
+): ReadonlySet<string> {
+  return new Set<string>([
+    ...BACKOFFICE_PERMISSIONS,
+    ...p1,
+    ...p2,
+    ...BACKOFFICE_ADMIN_PERMISSIONS,
+  ]);
+}
+/** The «роль × право» groups with the shown rights only; a group left empty is not listed. */
+export const shownGroups = (shown: ReadonlySet<string>) =>
+  PERMISSION_GROUPS.map((g) => ({
+    ...g,
+    permissions: g.permissions.filter((p) => shown.has(p.code)),
+  })).filter((g) => g.permissions.length > 0);
+/**
+ * The rights of a saved own role: the shown rights of the request and every hidden right the role
+ * already had (also a right this release does not know), in the order of permissions[].
+ */
+export function savedRights(
+  stored: readonly string[],
+  requested: readonly string[],
+  shown: ReadonlySet<string>,
+): string[] {
+  const keep = stored.filter((p) => !shown.has(p));
+  const asked = requested.filter((p) => shown.has(p));
+  return [
+    ...BACKOFFICE_ALL_PERMISSIONS.filter((p) => asked.includes(p) || keep.includes(p)),
+    ...keep.filter((p) => !(BACKOFFICE_ALL_PERMISSIONS as readonly string[]).includes(p)),
+  ];
+}
+
 // ------------------------------------------------------------------------ passwords ----
 const derive = promisify(scrypt) as (
   password: string,
@@ -354,6 +397,11 @@ export interface AdminUsersOptions {
   enabled: boolean;
   /** BACKOFFICE_ROLES_ENABLED: the designations count in the role shown for a grant. */
   rolesEnabled?: boolean;
+  /**
+   * The back-office flags (backofficeOptions with the P1 and second-wave options of the API): which
+   * features are available, so which P1 rights the role editor shows. None: no P1 right is shown.
+   */
+  features?: BackofficeOptions;
   now?: () => Date;
 }
 export class AdminUsers {
@@ -383,6 +431,13 @@ export class AdminUsers {
       access.user,
     );
     return { role, user: access.user };
+  }
+  /** The P1 and second-wave rights of the available features and the rights the editor shows. */
+  private async rights(db: Db) {
+    const { p1, p2 } = featureRightLists(
+      await featureAvailability(db, this.options.features ?? {}),
+    );
+    return { p1, p2, shown: shownRights(p1, p2) };
   }
   /** Bearer, point and admin.users there (the cabinet screens). */
   private async scope(db: Db, token: string, branch: string): Promise<Issuer> {
@@ -473,6 +528,7 @@ export class AdminUsers {
         });
       }
       const roles = await rolesOf(db, org);
+      const rights = await this.rights(db);
       const holders = (
         await db.query<{ role_id: string; n: number }>(
           `SELECT role_id,count(*)::int n FROM (SELECT DISTINCT ON(actor_id,branch_id) role_id
@@ -506,19 +562,17 @@ export class AdminUsers {
         branch_id: branch,
         me: {
           actor_id: issuer.id,
-          permissions: permissionsOf(
-            issuer.role,
-            BACKOFFICE_P1_PERMISSIONS,
-            BACKOFFICE_P2_PERMISSIONS,
-          ),
+          permissions: permissionsOf(issuer.role, rights.p1, rights.p2),
         },
         branches: branches.map((b) => ({ ...b, manageable: managed.has(b.id) })),
         users,
+        // A right of a feature that is not available is not shown (it stays in the stored role).
         roles: roles.map((r) => ({
           ...r,
+          permissions: r.permissions.filter((p) => rights.shown.has(p)),
           holders: holders.find((h) => h.role_id === r.id)?.n ?? 0,
         })),
-        groups: PERMISSION_GROUPS,
+        groups: shownGroups(rights.shown),
         journal: journal.map((j) => ({ ...j, created_at: j.created_at.toISOString() })),
         rules: {
           invite_hours: INVITE_HOURS,
@@ -751,12 +805,15 @@ export class AdminUsers {
     audit: (s: string, a: string, d: Record<string, unknown>) => Promise<unknown>,
   ) {
     // Every role reads the reports; admin.users stays the owner's (a ready role).
-    const rights = [...new Set(['reports.read', ...c.permissions])];
-    if (rights.some((p) => (BACKOFFICE_ADMIN_PERMISSIONS as readonly string[]).includes(p)))
+    const asked = [...new Set(['reports.read', ...c.permissions])];
+    if (asked.some((p) => (BACKOFFICE_ADMIN_PERMISSIONS as readonly string[]).includes(p)))
       fail('FORBIDDEN', 'RIGHT_NOT_HELD');
+    // Only the shown rights count; a right of a feature that is off is neither given nor taken.
+    const { shown } = await this.rights(db);
+    const rights = asked.filter((p) => shown.has(p));
     if (!rights.every((p) => can(issuer.role, p as BackofficeAnyPermission)))
       fail('FORBIDDEN', 'RIGHT_NOT_HELD');
-    const ordered = BACKOFFICE_ALL_PERMISSIONS.filter((p) => rights.includes(p));
+    const ordered = savedRights([], rights, shown);
     const named = (
       await db.query<{ id: string }>(
         'SELECT id FROM bo_roles WHERE organization_id=$1 AND lower(name)=lower($2)',
@@ -795,21 +852,28 @@ export class AdminUsers {
     if (row.system) fail('CONFLICT', 'SYSTEM_ROLE');
     if (c.expected_revision !== undefined && c.expected_revision !== row.revision)
       fail('CONFLICT', 'ROLE_STALE');
+    // The hidden rights of the role stay as they were.
+    const next = savedRights(row.permissions, rights, shown);
     // The issuer may not take away a right of a role he does not hold either.
-    if (!row.permissions.every((p) => rights.includes(p) || can(issuer.role, p as never)))
+    if (!row.permissions.every((p) => next.includes(p) || can(issuer.role, p as never)))
       fail('FORBIDDEN', 'RIGHT_NOT_HELD');
     await db.query(
       `UPDATE bo_roles SET name=$2,base_role=$3,permissions=$4,revision=revision+1,
          updated_at=clock_timestamp() WHERE id=$1`,
-      [row.id, c.name, c.base_role, ordered],
+      [row.id, c.name, c.base_role, next],
     );
     await audit(issuer.id, 'save_role', {
       role_id: row.id,
       name: c.name,
       before: row.permissions,
-      after: ordered,
+      after: next,
     });
-    return { role_id: row.id, revision: row.revision + 1, permissions: ordered };
+    // The answer shows what the editor shows; the stored role keeps its hidden rights.
+    return {
+      role_id: row.id,
+      revision: row.revision + 1,
+      permissions: next.filter((p) => shown.has(p)),
+    };
   }
 
   /**

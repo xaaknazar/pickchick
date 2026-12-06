@@ -25,6 +25,12 @@ import {
   systemRolePermissions,
   BACKOFFICE_P1_PERMISSIONS,
   BACKOFFICE_P2_PERMISSIONS,
+  BACKOFFICE_PERMISSIONS,
+  featureAvailability,
+  featureRightLists,
+  savedRights,
+  shownGroups,
+  shownRights,
 } from '../dist/index.js';
 import {
   MIGRATION_100,
@@ -315,4 +321,99 @@ test('migration 100: additive, journals immutable, ready roles guarded, no secre
   assert.doesNotMatch(SQL, /password_hash\s*=\s*'[a-f0-9]{64}'/);
   assert.match(SQL, /SECURITY DEFINER/);
   assert.match(SQL, /REVOKE ALL ON FUNCTION/);
+});
+
+const NONE = Object.freeze({
+  stockP1: false,
+  autoconsume: false,
+  managerShifts: false,
+  staffPositions: false,
+  discounts: false,
+  calculator: false,
+  nomenclatureEdit: false,
+  storeDocsEdit: false,
+  placeRules: false,
+  registerSettingsEdit: false,
+  cashShiftsAccept: false,
+  staffPins: false,
+  eventJournal: false,
+  supply: false,
+  staffAssignment: false,
+});
+
+test('role editor: a P1 right is shown only while its feature is available', () => {
+  assert.deepEqual(featureRightLists(NONE), { p1: [], p2: [] });
+  const every = featureRightLists(Object.fromEntries(Object.keys(NONE).map((k) => [k, true])));
+  // Every P1 and second-wave right belongs to some feature.
+  assert.deepEqual(new Set(every.p1), new Set(BACKOFFICE_P1_PERMISSIONS));
+  assert.deepEqual(new Set(every.p2), new Set(BACKOFFICE_P2_PERMISSIONS));
+  assert.deepEqual(featureRightLists({ ...NONE, eventJournal: true }).p1, ['audit.read']);
+  assert.deepEqual(featureRightLists({ ...NONE, staffAssignment: true }).p2, [
+    'staff.assign',
+    'staff.assign_override',
+  ]);
+
+  const off = shownRights();
+  for (const p of BACKOFFICE_PERMISSIONS) assert.ok(off.has(p), p);
+  assert.ok(off.has('admin.users') && off.has('admin.settings'));
+  for (const p of [...BACKOFFICE_P1_PERMISSIONS, ...BACKOFFICE_P2_PERMISSIONS])
+    assert.ok(!off.has(p), p);
+  const groups = shownGroups(off);
+  const codes = groups.flatMap((g) => g.permissions.map((p) => p.code));
+  assert.ok(!codes.includes('audit.read') && !codes.includes('discounts.write'));
+  // «Скидки» and «Смена менеджера» have P1 rights only: no empty group is listed.
+  assert.ok(!groups.some((g) => g.code === 'discounts' || g.code === 'shift'));
+  assert.ok(groups.every((g) => g.permissions.length > 0));
+  const journal = shownGroups(shownRights(['audit.read']));
+  assert.deepEqual(
+    journal.find((g) => g.code === 'admin').permissions.map((p) => p.code),
+    ['admin.users', 'audit.read', 'admin.settings'],
+  );
+  // Every right of the groups is a known right, every known right is in a group.
+  assert.deepEqual(
+    new Set(PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => p.code))),
+    new Set(BACKOFFICE_ALL_PERMISSIONS),
+  );
+});
+
+test('role editor: a save keeps the hidden rights of the role and never adds one', () => {
+  const shown = shownRights(['stock.reverse']);
+  const stored = ['reports.read', 'stops.write', 'audit.read', 'discounts.write', 'future.right'];
+  // stops.write is taken away, stock.reverse given; audit.read and discounts.write are hidden and
+  // stay, an unknown right of a later release stays too.
+  assert.deepEqual(savedRights(stored, ['reports.read', 'stock.reverse', 'staff.pin'], shown), [
+    'reports.read',
+    'stock.reverse',
+    'discounts.write',
+    'audit.read',
+    'future.right',
+  ]);
+  // A hidden right in the request is neither given nor taken.
+  assert.deepEqual(savedRights([], ['reports.read', 'audit.read'], shown), ['reports.read']);
+  assert.deepEqual(savedRights(['reports.read', 'audit.read'], ['reports.read'], shownRights()), [
+    'reports.read',
+    'audit.read',
+  ]);
+  // With the feature on the right is shown, so it can be taken away.
+  assert.deepEqual(
+    savedRights(['reports.read', 'audit.read'], ['reports.read'], shownRights(['audit.read'])),
+    ['reports.read'],
+  );
+});
+
+test('role editor: every flag off reads nothing; a flag on asks only its own feature', async () => {
+  const queries = [];
+  const db = {
+    query: async (sql) => {
+      queries.push(sql);
+      return { rows: [{ ok: true }] };
+    },
+  };
+  assert.deepEqual(await featureAvailability(db, {}), NONE);
+  assert.deepEqual(queries, []);
+  assert.deepEqual(
+    await featureAvailability(db, { eventJournalEnabled: true, staffPositionsEnabled: true }),
+    { ...NONE, eventJournal: true, staffPositions: true },
+  );
+  assert.deepEqual(queries, []);
 });
