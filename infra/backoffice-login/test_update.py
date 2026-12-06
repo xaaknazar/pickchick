@@ -91,4 +91,33 @@ class CanonicalDevicesTests(unittest.TestCase):
             with patch.object(u.d, 'http', stale), self.assertRaisesRegex(RuntimeError, 'Canonical'):
                 u.published_assets(root)
 
+class UsersKeyTests(unittest.TestCase):
+    """Cloud 100: the portal gets the users flag and key only from the private key file."""
+    def test_absent_key_keeps_file_only_portal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(u.users_env(Path(directory)/'missing', 0, 0))
+
+    def test_private_key_becomes_env_lines(self):
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            key = Path(directory)/'key'
+            key.write_text('ab'*32+'\n'); key.chmod(0o600)
+            st = key.stat()
+            lines = u.users_env(key, st.st_uid, st.st_gid)
+            self.assertEqual(lines, 'BACKOFFICE_USERS_ENABLED=true\nBACKOFFICE_USERS_SERVICE_KEY='+'ab'*32+'\n')
+
+    def test_loose_or_malformed_key_is_refused(self):
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            key = Path(directory)/'key'
+            key.write_text('ab'*32); key.chmod(0o644)
+            st = key.stat()
+            with self.assertRaises(RuntimeError): u.users_env(key, st.st_uid, st.st_gid)
+            key.chmod(0o600)
+            with self.assertRaises(RuntimeError): u.users_env(key, st.st_uid + 1, st.st_gid)
+            key.write_text('XY'*32)
+            with self.assertRaises(RuntimeError): u.users_env(key, st.st_uid, st.st_gid)
+            link = Path(directory)/'link'; link.symlink_to(key)
+            with self.assertRaises(RuntimeError): u.users_env(link, st.st_uid, st.st_gid)
+
 if __name__ == '__main__': unittest.main()

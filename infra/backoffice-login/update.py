@@ -20,6 +20,27 @@ spec.loader.exec_module(portal)
 d = portal.domain
 NAME = 'pickchick-staff-login'
 NETWORKS = {'deploy_default', 'pickchick-staging_ingress'}
+# Cloud 100 (docs/operations/backoffice-admin.md «Сделано в облаке (100)»): the service key the API
+# holds as BACKOFFICE_USERS_SERVICE_KEY. When this private file exists the portal signs people of
+# the cloud database in too; without it the portal stays file-only, exactly as before.
+USERS_KEY = Path('/opt/pickchick-staging/secrets/backoffice-users-service-key')
+
+
+def users_env(key_file, uid, gid):
+    """Lines of a private env file for the portal, or None when the key file is absent.
+
+    The key never reaches argv, stdout or the release folder: the caller writes these lines to a
+    0600 temporary file for `docker create --env-file` and removes it right after.
+    """
+    if not os.path.lexists(key_file):
+        return None
+    st = os.lstat(key_file)
+    d.require(not Path(key_file).is_symlink() and Path(key_file).is_file(), 'Users key is not a regular file')
+    d.require(st.st_mode & 0o077 == 0, 'Users key permissions differ')
+    d.require((st.st_uid, st.st_gid) == (uid, gid), 'Users key owner differs')
+    key = Path(key_file).read_text().strip()
+    d.require(re.fullmatch(r'[a-f0-9]{64}', key) is not None, 'Users key format differs')
+    return 'BACKOFFICE_USERS_ENABLED=true\nBACKOFFICE_USERS_SERVICE_KEY=' + key + '\n'
 
 
 def inspect(name):
@@ -183,8 +204,20 @@ def main(a):
         unchanged()
         d.require(inspect(NAME)['Id'] == old['Id'], 'Portal changed before replacement')
         rollback_name = NAME+'-backup-'+a.source_sha[:12]
+        users = users_env(USERS_KEY, private.stat().st_uid, private.stat().st_gid)
         def create():
-            d.run(['docker', 'create', '--name', NAME, '--restart', 'unless-stopped',
+            env_file = None
+            if users is not None:
+                fd, env_file = tempfile.mkstemp(prefix='portal-users-', suffix='.env')
+                with os.fdopen(fd, 'w') as f:
+                    f.write(users)
+            try:
+                create_portal(['--env-file', env_file] if env_file else [])
+            finally:
+                if env_file:
+                    os.unlink(env_file)
+        def create_portal(extra):
+            d.run(['docker', 'create', '--name', NAME, '--restart', 'unless-stopped', *extra,
                    '--network', 'deploy_default', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
                    '--memory', '512m', '--cpus', '1', '--pids-limit', '64', '--user', f'{private.stat().st_uid}:{private.stat().st_gid}',
                    '--mount', f'type=bind,src={private},dst=/run/ceo.json,readonly', '-e', 'BACKOFFICE_STAFF_FILE=/run/ceo.json',
@@ -199,7 +232,7 @@ def main(a):
         result = {'source_sha': a.source_sha, 'previous_sha': a.expected_portal_sha, 'rollback_container': rollback_name,
                   'url': 'https://pickchick.kz/backoffice/', 'healthy': True, 'assets_verified': True,
                   'image': candidate['Id'], 'private_backup_restore': 'passed',
-                  'unchanged_neighbor_count': len(before),
+                  'unchanged_neighbor_count': len(before), 'cloud_users_login': users is not None,
                   'api_database_credentials_ingress_unchanged': True, 'existing_services_preserved': True}
         (release/'result.json').write_text(json.dumps(result, indent=2)+'\n')
         print(json.dumps(result))
