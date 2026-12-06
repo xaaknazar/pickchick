@@ -11,9 +11,7 @@ import { svgDataUri } from '../../svg-data-uri';
 
 // Rival artwork remains vector-based for crisp rendering at maze-cell size.
 const svg = (body: string) => ({
-  uri: svgDataUri(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' + body + '</svg>',
-  ),
+  uri: svgDataUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' + body + '</svg>'),
 });
 // Transparent vector silhouettes with shaded surfaces stay crisp even at
 // maze-cell size. The shapes and packaging follow the owner's menu photos.
