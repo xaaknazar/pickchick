@@ -1,3 +1,23 @@
+## 6 декабря: набор владельца «Терминал Kaspi и чеки Webkassa» (код готов, не проверен на моноблоке)
+
+Для перехода точки «ТЦ Абай Плаза» с iiko 15 декабря владелец сам, с флешки и без Remote Control,
+привязывает терминал Kaspi Smart POS к кассе и включает автоматические чеки Webkassa
+([owner-kit-kaspi-webkassa.md](operations/owner-kit-kaspi-webkassa.md)). `PickChick-Kaspi.cmd` ->
+`kaspi-wizard.ps1` вызывает установленные `kaspi-terminal-setup.mjs` (`status`, `probe`,
+`register`, `unlink`) и `pos-sales-setup.mjs status`: касса по номеру, IP терминала, сверка
+серийного номера, «Настроить доступ»/«Разрешить» на терминале, перепривязка через `unlink`,
+проверка привязки чтением назад, откат - отвязка. `PickChick-Webkassa.cmd` -> `webkassa-wizard.ps1`
+вызывает закреплённый `enable-webkassa-edge.ps1`: номера касс, ключ API, логин и пароль скрытым
+вводом, вход `api/v4/Authorize` без чека, файл ключа только в новой защищённой папке `EdgeTools`
+(удаляется всегда), план, `-Apply`, проверка (401 маршрута, вход по файлу точки), откат
+`-Mode Disable`; `-TestServer` - devkkm для проверки на моноблоке. Оператор теперь принимает вторую
+кассу `kioskCashboxUniqueNumber` (как `readWebkassaAccount`). Сборка - `scripts/build-owner-kits.py`
+и GitHub Actions `owner-kits.yml` (artifact `pickchick-owner-kits-<sha>`). Проверено:
+`test_owner_kits.py` локально без PowerShell (статика, сборщик); сценарии мастеров под `pwsh` и
+Windows PowerShell 5.1 - только в CI. Не сделано: прогон workflow; проверка на тестовом моноблоке
+через Remote Control (раздел «Сначала Claude…»); настоящий скрытый ввод с клавиатуры; боевой доступ
+Webkassa API не выдан; `EDGE_WEBKASSA_REQUIRE_LIVE` мастер не ставит.
+
 ## 6 декабря: набор «Обновить сервер точки» до 038 (код готов, не проверен на моноблоке)
 
 Владелец сам обновляет сервер точки с флешки, без Remote Control

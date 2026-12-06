@@ -1,0 +1,159 @@
+name: Owner kits (Kaspi, Webkassa)
+
+# «Kaspi и Webkassa» for the owner (docs/operations/owner-kit-kaspi-webkassa.md): one folder for a
+# USB drive, built here and kept as one artifact, pickchick-owner-kits-<kit sha>, with
+# SHA256SUMS.txt beside the folder.
+#   kit      tests/operations/test_owner_kits.py (with pwsh), scripts/build-owner-kits.py, sums
+#   windows  the wizard flows under Windows PowerShell 5.1 with mocked side effects, then each
+#            wizard of the downloaded kit on the runner: it reads only and stops at the missing
+#            point server (STATE_UNKNOWN), before anything could change
+# No secrets: the read-only token moves the artifact between jobs. Webkassa credentials are typed
+# by the owner on the point server and never pass through CI.
+
+on:
+  push:
+    branches: ['codex/**', 'claude/**']
+    paths:
+      - 'infra/windows/kaspi-wizard.ps1'
+      - 'infra/windows/webkassa-wizard.ps1'
+      - 'infra/windows/PickChick-Kaspi.cmd'
+      - 'infra/windows/PickChick-Webkassa.cmd'
+      - 'infra/windows/owner-kit-readme.txt'
+      - 'infra/windows/enable-webkassa-edge.ps1'
+      - 'infra/windows/install-native-menu-sync.ps1'
+      - 'infra/windows/reviewed-env-bytes.ps1'
+      - 'scripts/build-owner-kits.py'
+      - 'scripts/kaspi-terminal-setup.mjs'
+      - 'scripts/pos-sales-setup.mjs'
+      - 'tests/operations/test_owner_kits.py'
+      - '.github/workflows/owner-kits.yml'
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Kit commit, full SHA (empty = head of the branch the run starts on)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: owner-kits-${{ github.ref }}-${{ inputs.source_sha || github.sha }}
+  cancel-in-progress: true
+
+env:
+  KIT_SHA: ${{ inputs.source_sha || github.sha }}
+
+jobs:
+  kit:
+    name: Checks, kit, SHA256SUMS and artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      kit_id: ${{ steps.build.outputs.kit_id }}
+    steps:
+      - name: The kit commit is a full SHA
+        run: |
+          if ! [[ "$KIT_SHA" =~ ^[a-f0-9]{40}$ ]]; then echo "::error::source_sha must be a full commit SHA"; exit 1; fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.KIT_SHA }}
+          persist-credentials: false
+      - name: Static, builder and PowerShell flow checks (pwsh)
+        run: |
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          python3 -m unittest -v tests/operations/test_owner_kits.py tests/operations/test_windows_webkassa_edge.py
+      - name: Build the kit with scripts/build-owner-kits.py
+        id: build
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$KIT_SHA"
+          mkdir -p "$RUNNER_TEMP/kit"
+          python3 scripts/build-owner-kits.py --output "$RUNNER_TEMP/kit/PickChick-Kaspi-Webkassa" --kit-commit "$KIT_SHA" | tee "$RUNNER_TEMP/build.txt"
+          kit_id="$(awk '$1 == "KIT" { print $2 }' "$RUNNER_TEMP/build.txt")"
+          [[ "$kit_id" =~ ^[a-f0-9]{12}$ ]]
+          echo "kit_id=$kit_id" >> "$GITHUB_OUTPUT"
+      - name: No credentials in the kit
+        run: |
+          cd "$RUNNER_TEMP/kit"
+          if grep -rlE 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|postgres(ql)?://[^:/@[:space:]]+:[^@[:space:]]+@|"(apiKey|password)" *: *"[^"]' PickChick-Kaspi-Webkassa; then
+            echo "::error::credential-like text in the kit"; exit 1
+          fi
+      - name: SHA256SUMS.txt beside the kit folder
+        run: |
+          cd "$RUNNER_TEMP/kit"
+          find PickChick-Kaspi-Webkassa -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          sha256sum --check --strict --quiet SHA256SUMS.txt
+          {
+            echo "### Owner kit «Kaspi и Webkassa» of \`$KIT_SHA\`"
+            echo
+            echo "Kit code \`${{ steps.build.outputs.kit_id }}\` (first 12 characters of SHA-256 of owner-kit.json)."
+            echo "Artifact: \`pickchick-owner-kits-$KIT_SHA\` ($(find PickChick-Kaspi-Webkassa -type f | wc -l) files)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pickchick-owner-kits-${{ env.KIT_SHA }}
+          path: |
+            ${{ runner.temp }}/kit/PickChick-Kaspi-Webkassa/
+            ${{ runner.temp }}/kit/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Wizards under Windows PowerShell 5.1
+    needs: kit
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.KIT_SHA }}
+          persist-credentials: false
+      - name: Wizard flows with mocked side effects (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Windows PowerShell 5.1 required' }
+          $env:PICKCHICK_TEST_PWSH = Join-Path $PSHOME 'powershell.exe'
+          python -m unittest -v tests/operations/test_owner_kits.py tests/operations/test_windows_webkassa_edge.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch the kit artifact
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY -n "pickchick-owner-kits-$env:KIT_SHA" -D "$env:RUNNER_TEMP\kit"
+      - name: SHA256SUMS.txt, encodings, parse, and each wizard stops at the missing point server
+        shell: powershell
+        env:
+          KIT_ID: ${{ needs.kit.outputs.kit_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location "$env:RUNNER_TEMP\kit"
+          $bad=0; Get-Content -LiteralPath .\SHA256SUMS.txt -Encoding UTF8 | ForEach-Object { $h,$p=$_ -split '  ',2; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $h){$bad++; "BAD $p"} }; if($bad){'NOT OK'}else{'OK'}
+          if ($bad) { throw 'SHA256SUMS.txt does not match' }
+          $code = (Get-FileHash -LiteralPath 'PickChick-Kaspi-Webkassa\owner-kit.json' -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 12)
+          if ($code -ne $env:KIT_ID) { throw "kit code $code differs from the build ($env:KIT_ID)" }
+          foreach ($wizard in @('kaspi-wizard.ps1', 'webkassa-wizard.ps1')) {
+            $path = (Resolve-Path "PickChick-Kaspi-Webkassa\$wizard").Path
+            $first = [IO.File]::ReadAllBytes($path)[0..2]
+            if (($first -join ',') -ne '239,187,191') { throw "$wizard must be UTF-8 with BOM for Windows PowerShell 5.1." }
+            $tokens = $null; $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { $errors | ForEach-Object { Write-Host $_.Message }; throw "$wizard does not parse" }
+          }
+          foreach ($run in @(@('kaspi-wizard.ps1', 'kaspi', @()), @('webkassa-wizard.ps1', 'webkassa', @('-TestServer')))) {
+            $ErrorActionPreference = 'Continue'
+            $extra = $run[2]
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kit\PickChick-Kaspi-Webkassa\$($run[0])" -NoPause -Answers '0' @extra
+            $exit = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            if ($exit -ne 1) { throw "$($run[0]) exited $exit, expected 1 at the missing point server" }
+            $log = @(Get-ChildItem -LiteralPath 'PickChick-Kaspi-Webkassa\data\logs' -Filter "*-$($run[1])-*.log")
+            if ($log.Count -ne 1) { throw "$($run[0]) wrote no single log" }
+            $text = [IO.File]::ReadAllText($log[0].FullName, [Text.Encoding]::UTF8)
+            Write-Host $text
+            if ($text -notmatch 'RESULT code=STATE_UNKNOWN') { throw "$($run[0]) did not stop at STATE_UNKNOWN" }
+          }
+
+# A green run proves the kit is complete and the wizards behave on mocks. It does not replace the
+# first run on the test monoblock (runbook, «Сначала Claude на тестовом моноблоке»).
