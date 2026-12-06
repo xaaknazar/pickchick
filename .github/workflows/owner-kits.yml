@@ -154,6 +154,8 @@ jobs:
             Write-Host $text
             if ($text -notmatch 'RESULT code=STATE_UNKNOWN') { throw "$($run[0]) did not stop at STATE_UNKNOWN" }
           }
+          # The wizards' expected exit 1 is still in $LASTEXITCODE, which the runner would report.
+          exit 0
 
 # A green run proves the kit is complete and the wizards behave on mocks. It does not replace the
 # first run on the test monoblock (runbook, «Сначала Claude на тестовом моноблоке»).
