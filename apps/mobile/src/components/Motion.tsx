@@ -20,17 +20,9 @@ import {
   type ViewProps,
 } from 'react-native';
 
-import Reanimated, {
-  Easing as ReEasing,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
-
 // One live preference for the whole application; no listener per card or button.
 const MotionContext = createContext(false);
 const MotionReadyContext = createContext(false);
-const RE_EASE_OUT = ReEasing.bezier(0.23, 1, 0.32, 1);
 export const motion = {
   // Press feedback lives in the 100-160 ms band (Emil Kowalski, animate-expo §5/§7).
   pressIn: 100,
@@ -53,7 +45,7 @@ export const motion = {
  *  - inOut: something moving across the screen (a tab pill, a logo zooming through);
  *  - sheet: the iOS sheet curve, for drawers without a spring.
  * `curve` holds the cubic-bezier points; `easing` is React Native's Animated form, and
- * Reanimated takes `ReEasing.bezier(...curve.out)` (see MotionSheets).
+ * Reanimated takes `Easing.bezier(...curve.out)` (see MotionSheets).
  */
 export const curve = {
   out: [0.23, 1, 0.32, 1],
@@ -147,7 +139,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
 }
 export const useMotionReady = () => useContext(MotionReadyContext);
 export const useReducedMotion = () => useContext(MotionContext);
-const ReanimatedPressable = Reanimated.createAnimatedComponent(Pressable);
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 export function MotionPressable({
   style,
   onPressIn,
@@ -157,28 +149,29 @@ export function MotionPressable({
   ...props
 }: PressableProps & { feedback?: 'opacity' | 'scale' }) {
   const reduced = useReducedMotion();
-  const press = useSharedValue(0);
+  const value = useRef(new Animated.Value(0)).current;
   const needsPressedState = typeof style === 'function';
   const [pressed, setPressed] = useState(false);
   const animate = (down: boolean) => {
+    value.stopAnimation();
     // Feedback on press-in, at once; the release is a short ease-out, not a spring: a press is a
     // discrete state change and nothing was thrown (Emil Kowalski, animate-expo §5).
-    const duration = reduced ? 0 : down ? motion.pressIn : motion.pressOut;
-    press.value = withTiming(down ? 1 : 0, { duration, easing: RE_EASE_OUT });
+    Animated.timing(value, {
+      toValue: down ? 1 : 0,
+      duration: reduced ? 0 : down ? motion.pressIn : motion.pressOut,
+      easing: easing.out,
+      useNativeDriver: Platform.OS !== 'web',
+      isInteraction: false,
+    }).start();
   };
   useEffect(() => {
-    press.value = 0;
+    value.stopAnimation();
+    value.setValue(0);
     if (needsPressedState) setPressed(false);
-  }, [disabled, reduced, press, needsPressedState]);
-  const useScale = feedback === 'scale' && !reduced && !disabled;
-  const useOpacity = !disabled && (feedback !== 'scale' || reduced);
-  const animatedStyle = useAnimatedStyle(() => {
-    if (useScale) return { transform: [{ scale: 1 - press.value * 0.03 }] };
-    if (useOpacity) return { opacity: 1 - press.value * 0.3 };
-    return {};
-  }, [useScale, useOpacity]);
+    return () => value.stopAnimation();
+  }, [disabled, reduced, value, needsPressedState]);
   return (
-    <ReanimatedPressable
+    <AnimatedPressable
       // A finger drifting a little while pressing must not cancel the press.
       pressRetentionOffset={16}
       {...props}
@@ -197,7 +190,23 @@ export function MotionPressable({
       }}
       style={[
         typeof style === 'function' ? style({ pressed: pressed && !disabled }) : style,
-        animatedStyle,
+        // A scaled control does not also dim: scale alone reads as physical, and dimming turns the
+        // orange buttons muddy. Plain rows and links keep the iOS highlight.
+        !disabled &&
+          (feedback !== 'scale' || reduced) && {
+            opacity: value.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 0.7],
+              extrapolate: 'clamp',
+            }),
+          },
+        feedback === 'scale' &&
+          !reduced &&
+          !disabled && {
+            transform: [
+              { scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.97] }) },
+            ],
+          },
         Platform.OS === 'web' && { cursor: disabled ? 'auto' : 'pointer' },
       ]}
     />

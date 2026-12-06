@@ -60,9 +60,9 @@ test('light-theme contrast holds on launch, cart banner, games, combo card, and 
   assert.doesNotMatch(layout, /color:\s*'white'/);
 });
 
-test('motion preserves swipe velocity, separates dialog scrim, and runs press on UI thread', () => {
+test('motion preserves swipe velocity, separates dialog scrim, and avoids tap re-renders', () => {
   const motion = read('components/Motion.tsx');
-  assert.match(motion, /from 'react-native-reanimated'/);
+  assert.match(motion, /useNativeDriver:\s*Platform\.OS !== 'web'/);
   assert.match(motion, /const needsPressedState = typeof style === 'function'/);
 
   const sheets = read('components/MotionSheets.tsx');
@@ -70,13 +70,15 @@ test('motion preserves swipe velocity, separates dialog scrim, and runs press on
   assert.match(sheets, /dim\?:\s*string/);
   assert.match(sheets, /rollingClip:\s*\{\s*overflow:\s*'hidden'\s*\}/);
   assert.doesNotMatch(sheets, /const \[shown, setShown\] = useState/);
-
-  const dock = read('components/TabCartDock.tsx');
-  assert.match(dock, /FadeOutDown/);
-  assert.match(dock, /focused && hasCart/);
+  assert.match(sheets, /if \(reduced\) \{\s*cancelAnimation\(opacity\)/);
 
   const cartSheet = read('components/CartSheet.tsx');
   assert.match(cartSheet, /segmentThumb/);
+  assert.match(cartSheet, /setSegmentWidth/);
+  assert.match(cartSheet, /overflow:\s*'hidden'/);
+
+  const orderSheet = read('components/OrderSheet.tsx');
+  assert.match(orderSheet, /authHandleArea:[\s\S]*height:\s*16/);
 });
 
 test('no duplicate Игры heading, fake Welcome dots, or sparkle icon on default Notice', () => {

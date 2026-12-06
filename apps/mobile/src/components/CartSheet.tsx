@@ -125,33 +125,28 @@ export function DiningModePill({
   // 320 pt or large text: the words need the room (Kazakh «Мейрамханада»), icons step aside.
   const icons = width >= 360 && fontScale <= 1.3;
   const selectedIndex = value === 'takeaway' ? 1 : 0;
-  const [trackWidth, setTrackWidth] = useState(0);
+  const [segmentWidth, setSegmentWidth] = useState(0);
   const progress = useSharedValue(selectedIndex);
   useEffect(() => {
     progress.value = reduced ? selectedIndex : withSpring(selectedIndex, spring.snappy);
   }, [selectedIndex, reduced, progress]);
-  const thumbWidth = trackWidth > 8 ? (trackWidth - 8) / 2 : 0;
   const thumbStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: progress.value * thumbWidth }],
+    transform: [{ translateX: progress.value * (segmentWidth + 4) }],
   }));
   return (
     <View
       testID="cart-dining-mode"
       style={s.pill}
-      onLayout={(event) => {
-        const nextWidth = event.nativeEvent.layout.width;
-        if (nextWidth > 0) setTrackWidth(nextWidth);
-      }}
       accessibilityRole="radiogroup"
       accessibilityLabel={t('Способ получения')}
     >
-      {thumbWidth > 0 ? (
+      {segmentWidth > 0 ? (
         <Animated.View
           pointerEvents="none"
-          style={[s.segmentThumb, s.segmentSelected, { width: thumbWidth }, thumbStyle]}
+          style={[s.segmentThumb, s.segmentSelected, { width: segmentWidth }, thumbStyle]}
         />
       ) : null}
-      {diningModes.map(({ mode, label, icon }) => {
+      {diningModes.map(({ mode, label, icon }, index) => {
         const selected = value === mode;
         return (
           <MotionPressable
@@ -163,7 +158,15 @@ export function DiningModePill({
             accessibilityState={{ selected, checked: selected, disabled }}
             disabled={disabled}
             onPress={() => onChange(mode)}
-            style={[s.segment, thumbWidth === 0 && selected && s.segmentSelected]}
+            onLayout={
+              index === 0
+                ? (event) => {
+                    const nextWidth = event.nativeEvent.layout.width;
+                    if (nextWidth > 0) setSegmentWidth(nextWidth);
+                  }
+                : undefined
+            }
+            style={[s.segment, segmentWidth === 0 && selected && s.segmentSelected]}
           >
             {icons ? (
               <Icon name={icon} size={18} color={selected ? colors.white : colors.muted} />
@@ -501,6 +504,7 @@ const s = themed(() =>
       gap: 4,
       padding: 4,
       borderRadius: 26,
+      overflow: 'hidden',
       backgroundColor: tc('#020C24'),
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: tc('#FFFFFF14'),

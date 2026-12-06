@@ -1070,28 +1070,26 @@ export function Cart(props: ScreenProps & { checkout?: CartCheckout }) {
               </View>
             </Animated.View>
           ))}
-          <Animated.View layout={reduced ? undefined : CART_LINE_LAYOUT} style={{ gap: 20 }}>
-            <ComboGiftChoice props={props} />
-            <CartRecommendations props={props} />
-            <CartOffers props={props} />
-            {checkout ? (
-              checkout.comment
-            ) : (
-              <View style={{ gap: 12, paddingVertical: 8 }}>
-                <Heading small style={orderUI.section}>
-                  {t('Детали')}
-                </Heading>
-                <SummaryRow
-                  label={(() => {
-                    const dishes = props.model.cart.reduce((sum, line) => sum + line.quantity, 0);
-                    return t(dishes === 1 ? 'Блюда · 1 шт.' : 'Блюда · {p0} шт.', { p0: dishes });
-                  })()}
-                  value={MinorMoney(total)}
-                />
-                <OrderTotal value={MinorMoney(total)} />
-              </View>
-            )}
-          </Animated.View>
+          <ComboGiftChoice props={props} />
+          <CartRecommendations props={props} />
+          <CartOffers props={props} />
+          {checkout ? (
+            checkout.comment
+          ) : (
+            <View style={{ gap: 12, paddingVertical: 8 }}>
+              <Heading small style={orderUI.section}>
+                {t('Детали')}
+              </Heading>
+              <SummaryRow
+                label={(() => {
+                  const dishes = props.model.cart.reduce((sum, line) => sum + line.quantity, 0);
+                  return t(dishes === 1 ? 'Блюда · 1 шт.' : 'Блюда · {p0} шт.', { p0: dishes });
+                })()}
+                value={MinorMoney(total)}
+              />
+              <OrderTotal value={MinorMoney(total)} />
+            </View>
+          )}
         </>
       )}
     </Page>
@@ -1308,8 +1306,6 @@ const s = themed(() =>
       gap: 24,
       paddingVertical: 8,
       paddingHorizontal: 18,
-      maxWidth: 760,
-      alignSelf: 'center',
     },
     category: {
       minHeight: 48,

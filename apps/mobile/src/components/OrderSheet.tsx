@@ -332,9 +332,9 @@ const s = themed(() =>
     authHandleArea: {
       position: 'absolute',
       top: 0,
-      left: 72,
-      right: 72,
-      height: 36,
+      alignSelf: 'center',
+      width: 96,
+      height: 16,
       zIndex: 5,
     },
     handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.muted, opacity: 0.7 },

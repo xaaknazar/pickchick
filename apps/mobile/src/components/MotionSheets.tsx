@@ -81,7 +81,7 @@ export function SheetModal({
       swipingOut.value = false;
       if (reduced) {
         y.value = 0;
-        shade.value = withTiming(1, { duration: motion.dimIn });
+        shade.value = 1;
         return;
       }
       if (y.value > h) y.value = h;
@@ -104,15 +104,18 @@ export function SheetModal({
     }
     // Swipe-down already started the velocity-preserving exit spring; do not overwrite it.
     if (swipingOut.value) return;
+    if (reduced) {
+      shade.value = 0;
+      finishUnmount();
+      return;
+    }
     shade.value = withTiming(0, { duration: motion.dimOut, easing: EASE_OUT });
     const done = (finished?: boolean) => {
       'worklet';
       if (finished) runOnJS(finishUnmount)();
     };
     const target = heightSV.value > 0 ? heightSV.value : 600;
-    y.value = reduced
-      ? withTiming(0, { duration: motion.dimOut }, done)
-      : withSpring(target, spring.exit, done);
+    y.value = withSpring(target, spring.exit, done);
   }, [visible, mounted, reduced, heightSV, y, shade, swipingOut, startEnter, finishUnmount]);
   const pan = Gesture.Pan()
     .activeOffsetY([-8, 8])
@@ -213,20 +216,30 @@ export function DialogModal({
   const scale = useSharedValue(1.04);
   useEffect(() => {
     if (!mounted) return;
-    if (visible) {
-      opacity.value = withTiming(1, {
-        duration: reduced ? 120 : 200,
-        easing: EASE_OUT,
-      });
-      scale.value = reduced ? 1 : withSpring(1, spring.snappy);
-    } else {
-      if (!reduced) {
-        scale.value = withTiming(0.97, { duration: motion.dialogOut, easing: EASE_OUT });
+    if (reduced) {
+      cancelAnimation(opacity);
+      cancelAnimation(scale);
+      if (visible) {
+        opacity.value = 1;
+        scale.value = 1;
+      } else {
+        opacity.value = 0;
+        unmount();
       }
+      return;
+    }
+    if (visible) {
+      cancelAnimation(opacity);
+      cancelAnimation(scale);
+      opacity.value = withTiming(1, { duration: 200, easing: EASE_OUT });
+      scale.value = withSpring(1, spring.snappy);
+    } else {
+      scale.value = withTiming(0.97, { duration: motion.dialogOut, easing: EASE_OUT });
       opacity.value = withTiming(
         0,
         { duration: motion.dialogOut, easing: EASE_OUT },
         (finished) => {
+          'worklet';
           if (finished) runOnJS(unmount)();
         },
       );

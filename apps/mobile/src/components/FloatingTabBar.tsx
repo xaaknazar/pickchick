@@ -6,9 +6,6 @@ import { Keyboard, Platform, Pressable, StyleSheet, View, useWindowDimensions } 
 import type { BottomTabBarProps } from 'expo-router/tabs';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
-  FadeInDown,
-  FadeOutDown,
   interpolateColor,
   runOnJS,
   useAnimatedStyle,
@@ -21,7 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { TabIcon } from './UI';
 import { TabCartDock } from './TabCartDock';
-import { curve, useReducedMotion } from './Motion';
+import { useReducedMotion } from './Motion';
 import { TabBarGlass } from './GlassButton';
 import { colors, font, themed, tc } from '../theme';
 import { haptic, tabHaptic } from '../haptics';
@@ -40,9 +37,6 @@ import {
   tabSelection,
   tabSelectionSpring,
 } from '../tab-bar-metrics';
-
-const TAB_BAR_ENTER = FadeInDown.duration(220).easing(Easing.bezier(...curve.out));
-const TAB_BAR_EXIT = FadeOutDown.duration(160).easing(Easing.bezier(...curve.out));
 
 // Owner 27.10.2026: three tabs; the profile opens from the top header.
 type TabName = 'menu' | 'events' | 'orders';
@@ -335,18 +329,13 @@ export function FloatingTabBar({
     });
 
   const activeRoute = state.routes[state.index];
-  // The keyboard hides the tab bar and the cart bar docked on it together; smooth enter/exit.
+  // The keyboard hides the tab bar and the cart bar docked on it together.
   if (keyboardVisible) return null;
   // One layer above every tab screen (owner 28.10.2026): the cart bar (quick pay) is laid out
   // right on top of the tab capsule, so it can never slip under the tabs, whatever the tab bar's
   // real height, the safe area or a screen's frame (TabCartDock).
   return (
-    <Animated.View
-      entering={reduced ? undefined : TAB_BAR_ENTER}
-      exiting={reduced ? undefined : TAB_BAR_EXIT}
-      pointerEvents="box-none"
-      style={[s.host, { bottom: metrics.bottom }]}
-    >
+    <View pointerEvents="box-none" style={[s.host, { bottom: metrics.bottom }]}>
       <TabCartDock
         preview={designPreview(params?.preview)}
         resume={state.routes[state.index]?.name === 'menu'}
@@ -437,7 +426,7 @@ export function FloatingTabBar({
           </GestureHandlerRootView>
         </View>
       </View>
-    </Animated.View>
+    </View>
   );
 }
 

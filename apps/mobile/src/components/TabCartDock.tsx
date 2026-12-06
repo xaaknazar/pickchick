@@ -1,6 +1,6 @@
 import { useIsFocused, useRouter } from 'expo-router';
 import { View } from 'react-native';
-import Animated, { Easing, FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import Animated, { Easing, FadeInDown } from 'react-native-reanimated';
 import { curve, useReducedMotion } from './Motion';
 import { useMobile } from '../store';
 import { CartShortcut } from './CartShortcut';
@@ -9,10 +9,8 @@ import { PaymentResumeBanner } from './PaymentResumeBanner';
 /**
  * The bar rises like a toast: 300 ms strong ease-out, no spring (nothing was thrown), built once
  * at module scope rather than on every render (Emil Kowalski, animate-expo «Toast»).
- * Exits faster than it enters (180 ms).
  */
 const DOCK_ENTER = FadeInDown.duration(300).easing(Easing.bezier(...curve.out));
-const DOCK_EXIT = FadeOutDown.duration(180).easing(Easing.bezier(...curve.out));
 
 /**
  * The cart bar (quick pay) of Меню, События and Заказы, drawn by the tab bar itself, right on top
@@ -48,7 +46,6 @@ export function TabCartDock({
   const router = useRouter();
   const focused = useIsFocused();
   const reduced = useReducedMotion();
-  const hasCart = model.cart.length > 0;
   return (
     <View
       testID="tab-cart-dock"
@@ -60,12 +57,11 @@ export function TabCartDock({
       {focused && resume && !preview ? (
         <PaymentResumeBanner cartBelow={model.cart.length > 0} />
       ) : null}
-      {focused && hasCart ? (
-        // Mounts when the first item enters the basket and fades down cleanly when cleared.
-        <Animated.View
-          entering={reduced ? undefined : DOCK_ENTER}
-          exiting={reduced ? undefined : DOCK_EXIT}
-        >
+      {focused ? (
+        // The bar comes back (a sheet over it closed, a new item) rising instead of appearing
+        // in one frame. Keep CartShortcut mounted while focused so seenCount and availability
+        // stay live even when the cart empties.
+        <Animated.View entering={reduced ? undefined : DOCK_ENTER}>
           <CartShortcut
             model={model}
             aboveTabBar
