@@ -113,9 +113,22 @@ def verify_artifact(root, sha):
         d.require(required in manifest['files'], 'Required design asset missing')
 
 
-def portal_http():
+SESSION_FILE_ONLY = {'enabled': True, 'authenticated': False}
+SESSION_WITH_INVITES = {'enabled': True, 'authenticated': False, 'invites': True}
+
+
+def session_invites():
+    """Anonymous session answer; a portal with the cloud users key also says invites: true."""
     status, _, body = d.http('https://pickchick.kz/backoffice/auth/session')
-    d.require(status == 200 and json.loads(body) == {'enabled': True, 'authenticated': False}, 'Session guard failed')
+    state = json.loads(body) if status == 200 else None
+    d.require(state in (SESSION_FILE_ONLY, SESSION_WITH_INVITES), 'Session guard failed')
+    return state == SESSION_WITH_INVITES
+
+
+def portal_http(invites=None):
+    """invites None: either known anonymous answer (callers that do not change the users key)."""
+    current = session_invites()
+    d.require(invites is None or current == invites, 'Session guard failed')
     d.require(d.http('https://pickchick.kz/backoffice/api/v1/admin/catalog/branches')[0] == 401, 'Anonymous API exposed')
     d.require(d.http('https://pickchick.kz/backoffice/')[0] == 200, 'Portal unavailable')
 
@@ -205,6 +218,7 @@ def main(a):
         d.require(inspect(NAME)['Id'] == old['Id'], 'Portal changed before replacement')
         rollback_name = NAME+'-backup-'+a.source_sha[:12]
         users = users_env(USERS_KEY, private.stat().st_uid, private.stat().st_gid)
+        previous_invites = session_invites()
         def create():
             env_file = None
             if users is not None:
@@ -226,9 +240,9 @@ def main(a):
         def verify():
             unchanged()
             d.require(inspect(NAME)['Image'] == candidate['Id'], 'Installed portal image differs')
-            portal_http()
+            portal_http(users is not None)
             published_assets(root)
-        replace_container(rollback_name, create, verify, lambda: (unchanged(), portal_http()))
+        replace_container(rollback_name, create, verify, lambda: (unchanged(), portal_http(previous_invites)))
         result = {'source_sha': a.source_sha, 'previous_sha': a.expected_portal_sha, 'rollback_container': rollback_name,
                   'url': 'https://pickchick.kz/backoffice/', 'healthy': True, 'assets_verified': True,
                   'image': candidate['Id'], 'private_backup_restore': 'passed',
