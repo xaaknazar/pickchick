@@ -127,7 +127,7 @@ export function LoyaltyCard({ preview, onPress }: { preview: boolean; onPress: (
       accessibilityLabel={t('Открыть мои Чики')}
       testID="loyalty-card"
       onLayout={(event) => setCardHeight(event.nativeEvent.layout.height)}
-      style={({ pressed }) => [brand.loyalty, pressed && ui.pressed]}
+      style={brand.loyalty}
     >
       <Image
         source={assets.skyline}
@@ -184,13 +184,10 @@ export function FeatureTile({
   useLocale();
   return (
     <Pressable
+      feedback="scale"
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [
-        brand.tile,
-        orange && { backgroundColor: tc('#432C25') },
-        pressed && ui.pressed,
-      ]}
+      style={[brand.tile, orange && { backgroundColor: tc('#432C25') }]}
     >
       <Icon name={icon} color={orange ? colors.accent : tc('#92BCFF')} size={30} />
       <Heading small style={{ fontSize: 20, marginTop: 14 }}>
@@ -224,11 +221,7 @@ export function DiningSelector({
           aria-checked={value === option.value}
           accessibilityState={{ selected: value === option.value, checked: value === option.value }}
           onPress={() => onChange(option.value)}
-          style={({ pressed }) => [
-            brand.segmentItem,
-            value === option.value && brand.segmentSelected,
-            pressed && ui.pressed,
-          ]}
+          style={[brand.segmentItem, value === option.value && brand.segmentSelected]}
         >
           <Body
             style={{

@@ -21,7 +21,7 @@ import {
 } from 'react-native';
 
 // One live preference for the whole application; no listener per card or button.
-const MotionContext = createContext(true);
+const MotionContext = createContext(false);
 const MotionReadyContext = createContext(false);
 export const motion = {
   // Press feedback lives in the 100-160 ms band (Emil Kowalski, animate-expo §5/§7).
@@ -45,7 +45,7 @@ export const motion = {
  *  - inOut: something moving across the screen (a tab pill, a logo zooming through);
  *  - sheet: the iOS sheet curve, for drawers without a spring.
  * `curve` holds the cubic-bezier points; `easing` is React Native's Animated form, and
- * Reanimated takes `ReEasing.bezier(...curve.out)` (see MotionSheets).
+ * Reanimated takes `Easing.bezier(...curve.out)` (see MotionSheets).
  */
 export const curve = {
   out: [0.23, 1, 0.32, 1],
@@ -94,8 +94,14 @@ export function animatedSpring(response: number, dampingRatio: number) {
   return { stiffness: omega * omega, damping: 2 * dampingRatio * omega, mass: 1 };
 }
 export function MotionProvider({ children }: { children: ReactNode }) {
-  const [reduced, setReduced] = useState(true);
-  const [ready, setReady] = useState(false);
+  const [reduced, setReduced] = useState(() =>
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+  const [ready, setReady] = useState(Platform.OS === 'web');
   useEffect(() => {
     if (Platform.OS === 'web') {
       const query = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -106,7 +112,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
       return () => query.removeEventListener('change', update);
     }
     let mounted = true;
-    // Unknown preference stays conservative, but cannot block launch indefinitely.
+    // Unknown preference cannot block launch indefinitely.
     const timeout = setTimeout(() => {
       if (mounted) setReady(true);
     }, 1000);
@@ -144,25 +150,26 @@ export function MotionPressable({
 }: PressableProps & { feedback?: 'opacity' | 'scale' }) {
   const reduced = useReducedMotion();
   const value = useRef(new Animated.Value(0)).current;
+  const needsPressedState = typeof style === 'function';
   const [pressed, setPressed] = useState(false);
-  const animate = (pressed: boolean) => {
+  const animate = (down: boolean) => {
     value.stopAnimation();
     // Feedback on press-in, at once; the release is a short ease-out, not a spring: a press is a
     // discrete state change and nothing was thrown (Emil Kowalski, animate-expo §5).
     Animated.timing(value, {
-      toValue: pressed ? 1 : 0,
-      duration: reduced ? 0 : pressed ? motion.pressIn : motion.pressOut,
+      toValue: down ? 1 : 0,
+      duration: reduced ? 0 : down ? motion.pressIn : motion.pressOut,
       easing: easing.out,
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
       isInteraction: false,
     }).start();
   };
   useEffect(() => {
     value.stopAnimation();
     value.setValue(0);
-    setPressed(false);
+    if (needsPressedState) setPressed(false);
     return () => value.stopAnimation();
-  }, [disabled, reduced, value]);
+  }, [disabled, reduced, value, needsPressedState]);
   return (
     <AnimatedPressable
       // A finger drifting a little while pressing must not cancel the press.
@@ -171,13 +178,13 @@ export function MotionPressable({
       disabled={disabled}
       onPressIn={(event) => {
         if (!disabled) {
-          setPressed(true);
+          if (needsPressedState) setPressed(true);
           animate(true);
         }
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
-        setPressed(false);
+        if (needsPressedState) setPressed(false);
         animate(false);
         onPressOut?.(event);
       }}

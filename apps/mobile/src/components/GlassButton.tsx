@@ -331,7 +331,9 @@ export function TabBarGlass({ radius }: { radius: number }) {
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.clip, round]}>
       {surface === 'blur' && Platform.OS === 'ios' ? (
         <BlurView
-          tint="systemChromeMaterialDark"
+          tint={
+            colors.scheme === 'light' ? 'systemChromeMaterialLight' : 'systemChromeMaterialDark'
+          }
           intensity={100}
           style={[StyleSheet.absoluteFill, s.clip, round]}
         />

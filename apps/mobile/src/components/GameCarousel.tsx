@@ -1,6 +1,6 @@
 import { Text } from './LocalizedText';
 import { localize, t, useLocale } from '../i18n';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, type ImageContentPosition } from 'expo-image';
 import {
   Platform,
@@ -13,9 +13,10 @@ import {
   type NativeSyntheticEvent,
   type ViewStyle,
 } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { carouselIndex } from '../games/order-games';
 import { colors, font, themed, tc } from '../theme';
-import { MotionPressable } from './Motion';
+import { MotionPressable, spring, useReducedMotion } from './Motion';
 import { Icon } from './UI';
 
 export type CarouselGame<Id extends string = string> = {
@@ -46,12 +47,23 @@ const webTrack = (inset: number) =>
     : {}) as ViewStyle;
 const webCard = (Platform.OS === 'web' ? { scrollSnapAlign: 'start' } : {}) as ViewStyle;
 
+function CarouselDot({ active, testID }: { active: boolean; testID: string }) {
+  const reduced = useReducedMotion();
+  const width = useSharedValue(active ? 18 : 6);
+  useEffect(() => {
+    const target = active ? 18 : 6;
+    width.value = reduced ? target : withSpring(target, spring.snappy);
+  }, [active, reduced, width]);
+  const dotStyle = useAnimatedStyle(() => ({ width: width.value }));
+  return <Animated.View testID={testID} style={[s.dot, active && s.dotActive, dotStyle]} />;
+}
+
 /** Horizontal game posters with a peeking next card. Never scrolls by itself. */
 export function GameCarousel<Id extends string>({
   title,
   games,
   onOpen,
-  inset = 20,
+  inset = 18,
   testID = 'order-games',
 }: {
   title: string;
@@ -71,15 +83,15 @@ export function GameCarousel<Id extends string>({
   const several = games.length > 1;
   // Below ~280 pt the title and the button cannot share a row without cutting the name.
   const stacked = cardWidth < 280;
-  const onScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
-    setIndex(
-      carouselIndex(
-        nativeEvent.contentOffset.x,
-        interval,
-        games.length,
-        nativeEvent.contentSize.width - nativeEvent.layoutMeasurement.width,
-      ),
+  const onScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = carouselIndex(
+      nativeEvent.contentOffset.x,
+      interval,
+      games.length,
+      nativeEvent.contentSize.width - nativeEvent.layoutMeasurement.width,
     );
+    setIndex((prev) => (prev === next ? prev : next));
+  };
   return (
     <View testID={testID} style={s.root}>
       <View style={[s.header, { paddingHorizontal: inset }]}>
@@ -159,11 +171,7 @@ export function GameCarousel<Id extends string>({
           importantForAccessibility="no-hide-descendants"
         >
           {games.map((game, i) => (
-            <View
-              key={game.id}
-              testID={`${testID}-dot-${i}`}
-              style={[s.dot, i === current && s.dotActive]}
-            />
+            <CarouselDot key={game.id} testID={`${testID}-dot-${i}`} active={i === current} />
           ))}
         </View>
       ) : null}
@@ -222,14 +230,14 @@ const s = themed(() =>
       fontFamily: font.display,
       fontSize: 24,
       lineHeight: 31,
-      color: colors.white,
+      color: colors.pure,
       ...textShadow,
     },
     cardText: {
       fontFamily: font.medium,
       fontSize: 12.5,
       lineHeight: 17,
-      color: tc('#E6EEFF'),
+      color: '#E6EEFF',
       ...textShadow,
     },
     play: {
@@ -244,6 +252,6 @@ const s = themed(() =>
     playText: { fontFamily: font.bold, fontSize: 15, lineHeight: 20, color: colors.orangeInk },
     dots: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 },
     dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: tc('#2A3E66') },
-    dotActive: { width: 18, backgroundColor: colors.accent },
+    dotActive: { backgroundColor: colors.accent },
   }),
 );

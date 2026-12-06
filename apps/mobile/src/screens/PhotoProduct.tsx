@@ -199,7 +199,7 @@ export function PhotoProduct(props: Props) {
             width: extraWidth - 24,
             height: 104,
             borderRadius: 12,
-            backgroundColor: '#FFFFFF',
+            backgroundColor: colors.photo,
           }}
           accessible={false}
         />
@@ -926,6 +926,7 @@ export function PhotoProduct(props: Props) {
                 </Text>
               ) : null}
               <Pressable
+                feedback="scale"
                 testID="photo-replacement-apply"
                 accessibilityRole="button"
                 disabled={!replacement || !!replacementReason}
@@ -942,6 +943,12 @@ export function PhotoProduct(props: Props) {
                   }
                 }}
               >
+                <GlassFill
+                  radius={30}
+                  place="button"
+                  tint={priceButton.surface}
+                  interactive={!!replacement && !replacementReason}
+                />
                 <Text style={s.addText}>{t('Готово')}</Text>
               </Pressable>
             </View>
@@ -1128,7 +1135,7 @@ function makeStyles(blue: boolean) {
       maxWidth: 560,
     },
     serving: { fontFamily: font.medium, fontSize: 13, color: muted },
-    choices: { paddingHorizontal: 20, gap: 10, maxWidth: 680, width: '100%', alignSelf: 'center' },
+    choices: { paddingHorizontal: 18, gap: 10, maxWidth: 760, width: '100%', alignSelf: 'center' },
     sectionTitle: {
       fontFamily: font.heading,
       fontSize: 21,
@@ -1176,7 +1183,7 @@ function makeStyles(blue: boolean) {
     },
     nutritionLabel: { fontFamily: font.medium, fontSize: 12, lineHeight: 18, color: ink },
     extrasSection: { gap: 14, marginTop: 24 },
-    extrasTrack: { gap: 12, paddingHorizontal: 20, paddingBottom: 4 },
+    extrasTrack: { gap: 12, paddingHorizontal: 18, paddingBottom: 4 },
     extraCard: {
       padding: 10,
       gap: 6,
@@ -1250,7 +1257,7 @@ function makeStyles(blue: boolean) {
       paddingHorizontal: 12,
       paddingBottom: 20,
       alignItems: 'stretch',
-      maxWidth: 768,
+      maxWidth: 760,
       alignSelf: 'center',
       width: '100%',
     },
@@ -1283,7 +1290,7 @@ function makeStyles(blue: boolean) {
     },
     check: { position: 'absolute', top: 7, right: 7 },
     optionPhoto: {
-      backgroundColor: '#FFFFFF',
+      backgroundColor: colors.photo,
       borderRadius: 12,
       overflow: 'hidden',
       alignItems: 'center',

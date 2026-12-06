@@ -52,7 +52,7 @@ function ProfileRow({
       accessibilityState={{ disabled: !onPress }}
       disabled={!onPress}
       onPress={onPress}
-      style={({ pressed }) => [s.row, !last && s.divider, pressed && s.pressed]}
+      style={[s.row, !last && s.divider]}
     >
       <View style={s.rowIcon}>
         <Icon name={icon} size={21} color={tc('#B8D0FF')} />
@@ -181,11 +181,12 @@ export function Profile(props: ScreenProps) {
                 </View>
                 {account.account ? (
                   <Pressable
+                    feedback="scale"
                     testID="profile-edit"
                     accessibilityRole="button"
                     accessibilityLabel={t('Редактировать профиль')}
                     onPress={() => props.navigate('M04')}
-                    style={({ pressed }) => [s.edit, pressed && s.pressed]}
+                    style={s.edit}
                   >
                     <Icon name="create-outline" size={18} color={tc('#BDD3FF')} />
                   </Pressable>
@@ -197,12 +198,13 @@ export function Profile(props: ScreenProps) {
                     {t('Войдите, чтобы оформить заказ и сохранить свои данные.')}
                   </Text>
                   <Pressable
+                    feedback="scale"
                     testID="profile-sign-in"
                     accessibilityRole="button"
                     accessibilityState={{ disabled: account.busy }}
                     disabled={account.busy}
                     onPress={() => props.navigate('M02')}
-                    style={({ pressed }) => [s.signIn, (pressed || account.busy) && s.pressed]}
+                    style={[s.signIn, account.busy && { opacity: 0.5 }]}
                   >
                     <Text style={s.signInLabel}>{t('Войти по номеру')}</Text>
                     <Icon name="arrow-forward" size={20} color={colors.orangeInk} />
@@ -257,11 +259,12 @@ export function Profile(props: ScreenProps) {
             ] as const
           ).map((item) => (
             <Pressable
+              feedback="scale"
               key={item.id}
               testID={item.id}
               accessibilityRole="button"
               onPress={() => props.navigate(item.screen)}
-              style={({ pressed }) => [s.shortcut, pressed && s.pressed]}
+              style={s.shortcut}
             >
               <Icon name={item.icon} size={24} color={tc('#BDD3FF')} />
               <Text style={s.shortcutTitle}>{localize(item.title)}</Text>
@@ -295,7 +298,7 @@ export function Profile(props: ScreenProps) {
               style={s.loyalty}
             >
               <View style={s.loyaltyIcon}>
-                <Icon name="sparkles-outline" size={24} color={colors.accentIcon} />
+                <Icon name="ribbon-outline" size={24} color={colors.accentIcon} />
               </View>
               <View style={s.flex}>
                 <Text style={s.loyaltyTitle}>{t('Мои Чики и уровни')}</Text>

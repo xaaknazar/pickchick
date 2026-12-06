@@ -59,7 +59,8 @@ export function TabCartDock({
       ) : null}
       {focused ? (
         // The bar comes back (a sheet over it closed, a new item) rising instead of appearing
-        // in one frame.
+        // in one frame. Keep CartShortcut mounted while focused so seenCount and availability
+        // stay live even when the cart empties.
         <Animated.View entering={reduced ? undefined : DOCK_ENTER}>
           <CartShortcut
             model={model}

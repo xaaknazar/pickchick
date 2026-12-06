@@ -17,6 +17,7 @@ import { Manrope_400Regular } from '@expo-google-fonts/manrope/400Regular';
 import { Manrope_600SemiBold } from '@expo-google-fonts/manrope/600SemiBold';
 import { Manrope_700Bold } from '@expo-google-fonts/manrope/700Bold';
 import { ActivityIndicator, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { MobileProvider } from '../store';
 import { ThemeController, useThemeRestored } from '../theme-preference';
 import { AccountProvider } from '../useAccount';
@@ -48,7 +49,7 @@ function AppLayout() {
   });
   const loaded = fontsLoaded && themeRestored;
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
       <View
         style={{ flex: 1 }}
         pointerEvents={introDone ? 'auto' : 'none'}
@@ -58,7 +59,7 @@ function AppLayout() {
       >
         {error ? (
           <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
-            <Text style={{ color: 'white', fontSize: 18 }}>
+            <Text style={{ color: colors.text, fontSize: 18 }}>
               {t('Не удалось загрузить приложение. Закройте и откройте PickChick снова.')}
             </Text>
           </View>
@@ -131,7 +132,9 @@ function AppLayout() {
             </MobileProvider>
           </AccountProvider>
         ) : (
-          <ActivityIndicator accessibilityLabel={t('Загрузка PickChick')} color={colors.accent} />
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator accessibilityLabel={t('Загрузка PickChick')} color={colors.accent} />
+          </View>
         )}
       </View>
       {!introDone ? (
@@ -141,6 +144,6 @@ function AppLayout() {
           onComplete={() => setIntroDone(true)}
         />
       ) : null}
-    </View>
+    </GestureHandlerRootView>
   );
 }

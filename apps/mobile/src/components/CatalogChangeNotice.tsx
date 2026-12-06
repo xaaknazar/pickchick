@@ -14,7 +14,7 @@ export function CatalogChangeNotice({
 }) {
   useLocale();
   return (
-    <View testID="cart-prices-updated" accessibilityLiveRegion="polite">
+    <View testID="cart-prices-updated" accessibilityLiveRegion="polite" style={{ gap: 12 }}>
       <Notice title={t('Меню обновилось')} warning>
         {localize(message)}
       </Notice>

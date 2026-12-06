@@ -1,8 +1,9 @@
-import { tc } from '../theme';
+import { colors } from '../theme';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Animated, Keyboard, StyleSheet, View } from 'react-native';
-import { animatedSpring, easing, useReducedMotion } from '../components/Motion';
+import Reanimated, { Easing as ReEasing, FadeIn, FadeOut } from 'react-native-reanimated';
+import { animatedSpring, curve, easing, useReducedMotion } from '../components/Motion';
 import { OrderSheet, SheetBackLayer } from '../components/OrderSheet';
 import { AuthWelcome } from '../components/AuthWelcome';
 import { Phone, Otp } from '../screens/AuthScreens';
@@ -14,6 +15,9 @@ import { useAccount } from '../useAccount';
 import { useMobile } from '../store';
 import { designPreview } from '../store-build';
 import type { ScreenId, ScreenProps } from '../model';
+
+const AUX_ENTER = FadeIn.duration(200).easing(ReEasing.bezier(...curve.out));
+const AUX_EXIT = FadeOut.duration(150).easing(ReEasing.bezier(...curve.out));
 
 export default function Auth() {
   const router = useRouter();
@@ -213,7 +217,11 @@ export default function Auth() {
                 )}
               </Animated.View>
               {auxiliary ? (
-                <View style={[StyleSheet.absoluteFill, { backgroundColor: tc('#0A1020') }]}>
+                <Reanimated.View
+                  entering={reducedMotion ? undefined : AUX_ENTER}
+                  exiting={reducedMotion ? undefined : AUX_EXIT}
+                  style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}
+                >
                   {/* Android Back closes the documents or support page, not the whole sign-in. */}
                   <SheetBackLayer onBack={() => setAuxiliary(null)} />
                   {auxiliary === 'M33' ? (
@@ -221,7 +229,7 @@ export default function Auth() {
                   ) : (
                     <Support {...props} screenId="M31" goBack={() => setAuxiliary(null)} />
                   )}
-                </View>
+                </Reanimated.View>
               ) : null}
             </View>
           );

@@ -45,7 +45,7 @@ export const ordersPalette = themed(() => ({
   readyTile: tc('rgba(47,122,98,0.25)'),
   readyBadgeText: tc('#0B3B2A'),
   cancelled: tc('#FFB3C6'),
-  photo: tc('#F7F3EC'),
+  photo: colors.photo,
 }));
 
 // Same supplied scenes as the tracker (OrderChef); static here, no crossfade in a list.
@@ -128,7 +128,7 @@ function PhotoCellView({
       ) : source ? (
         <Image source={source.image} contentFit="cover" style={s.fill} />
       ) : (
-        <Icon name="restaurant-outline" color={colors.background} size={20} />
+        <Icon name="restaurant-outline" color={colors.muted} size={20} />
       )}
     </View>
   );
@@ -723,7 +723,7 @@ export function OrdersEmpty({ onMenu }: { onMenu(): void }) {
 
 export const ordersPageStyle = themed(() =>
   StyleSheet.create({
-    content: { paddingHorizontal: 16, gap: 20, paddingTop: 4 },
+    content: { paddingHorizontal: 18, gap: 20, paddingTop: 4 },
   }),
 );
 
@@ -740,7 +740,7 @@ const s = themed(() =>
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 12,
-      paddingHorizontal: 16,
+      paddingHorizontal: 18,
       paddingTop: 2,
       paddingBottom: 12,
     },

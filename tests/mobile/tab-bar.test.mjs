@@ -182,7 +182,10 @@ test('the platter flows like iOS 26: a gel stretch mid-way, round at rest, the l
     glassLayer,
     /export function TabBarGlass[\s\S]*<GlassView[\s\S]*glassEffectStyle="regular"/,
   );
-  assert.match(glassLayer, /tint="systemChromeMaterialDark"/);
+  assert.match(
+    glassLayer,
+    /tint=\{\s*colors\.scheme === 'light' \? 'systemChromeMaterialLight' : 'systemChromeMaterialDark'\s*\}/,
+  );
   assert.ok(
     !existsSync(new URL('../../apps/mobile/src/components/TabActiveCapsule.tsx', import.meta.url)),
   );
