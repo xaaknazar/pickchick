@@ -484,8 +484,11 @@ test('a paid POS day reaches the cloud through order_commercial, kitchen, cashie
     );
     assert.equal(closed.discrepancy_minor, '0');
 
-    // posSales: every event of the day in its transaction's order, one strictly ordered batch.
-    const outbox = (await pool.query('SELECT * FROM pos_sale_outbox ORDER BY sequence')).rows;
+    // posSales: every event of the day in its transaction's order, one strictly ordered batch. The
+    // journal events of edge 037 (kind 'audit') travel in the same batch; the sales order is
+    // checked without them.
+    const all = (await pool.query('SELECT * FROM pos_sale_outbox ORDER BY sequence')).rows;
+    const outbox = all.filter((row) => row.kind !== 'audit');
     assert.deepEqual(
       outbox.map((row) => row.kind),
       [
@@ -497,7 +500,7 @@ test('a paid POS day reaches the cloud through order_commercial, kitchen, cashie
       ],
     );
     const batch = parsePosSaleBatch({
-      events: outbox.map((row) => ({
+      events: all.map((row) => ({
         event_id: row.event_id,
         branch_id: row.branch_id,
         sequence: row.sequence,
@@ -506,8 +509,19 @@ test('a paid POS day reaches the cloud through order_commercial, kitchen, cashie
         payload: row.payload,
       })),
     });
-    assert.equal(batch.events.length, outbox.length);
-    for (const row of outbox) assert.equal(row.payload_hash, hashJson(row.payload));
+    assert.equal(batch.events.length, all.length);
+    for (const row of all) assert.equal(row.payload_hash, hashJson(row.payload));
+    assert.deepEqual(
+      all.filter((row) => row.kind === 'audit').map((row) => row.payload.action),
+      [
+        'ordering.opened',
+        'cash_shift.opened',
+        'pos_sale.voided',
+        'pos_sale.refunded',
+        'cash_shift.movement',
+        'cash_shift.closed',
+      ],
+    );
     const zReport = outbox.at(-1).payload.report;
     assert.deepEqual(
       [
@@ -704,7 +718,10 @@ test('pos_sale off: an unpaid day keeps the old stream payloads byte for byte on
         },
       );
       assert.equal(
-        Number((await pool.query('SELECT count(*) FROM pos_sale_outbox')).rows[0].count),
+        Number(
+          (await pool.query("SELECT count(*) FROM pos_sale_outbox WHERE kind<>'audit'")).rows[0]
+            .count,
+        ),
         0,
       );
       const commercial = await commercialEvents(pool);
@@ -871,6 +888,9 @@ test('restored edge database on the real 026 (CR cloud-5): the fence moves posSa
       tenders: [{ method: 'cash', amount_minor: '349000' }],
       cash_tendered_minor: '349000',
     };
+    // The journal events of the desk set-up (edge 037: order intake opened, cash shift opened) were
+    // accepted long before.
+    assert.deepEqual(await deliverToInbox(ctx, await pendingPosSales(pool)), ['new', 'new']);
     // Kept: sold and accepted by the cloud before the copy was taken.
     const kept = await sell(ctx, cash);
     assert.deepEqual(await deliverToInbox(ctx, await pendingPosSales(pool)), ['new', 'new']);
@@ -977,7 +997,8 @@ test('restored edge database on the real 026 (CR cloud-5): the fence moves posSa
     const pending = await pendingPosSales(pool);
     assert.deepEqual(
       pending.map((event) => event.kind),
-      ['sale', 'fiscal', 'sale', 'fiscal', 'fiscal', 'fiscal', 'fiscal', 'shift_report'],
+      // The close is also a journal event (edge 037), after the Z of its transaction.
+      ['sale', 'fiscal', 'sale', 'fiscal', 'fiscal', 'fiscal', 'fiscal', 'shift_report', 'audit'],
     );
     // Every pending event is a valid wire event as stored.
     assert.equal(
@@ -999,12 +1020,12 @@ test('restored edge database on the real 026 (CR cloud-5): the fence moves posSa
     assert.deepEqual(await deliverToInbox(ctx, pending), [
       'duplicate',
       'duplicate',
-      ...Array(6).fill('new'),
+      ...Array(7).fill('new'),
     ]);
     assert.deepEqual(await pendingPosSales(pool), []);
     // The Z counts what the restored desk sold (kept, copied, next); the cloud also holds the
     // lost sale. That Z is CR cloud-5 item 2 (the cloud owner command), not a sequence matter.
-    const z = pending.at(-1).payload.report;
+    const z = pending.at(-2).payload.report;
     assert.deepEqual([z.orders.count, z.cash_sales_minor], [3, '1047000']);
     assert.equal(
       Number(

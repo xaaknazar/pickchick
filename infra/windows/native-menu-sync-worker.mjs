@@ -58,6 +58,19 @@ export function registerSettingsSyncMode(env = process.env) {
     throw new Error('EDGE_REGISTER_SETTINGS_SYNC_MODE must be auto, off or apply');
   return value;
 }
+/**
+ * Staff roster (edge schema035, «Сотрудники и ПИН из кабинета») rides in the same worker and
+ * role, on the station plan schedule. auto (default, variable absent): runs only on an edge whose
+ * ledger has 035 and after the 034 -> 035 upgrade granted this role its staff roster rights;
+ * before that it never contacts the cloud. off: never touched. apply: applies delivered rosters.
+ * Requires EDGE_MENU_SYNC_MODE other than off.
+ */
+export function staffRosterSyncMode(env = process.env) {
+  const value = env.EDGE_STAFF_ROSTER_SYNC_MODE ?? 'auto';
+  if (!['auto', 'off', 'apply'].includes(value))
+    throw new Error('EDGE_STAFF_ROSTER_SYNC_MODE must be auto, off or apply');
+  return value;
+}
 /** A station plan check while idle; the cloud or schema024 rights missing: once a minute. */
 export const STATION_PLAN_IDLE_MS = 10000;
 export const STATION_PLAN_UNAVAILABLE_MS = 60000;
@@ -183,6 +196,8 @@ export async function runMenuSyncLoop({
   stationPlans,
   // { mode: 'auto'|'off'|'apply', sync() } for register settings (schema031); absent means off.
   registerSettings,
+  // { mode: 'auto'|'off'|'apply', sync() } for the staff roster (schema035); absent means off.
+  staffRoster,
   now = Date.now,
 }) {
   if (mode === 'off') {
@@ -191,6 +206,8 @@ export async function runMenuSyncLoop({
       log({ event: 'station_plan_sync_disabled', reason: 'MENU_SYNC_OFF' });
     if (registerSettings?.mode === 'apply')
       log({ event: 'register_settings_sync_disabled', reason: 'MENU_SYNC_OFF' });
+    if (staffRoster?.mode === 'apply')
+      log({ event: 'staff_roster_sync_disabled', reason: 'MENU_SYNC_OFF' });
     if (!once) while (!signal.aborted) await wait(60000);
     return { exitCode: 0 };
   }
@@ -212,6 +229,18 @@ export async function runMenuSyncLoop({
           sync: registerSettings.sync,
           mode: 'apply',
           event: 'register_settings_sync',
+          log,
+          now,
+          random,
+        })
+      : null;
+  // Same isolated schedule; syncStaffRosterOnce answers schema_missing/grants_missing locally.
+  const rosterStep =
+    staffRoster && staffRoster.mode !== 'off'
+      ? stationPlanStepper({
+          sync: staffRoster.sync,
+          mode: 'apply',
+          event: 'staff_roster_sync',
           log,
           now,
           random,
@@ -261,6 +290,7 @@ export async function runMenuSyncLoop({
     }
     if (stationStep && !drain && !(await stationStep(once)) && once) exitCode = 1;
     if (settingsStep && !drain && !(await settingsStep(once)) && once) exitCode = 1;
+    if (rosterStep && !drain && !(await rosterStep(once)) && once) exitCode = 1;
     if (once || signal.aborted) break;
     if (!drain) await wait(menuSyncRetryDelay(failures, random));
   } while (!signal.aborted);
@@ -291,6 +321,7 @@ async function main() {
   const mode = menuSyncMode(),
     stationMode = stationPlanSyncMode(),
     settingsMode = registerSettingsSyncMode(),
+    rosterMode = staffRosterSyncMode(),
     config = loadConfig('edge'),
     origin = process.env.EDGE_MENU_SYNC_CLOUD_ORIGIN;
   validateWorkerConfig(config, process.env, origin, branchId, deviceId);
@@ -307,6 +338,7 @@ async function main() {
         log,
         stationPlans: { mode: stationMode },
         registerSettings: { mode: settingsMode },
+        staffRoster: { mode: rosterMode },
       })
     ).exitCode;
     return;
@@ -365,6 +397,16 @@ async function main() {
         mode: settingsMode,
         sync: async () =>
           sync.syncRegisterSettingsOnce(
+            pool,
+            branchId,
+            origin,
+            await readWindowsIdentity(identityPath, DeviceIdentitySchema, branchId, deviceId),
+          ),
+      },
+      staffRoster: {
+        mode: rosterMode,
+        sync: async () =>
+          sync.syncStaffRosterOnce(
             pool,
             branchId,
             origin,

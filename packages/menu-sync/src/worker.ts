@@ -11,6 +11,7 @@ import type { DeviceIdentity, EdgeMenuFeature, MenuRejectReason } from '@pickchi
 import type { DatabasePool } from '@pickchick/database';
 import { applyMenu, readActiveMenuState } from './edge.js';
 import { SyncError } from './common.js';
+import { woltChannelInstalled } from './register-settings.js';
 import { deviceRequest, localCloudOrigin } from './device-http.js';
 import {
   fetchMenuMedia,
@@ -30,6 +31,20 @@ export { localCloudOrigin } from './device-http.js';
  * an edge that lists the feature; installed clouds ignore the key and unknown values.
  */
 export const EDGE_MENU_FEATURES: readonly EdgeMenuFeature[] = ['combo_stops', 'aggregator_prices'];
+/**
+ * The features advertised on a pull: EDGE_MENU_FEATURES, plus wolt_prices once edge schema034 is
+ * installed (docs/operations/backoffice-wolt.md: the cashier sells Wolt only from 034 on, so
+ * aggregator_prices_minor.wolt is taken only then; before it the cloud drops that key and the
+ * menu is byte for byte what this edge got before Wolt).
+ */
+export async function advertisedMenuFeatures(
+  db: Pick<DatabasePool, 'query'>,
+): Promise<EdgeMenuFeature[]> {
+  return [
+    ...EDGE_MENU_FEATURES,
+    ...((await woltChannelInstalled(db)) ? (['wolt_prices'] as const) : []),
+  ];
+}
 
 /** Download attempts for a publication's photos before it is rejected as MEDIA_UNAVAILABLE. */
 export const MENU_MEDIA_ATTEMPTS = 3;
@@ -123,7 +138,7 @@ export async function syncMenuOnce(
     ...(active
       ? { active_release_id: active.release_id, active_version: String(active.version) }
       : {}),
-    [EDGE_MENU_FEATURES_QUERY_KEY]: EDGE_MENU_FEATURES.join(','),
+    [EDGE_MENU_FEATURES_QUERY_KEY]: (await advertisedMenuFeatures(pool)).join(','),
   })}`;
   const event = pulledEvent(
     await requestJson(origin, `/internal/v1/edge/sync/pull${query}`, identity),

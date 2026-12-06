@@ -1,6 +1,8 @@
 // Lane bo-ui step 7 «Скидки» in the cabinet (design-bo-ui 5.8): the gate, the allowlists of
 // ops/discounts, the words for a discount, the editor form (the same rules as the server) and the
 // commands. Pure functions of the built cabinet and the core, no PostgreSQL. Synthetic data only.
+// «Скидки на кассе» (04.12): «Сумму вводит кассир», «Название в чеке», «Минимальная сумма
+// заказа», amounts in whole tenge.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -18,10 +20,17 @@ import { auditAction } from '../../apps/backoffice/dist/audit-model.js';
 import {
   CHANNEL_LABELS,
   DISCOUNTS_SECTION,
+  ACTION_ACTIVE_TILL,
+  ACTION_TEXTS,
   DISCOUNT_BANNER,
   DISCOUNT_CHANNELS,
   DISCOUNT_ERRORS,
+  DISCOUNT_TILL_BANNER,
   FORM_ERRORS,
+  KIND_LABELS,
+  POS_CHANNELS,
+  RECEIPT_NAME_HINT,
+  actionText,
   almatyDay,
   almatyMidnight,
   amountMinor,
@@ -161,6 +170,7 @@ test('words: the banner, channels, value, scope, period, days, hours, conditions
     'Зал',
     'Яндекс Еда',
     'Glovo',
+    'Wolt',
     'ChocoFood',
     'Приложение',
     'Киоск',
@@ -254,15 +264,31 @@ test('form values: a percent of 1-100 with two decimals, an amount in tenge up t
     assert.equal(percentBp(text), bp, text);
   for (const text of ['0', '0,99', '100,01', '101', '12,555', '-5', 'десять', '', '1e2'])
     assert.equal(percentBp(text), null, text);
+  // Whole tenge only (cloud 093): «500», «1 500», «2 000,00»; kopecks are refused.
   for (const [text, minor] of [
     ['500', '50000'],
-    ['500,5', '50050'],
-    ['1 500,50', '150050'],
-    ['0,01', '1'],
+    ['1 500', '150000'],
+    ['1\u00a0500', '150000'],
+    ['2000,00', '200000'],
+    ['2000.0', '200000'],
+    ['1', '100'],
     ['1000000', '100000000'],
   ])
     assert.equal(amountMinor(text), minor, text);
-  for (const text of ['0', '0,00', '1000000,01', '10000000', '-1', '5,555', 'пятьсот', ''])
+  for (const text of [
+    '0',
+    '0,00',
+    '500,5',
+    '1 500,50',
+    '0,01',
+    '1000000,01',
+    '1000001',
+    '10000000',
+    '-1',
+    '5,555',
+    'пятьсот',
+    '',
+  ])
     assert.equal(amountMinor(text), null, text);
 });
 
@@ -321,10 +347,11 @@ test('form payload: the server accepts what the form makes, and the form refuses
   // The form of a stored discount gives back the same payload (round trip, kept bounds).
   for (const payload of [ok.payload, full.payload]) {
     const d = stored(payload);
-    assert.deepEqual(
-      formPayload(formOf(d)).payload,
-      normalizeDiscount(DiscountPayloadSchema.parse(payload)),
-    );
+    // Empty optional fields of cloud 094 are not sent (the server stores null for them).
+    const expected = normalizeDiscount(DiscountPayloadSchema.parse(payload));
+    for (const key of ['receipt_name', 'min_order_minor'])
+      if (expected[key] === null) delete expected[key];
+    assert.deepEqual(formPayload(formOf(d)).payload, expected);
   }
   const odd = stored({
     ...ok.payload,
@@ -387,6 +414,94 @@ test('form payload: the server accepts what the form makes, and the form refuses
   });
 });
 
+test('«Скидки на кассе»: three kinds, the name on the receipt, the minimum order, the words', () => {
+  assert.deepEqual(KIND_LABELS, {
+    percent: 'Процент',
+    amount: 'Сумма',
+    open_amount: 'Сумму вводит кассир',
+  });
+  assert.deepEqual([...POS_CHANNELS], ['hall', 'yandex_eda', 'glovo', 'wolt']);
+  assert.match(RECEIPT_NAME_HINT, /как в iiko: название в пречеке/i);
+  assert.match(DISCOUNT_TILL_BANNER, /справочниками кассы/);
+  assert.equal(actionText('active', false), ACTION_TEXTS.active);
+  assert.equal(actionText('active', true), ACTION_ACTIVE_TILL);
+  assert.equal(actionText('archived', true), ACTION_TEXTS.archived);
+  assert.equal(
+    valueText({ kind: 'open_amount', percent_bp: null, value_minor: null }),
+    'Сумму вводит кассир',
+  );
+  assert.equal(
+    conditionsText({ requires_manager_pin: true, combinable: true, min_order_minor: '500000' }),
+    'Заказ от 5 000 ₸, PIN начальника смены, вместе с другими скидками',
+  );
+  assert.equal(
+    conditionsText({ requires_manager_pin: false, combinable: false, min_order_minor: null }),
+    'Без PIN, не суммируется',
+  );
+  // «Сумму вводит кассир»: no value at all, whatever the field held before.
+  const open = formPayload(form({ kind: 'open_amount', value: '15' }));
+  assert.deepEqual(open.errors, []);
+  assert.equal(open.payload.kind, 'open_amount');
+  assert.equal(open.payload.percent_bp, null);
+  assert.equal(open.payload.value_minor, null);
+  // The optional fields are sent only when filled (the server takes null for an absent one).
+  assert.equal('receipt_name' in open.payload, false);
+  assert.equal('min_order_minor' in open.payload, false);
+  const full = formPayload(
+    form({ kind: 'amount', value: '2 000', receiptName: '  Скидка  ', minOrder: '5 000' }),
+  );
+  assert.deepEqual(full.errors, []);
+  assert.equal(full.payload.value_minor, '200000');
+  assert.equal(full.payload.receipt_name, 'Скидка');
+  assert.equal(full.payload.min_order_minor, '500000');
+  // Every amount the form sends is whole tenge in tiyn (the contract's tenge string).
+  for (const v of [full.payload.value_minor, full.payload.min_order_minor])
+    assert.match(v, /^[1-9][0-9]{0,14}00$/);
+  // Round trip of a stored discount with the new fields.
+  const d = {
+    ...stored(formPayload(form()).payload),
+    kind: 'open_amount',
+    percent_bp: null,
+    value_minor: null,
+    receipt_name: 'FreedomSR',
+    min_order_minor: '300000',
+  };
+  const back = formOf(d);
+  assert.equal(back.kind, 'open_amount');
+  assert.equal(back.value, '');
+  assert.equal(back.receiptName, 'FreedomSR');
+  assert.equal(back.minOrder, '3000');
+  assert.deepEqual(
+    [formPayload(back).payload.receipt_name, formPayload(back).payload.min_order_minor],
+    ['FreedomSR', '300000'],
+  );
+  // A server before cloud 093 answers without the new keys: the form keeps them empty.
+  const old = formOf(stored(formPayload(form()).payload));
+  assert.equal(old.receiptName, '');
+  assert.equal(old.minOrder, '');
+  // Refusals in words.
+  for (const [f, text] of [
+    [form({ kind: 'amount', value: '500,50' }), FORM_ERRORS.amount],
+    [form({ receiptName: 'а'.repeat(41) }), FORM_ERRORS.receiptName],
+    [form({ receiptName: 'две\nстроки' }), FORM_ERRORS.receiptName],
+    [form({ minOrder: '0' }), FORM_ERRORS.minOrder],
+    [form({ minOrder: '1500,50' }), FORM_ERRORS.minOrder],
+    [form({ minOrder: 'много' }), FORM_ERRORS.minOrder],
+  ]) {
+    const r = formPayload(f);
+    assert.equal(r.payload, null, text);
+    assert.ok(r.errors.includes(text), `${text}: ${r.errors}`);
+  }
+  assert.deepEqual(formPayload(form({ receiptName: '   ', minOrder: ' ' })).errors, []);
+  // The core of the cloud takes what the form makes: always the old shape, and the new kinds and
+  // fields once the core of cloud 093 has them (they are extended in parallel).
+  assert.equal(DiscountPayloadSchema.safeParse(formPayload(form()).payload).success, true);
+  if (DiscountPayloadSchema.safeParse(open.payload).success)
+    assert.equal(DiscountPayloadSchema.safeParse(full.payload).success, true);
+  for (const text of [...Object.values(KIND_LABELS), DISCOUNT_TILL_BANNER, ACTION_ACTIVE_TILL])
+    assert.doesNotMatch(text, LONG_DASH, text);
+});
+
 test('view: the answer is checked; filters by state', () => {
   const d1 = stored(formPayload(form()).payload, { state: 'active' });
   const d2 = stored(formPayload(form({ name: 'Второй' })).payload, { state: 'archived' });
@@ -419,7 +534,7 @@ test('view: the answer is checked; filters by state', () => {
 });
 
 test('sources: plain hyphens only in the discount module texts', async () => {
-  for (const file of ['discounts.ts', 'discounts-model.ts'])
+  for (const file of ['discounts.ts', 'discounts-model.ts', 'discounts-till-model.ts'])
     assert.doesNotMatch(
       await readFile(new URL(`../../apps/backoffice/src/${file}`, import.meta.url), 'utf8'),
       LONG_DASH,

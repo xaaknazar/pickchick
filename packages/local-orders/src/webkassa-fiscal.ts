@@ -75,7 +75,14 @@ interface PendingRow {
   sale_receipt_id: string | null;
   sale_receipt_number: string | null;
   sale_amount_minor: string | null;
-  snapshot: { lines?: Array<{ name?: unknown; quantity?: unknown; total_minor?: unknown }> };
+  snapshot: {
+    lines?: Array<{
+      name?: unknown;
+      quantity?: unknown;
+      total_minor?: unknown;
+      discount_minor?: unknown;
+    }>;
+  };
 }
 
 const MAX_BATCH = 10;
@@ -104,13 +111,18 @@ export function fiscalLinesOf(snapshot: PendingRow['snapshot'], total: bigint): 
     const lineTotal = BigInt(String(line.total_minor));
     if (!Number.isInteger(quantity) || quantity < 1 || lineTotal <= 0n)
       throw new Error('Invalid quote line');
+    // «Скидки на кассе» (edge 032): a discounted line carries its share of the order discounts in
+    // discount_minor (whole tenge, never above the line); a quote without discounts has none.
+    const lineDiscount =
+      line.discount_minor === undefined ? 0n : BigInt(String(line.discount_minor));
+    if (lineDiscount < 0n || lineDiscount > lineTotal) throw new Error('Invalid quote line');
     const q = BigInt(quantity);
     const unit = (lineTotal + q - 1n) / q;
     return {
       name: lineName(line.name),
       quantity,
       unitPriceMinor: unit,
-      discountMinor: unit * q - lineTotal,
+      discountMinor: unit * q - lineTotal + lineDiscount,
     };
   });
   const sum = result.reduce(

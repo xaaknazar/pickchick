@@ -81,7 +81,7 @@ export class SalesReportView {
       el(
         'p',
         'muted',
-        'Все каналы: касса, Яндекс Еда, Glovo, приложение и киоск. Период этого блока задаётся датами ниже, переключатель вверху на него не влияет. Время - Алматы.',
+        'Все каналы: касса, Яндекс Еда, Glovo, Wolt, приложение и киоск. Период этого блока задаётся датами ниже, переключатель вверху на него не влияет. Время - Алматы.',
       ),
     );
     const csv = button(
@@ -182,6 +182,16 @@ export class SalesReportView {
     coverage.dataset.testid = 'sales-report-coverage';
     coverage.setAttribute('role', 'status');
     const t = r.totals;
+    // «Настройки точки» (cloud 102): the day of the report starts after midnight.
+    if (r.business_day_start) {
+      const day = el(
+        'p',
+        'op-note',
+        `Учётный день начинается в ${r.business_day_start}: продажи до этого времени отнесены к предыдущему дню.`,
+      );
+      day.dataset.testid = 'sales-report-day-start';
+      result.append(day);
+    }
     result.append(
       coverage,
       stats([

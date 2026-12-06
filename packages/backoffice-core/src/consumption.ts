@@ -200,7 +200,14 @@ export type OrderLine = {
   product_id: string;
   quantity: number;
   selections: { group_id: string; option_id: string; quantity: number }[];
+  /**
+   * The line's money when the order says it (whole tiyn as strings): gross = price × quantity with
+   * its modifiers, discount = its part of the order's discounts («Скидки на кассе», '0' without).
+   * Read by the act of realization only.
+   */
+  money?: { gross_minor: string; discount_minor: string };
 };
+const money = /^(0|[1-9][0-9]{0,18})$/;
 export const PROBLEM_CODES = [
   'NO_LINK',
   'LINK_NOT_APPROVED',
@@ -358,6 +365,8 @@ const PosLines = z.array(
     modifiers: z
       .array(z.object({ option_id: z.string(), quantity: z.number().int().min(1).optional() }))
       .optional(),
+    total_minor: z.string().regex(money).optional(),
+    discount_minor: z.string().regex(money).optional(),
   }),
 );
 /** Lines of a POS sale (cloud073 QuoteLine[] of POS ids) in catalog slugs of `catalog`. */
@@ -384,7 +393,16 @@ export function posOrderLines(
       }
       selections.push({ group_id: ref.group, option_id: ref.option, quantity: m.quantity ?? 1 });
     }
-    lines.push({ product_id: product, quantity: line.quantity, selections });
+    lines.push({
+      product_id: product,
+      quantity: line.quantity,
+      selections,
+      ...(line.total_minor !== undefined
+        ? {
+            money: { gross_minor: line.total_minor, discount_minor: line.discount_minor ?? '0' },
+          }
+        : {}),
+    });
   }
   return { lines, unknown };
 }
@@ -394,6 +412,8 @@ const CloudSnapshot = z.object({
     z.object({
       productId: z.string(),
       quantity: z.number().int().min(1),
+      grossMinor: z.string().regex(money).optional(),
+      discountMinor: z.string().regex(money).optional(),
       selectedDetails: z
         .object({
           modifiers: z
@@ -424,6 +444,11 @@ export function cloudOrderLines(snapshot: unknown): { version: number | null; li
         option_id: m.optionId,
         quantity: m.quantity ?? 1,
       })),
+      ...(line.grossMinor !== undefined
+        ? {
+            money: { gross_minor: line.grossMinor, discount_minor: line.discountMinor ?? '0' },
+          }
+        : {}),
     })),
   };
 }

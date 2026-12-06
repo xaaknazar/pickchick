@@ -28,6 +28,37 @@ import type { PosSaleBatchResult, PosSaleEvent } from './sales-model.js';
  * per tender, void of the whole sale, receipt amounts and versions, Z cash against the shift's
  * sales and refunds). The edge then parks the stream; nothing of the rejected event is stored.
  * Without schema073 (or the receiver grants) the route answers 404, like a cloud before CC-4.
+ *
+ * «Скидки на кассе» (cloud 094, edge 032; docs/operations/backoffice-pos-discounts.md): a sale
+ * whose quote carries `discounts` (AppliedDiscountSchema, the cashier's order; the line parts in
+ * `lines[].discount_minor`, their sum in `discount_minor`, all checked by QuoteSchema) also writes
+ * cloud_pos_sale_discounts, one row per discount, whose sum is the sale's discount_minor (checked
+ * here and again by the 094 triggers at COMMIT). A cloud without 094 or without INSERT on that
+ * table cannot store such a sale: the batch ends before it without a rejection, the edge keeps the
+ * event and sends it again (NO_PROGRESS when it heads the batch), never parked.
+ *
+ * «Wolt на кассе» (cloud 096, edge 034; docs/operations/backoffice-wolt.md): a sale of the channel
+ * wolt (paid by aggregator_wolt) is stored like a Glovo one. A cloud before 096 (whose 073 CHECKs
+ * know no Wolt) cannot store it: the batch ends before it in the same way, never parked.
+ *
+ * «Явки с кассы» (cloud 098, edge 036; docs/operations/backoffice-staff.md, slice 2): an
+ * `attendance` event is one open or close of a personal shift (contracts pos-attendance.ts). It is
+ * stored once in cloud_pos_attendance (unique attendance_id; the same mark under another event id
+ * with the same payload hash is acknowledged without a second row, another payload is a CONFLICT)
+ * and, when its staff_id is edgeStaffId(card, role) of an employee card of the branch that is not
+ * deleted (098 bo_edge_staff_id), it becomes a workforce event of source `pos` in the same
+ * transaction (bo_workforce_events, external_id = attendance_id, no actor), which the time sheet
+ * proposes as a paid interval. An unknown account keeps its mark with no card and no workforce
+ * event; the batch is never rejected for it. A cloud without 098 or its grants (or without the
+ * workforce rights) ends the batch before the event, never parked, as for Wolt and discounts.
+ *
+ * «Журнал событий» (cloud 101, edge 037; docs/operations/backoffice-admin.md, slice 2): an `audit`
+ * event is one row of the edge local_audit of a listed action with its details (contracts
+ * pos-audit.ts). It is stored once in cloud_pos_audit (unique audit_id; the same row under another
+ * event id with the same payload hash is acknowledged without a second row, another payload is a
+ * CONFLICT). Nothing is resolved here: the journal names the person when it reads. A cloud without
+ * 101 or its grants ends the batch before the event, never parked: the edge keeps it and sends it
+ * again, as for attendance without 098.
  */
 
 export type PosSaleRejectCode = 'CONFLICT' | 'INVALID_EVENT';
@@ -52,6 +83,63 @@ class Rejection extends Error {
 }
 function invalid(reason: string): never {
   throw new Rejection('INVALID_EVENT', reason);
+}
+/** The sale carries discounts and this cloud cannot store them yet (module comment). */
+class DiscountsNotReady extends Error {}
+
+/** cloud 094 is installed and this role may write the discounts of a sale. */
+async function saleDiscountsWritable(client: DatabaseClient) {
+  const row = (
+    await client.query<{ ready: boolean }>(
+      `SELECT CASE WHEN to_regclass('cloud_pos_sale_discounts') IS NULL THEN false
+         ELSE has_table_privilege('cloud_pos_sale_discounts','SELECT')
+           AND has_table_privilege('cloud_pos_sale_discounts','INSERT') END AS ready`,
+    )
+  ).rows[0];
+  return row?.ready === true;
+}
+/** The sale is of Wolt and this cloud cannot store it yet (module comment). */
+class WoltNotReady extends Error {}
+/** cloud 096 is installed: the sales channel CHECK of 073 knows wolt. */
+async function woltWritable(client: DatabaseClient) {
+  const row = (
+    await client.query<{ ready: boolean }>(
+      `SELECT EXISTS(SELECT 1 FROM pg_constraint
+         WHERE conname='cloud_pos_sales_sales_channel_096_check'
+           AND conrelid=to_regclass('cloud_pos_sales')) AS ready`,
+    )
+  ).rows[0];
+  return row?.ready === true;
+}
+/** The mark cannot be stored by this cloud yet (module comment). */
+class AttendanceNotReady extends Error {}
+/** The audit row cannot be stored by this cloud yet (module comment). */
+class AuditNotReady extends Error {}
+/** cloud 101 is installed and this role may store an audit row. */
+async function auditWritable(client: DatabaseClient) {
+  const row = (
+    await client.query<{ ready: boolean }>(
+      `SELECT CASE WHEN to_regclass('cloud_pos_audit') IS NULL THEN false
+         ELSE has_table_privilege('cloud_pos_audit','SELECT')
+           AND has_table_privilege('cloud_pos_audit','INSERT') END AS ready`,
+    )
+  ).rows[0];
+  return row?.ready === true;
+}
+/** cloud 098 is installed and this role may store a mark and its workforce event. */
+async function attendanceWritable(client: DatabaseClient) {
+  const row = (
+    await client.query<{ ready: boolean }>(
+      `SELECT CASE WHEN to_regclass('cloud_pos_attendance') IS NULL
+           OR to_regclass('bo_workforce_events') IS NULL OR to_regclass('bo_records') IS NULL
+         THEN false ELSE has_table_privilege('cloud_pos_attendance','SELECT')
+           AND has_table_privilege('cloud_pos_attendance','INSERT')
+           AND has_table_privilege('bo_workforce_events','SELECT')
+           AND has_table_privilege('bo_workforce_events','INSERT')
+           AND has_table_privilege('bo_records','SELECT') END AS ready`,
+    )
+  ).rows[0];
+  return row?.ready === true;
 }
 const id = (value: string) => value.toLowerCase();
 
@@ -130,6 +218,20 @@ async function applySale(
 ) {
   const p = event.payload,
     q = p.quote;
+  if (
+    (p.sales_channel === 'wolt' || p.tenders.some((t) => t.method === 'aggregator_wolt')) &&
+    !(await woltWritable(client))
+  )
+    throw new WoltNotReady();
+  const discounts = q.discounts ?? [];
+  if (discounts.length) {
+    if (!(await saleDiscountsWritable(client))) throw new DiscountsNotReady();
+    if (
+      discounts.reduce((total, d) => total + BigInt(d.amount_minor), 0n) !==
+      BigInt(q.discount_minor)
+    )
+      invalid('sale_discounts');
+  }
   const known = (
     await client.query<{ sales: number; tenders: number }>(
       `SELECT (SELECT count(*) FROM cloud_pos_sales WHERE order_id=$1)::integer AS sales,
@@ -186,6 +288,22 @@ async function applySale(
         tender.confirmation,
         tender.reference,
         p.created_at,
+      ],
+    );
+  for (const [index, d] of discounts.entries())
+    await client.query(
+      `INSERT INTO cloud_pos_sale_discounts(sale_id,branch_id,position,discount_id,revision,name,
+       receipt_name,kind,amount_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        p.order_id,
+        branch,
+        index + 1,
+        d.discount_id,
+        d.revision,
+        d.name,
+        d.receipt_name,
+        d.kind,
+        d.amount_minor,
       ],
     );
 }
@@ -380,6 +498,138 @@ async function applyFiscal(
   );
 }
 
+type AttendanceEvent = PosSaleEvent & { kind: 'attendance' };
+/**
+ * One open or close of a personal shift (module comment): the mark once, and its workforce event
+ * when the edge account is an employee card of the branch.
+ */
+async function applyAttendance(
+  client: DatabaseClient,
+  branch: string,
+  device: string,
+  event: AttendanceEvent,
+  hash: string,
+) {
+  if (!(await attendanceWritable(client))) throw new AttendanceNotReady();
+  const p = event.payload;
+  // The same order as a workforce command: the period close sees this mark or none of it.
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    'workforce:' + branch,
+  ]);
+  const stored = (
+    await client.query<{ branch_id: string; payload_hash: string }>(
+      'SELECT branch_id,payload_hash FROM cloud_pos_attendance WHERE attendance_id=$1',
+      [p.attendance_id],
+    )
+  ).rows[0];
+  if (stored) {
+    // Sent again under another event id: nothing new is stored.
+    if (stored.branch_id !== branch || stored.payload_hash !== hash)
+      throw new Rejection('CONFLICT', 'attendance_identity');
+    return;
+  }
+  const cards = (
+    await client.query<{ id: string }>(
+      `SELECT r.id FROM bo_records r WHERE r.branch_id=$1 AND r.kind='employee'
+         AND r.payload->>'deleted' IS DISTINCT FROM 'true'
+         AND $2::uuid IN (bo_edge_staff_id(r.id,'cashier'),bo_edge_staff_id(r.id,'shift_manager'),
+           bo_edge_staff_id(r.id,'kitchen'))
+       ORDER BY r.id LIMIT 2 FOR SHARE OF r`,
+      [branch, p.staff_id],
+    )
+  ).rows;
+  const employee = cards.length === 1 ? cards[0]!.id : null;
+  let workforceEvent: string | null = null;
+  if (employee) {
+    workforceEvent = randomUUID();
+    await client.query(
+      `INSERT INTO bo_workforce_events(id,branch_id,employee_id,source,external_id,occurred_at,
+       direction,payload,actor_id) VALUES($1,$2,$3,'pos',$4,date_trunc('second',$5::timestamptz),
+       $6,$7::jsonb,NULL)`,
+      [
+        workforceEvent,
+        branch,
+        employee,
+        id(p.attendance_id),
+        p.occurred_at,
+        p.direction,
+        JSON.stringify({
+          attendance_id: id(p.attendance_id),
+          personal_shift_id: id(p.personal_shift_id),
+          staff_id: id(p.staff_id),
+          terminal_id: id(p.terminal_id),
+          occurred_at: p.occurred_at,
+          ...(p.closed_by_staff_id ? { closed_by_staff_id: id(p.closed_by_staff_id) } : {}),
+        }),
+      ],
+    );
+  }
+  await client.query(
+    `INSERT INTO cloud_pos_attendance(attendance_id,branch_id,device_id,event_id,payload_hash,
+     personal_shift_id,staff_id,employee_id,terminal_id,direction,occurred_at,closed_by_staff_id,
+     workforce_event_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [
+      p.attendance_id,
+      branch,
+      device,
+      event.event_id,
+      hash,
+      p.personal_shift_id,
+      p.staff_id,
+      employee,
+      p.terminal_id,
+      p.direction,
+      p.occurred_at,
+      p.closed_by_staff_id ?? null,
+      workforceEvent,
+    ],
+  );
+}
+
+type AuditEvent = PosSaleEvent & { kind: 'audit' };
+/** One audit row of the edge (module comment): stored once, never changed. */
+async function applyAudit(
+  client: DatabaseClient,
+  branch: string,
+  device: string,
+  event: AuditEvent,
+  hash: string,
+) {
+  if (!(await auditWritable(client))) throw new AuditNotReady();
+  const p = event.payload;
+  const stored = (
+    await client.query<{ branch_id: string; payload_hash: string }>(
+      'SELECT branch_id,payload_hash FROM cloud_pos_audit WHERE audit_id=$1',
+      [p.audit_id],
+    )
+  ).rows[0];
+  if (stored) {
+    // Sent again under another event id: nothing new is stored.
+    if (stored.branch_id !== branch || stored.payload_hash !== hash)
+      throw new Rejection('CONFLICT', 'audit_identity');
+    return;
+  }
+  await client.query(
+    `INSERT INTO cloud_pos_audit(audit_id,branch_id,device_id,event_id,payload_hash,staff_id,
+     staff_name,action,resource_id,terminal_id,occurred_at,details)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`,
+    [
+      p.audit_id,
+      branch,
+      device,
+      event.event_id,
+      hash,
+      p.staff_id,
+      p.staff_name ?? null,
+      p.action,
+      p.resource_id,
+      p.terminal_id ?? null,
+      p.occurred_at,
+      JSON.stringify(p.details ?? {}),
+    ],
+  );
+}
+
 type ShiftReportEvent = PosSaleEvent & { kind: 'shift_report' };
 type ShiftReport = ShiftReportEvent['payload']['report'];
 /** Tenders of the shift's sales and the refund parts paid at the shift, per method (cloud rows). */
@@ -564,6 +814,12 @@ async function receiveOne(client: DatabaseClient, auth: DeviceAuth, event: PosSa
     case 'shift_report':
       await applyShiftReport(client, branch, device, event);
       break;
+    case 'attendance':
+      await applyAttendance(client, branch, device, event, hash);
+      break;
+    case 'audit':
+      await applyAudit(client, branch, device, event, hash);
+      break;
   }
   await insertInbox(client, branch, device, event, hash);
   return 'accepted' as const;
@@ -612,6 +868,14 @@ export async function receivePosSales(
     try {
       await transaction(pool, (client) => receiveOne(client, auth, event));
     } catch (error) {
+      // Not stored and not rejected: the accepted prefix, the edge sends this event again.
+      if (
+        error instanceof DiscountsNotReady ||
+        error instanceof WoltNotReady ||
+        error instanceof AttendanceNotReady ||
+        error instanceof AuditNotReady
+      )
+        return PosSaleBatchResultSchema.parse({ receipts });
       if (error instanceof Rejection) return reject(error.code, error.reason);
       if (dataError(error)) return reject('INVALID_EVENT', 'constraint');
       throw error;

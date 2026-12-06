@@ -36,12 +36,16 @@ export const SERVICE_ROLES = Object.freeze({
   menuSync: 'pickchick_menu_sync',
 });
 export const BACKUP_ROLE = 'pickchick_edge_backup';
-export const HEAD_MIGRATIONS = 31;
+export const HEAD_MIGRATIONS = 38;
 /**
- * Schemas an installation may be built at: head, and 030 as the installer before 031 left it (the
- * test monoblock of 04.12.2026); the guarded 030 -> 031 step is proven against that one.
+ * Schemas an installation may be built at: head, 030 as the installer before 031 left it (the
+ * test monoblock of 04.12.2026), 031 as the installer before 032 left it, 032 as the installer
+ * before 033 left it, 033 as the installer before 034 left it, 034 as the installer before 035
+ * left it, 035 as the installer before 036 left it, 036 as the installer before 037 left it and
+ * 037 as the installer before 038 left it; the guarded 030 -> 031, 031 -> 032, 032 -> 033,
+ * 033 -> 034, 034 -> 035, 035 -> 036, 036 -> 037 and 037 -> 038 steps are proven against those.
  */
-export const INSTALL_HEADS = Object.freeze([30, HEAD_MIGRATIONS]);
+export const INSTALL_HEADS = Object.freeze([30, 31, 32, 33, 34, 35, 36, 37, HEAD_MIGRATIONS]);
 const installHead = (head) => {
   if (!INSTALL_HEADS.includes(head)) throw new Error('Unsupported installation schema');
   return head;
@@ -89,11 +93,12 @@ export function serviceGrantSql(
     // PosSync with the 026 sales sender.
     connect(SERVICE_ROLES.posSync),
     posSyncWorkerGrants(SERVICE_ROLES.posSync, schema, { posSales: true }),
-    // MenuSyncWorker with station plans (024) and register settings (031).
+    // MenuSyncWorker with station plans (024), register settings (031) and the staff roster (035).
     connect(SERVICE_ROLES.menuSync),
     menuSyncWorkerGrants(SERVICE_ROLES.menuSync, schema, {
       stationPlans: true,
       registerSettings: head >= 31,
+      staffRoster: head >= 35,
     }),
   ].join('\n');
 }

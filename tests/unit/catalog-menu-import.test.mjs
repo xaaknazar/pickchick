@@ -1234,6 +1234,37 @@ test('aggregator prices: off is the step-1 build; sheet takes only the filled ce
   );
 });
 
+test('aggregator prices: a Wolt price of the published catalog is kept (the sheet has no Wolt column)', () => {
+  const current = structuredClone(v11);
+  const burger = current.products.find((p) => p.id === 'burger');
+  burger.channel_prices_minor = { ...burger.channel_prices_minor, wolt: '289000' };
+  const model = buildMenu(aggregatorSheets(), {
+    aggregatorPrices: 'sheet',
+    current: { branchId: branch, version: 11, publishedAt: null, payload: current },
+  });
+  assert.deepEqual(model.errors, []);
+  assert.deepEqual(pricesOf(model), {
+    'pick-combo': { yandex_eda: '459000' },
+    burger: { yandex_eda: '269000', glovo: '279000', wolt: '289000' },
+  });
+  assert.equal(model.summary.wolt_kept, 1);
+  const review = reviewMarkdown(model, { inputs: {}, payloadSha256: 'a'.repeat(64) });
+  assert.match(review, /Цены Wolt в листе нет: у 1 позиций остаётся цена Wolt/);
+  // Without a Wolt price in the published catalog the build is exactly as before.
+  const plain = buildMenu(aggregatorSheets(), {
+    aggregatorPrices: 'sheet',
+    current: { branchId: branch, version: 11, publishedAt: null, payload: v11 },
+  });
+  assert.equal('wolt_kept' in plain.summary, false);
+  assert.equal(/wolt/i.test(JSON.stringify(plain.payload)), false);
+  // Off publishes no aggregator price at all, Wolt included (as before).
+  const off = buildMenu(sheets(), {
+    current: { branchId: branch, version: 11, publishedAt: null, payload: current },
+  });
+  assert.equal(/wolt/.test(JSON.stringify(off.payload)), false);
+  assert.equal('wolt_kept' in off.summary, false);
+});
+
 test('aggregator prices hall-fallback: empty cells take the hall price, marked UNCONFIRMED', () => {
   const model = buildMenu(aggregatorSheets(), {
     aggregatorPrices: 'hall-fallback',

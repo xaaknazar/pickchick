@@ -4,11 +4,20 @@ import type { DatabaseClient } from '@pickchick/database';
 import { hashJson } from '@pickchick/menu-sync';
 
 /** Kinds of the durable posSales stream (contracts 5.6, edge schema026 pos_sale_outbox). */
-export type PosSaleEventKind = 'sale' | 'void' | 'refund' | 'fiscal' | 'shift_report';
+export type PosSaleEventKind =
+  | 'sale'
+  | 'void'
+  | 'refund'
+  | 'fiscal'
+  | 'shift_report'
+  // «Явки с кассы» (edge schema036 widens the kind CHECK).
+  | 'attendance'
+  // «Журнал событий» (edge schema037): written only by the local_audit trigger of 037, never here.
+  | 'audit';
 
 /**
  * @internal Appends one posSales event in the caller's transaction (the sale, void, refund,
- * receipt record or shift close it describes). payload_hash = hashJson(payload), as the cloud
+ * receipt record, shift close or attendance mark it describes). payload_hash = hashJson(payload), as the cloud
  * receiver checks it; the outbox sequence orders the stream.
  */
 export async function appendPosSaleEvent(

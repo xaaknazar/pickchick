@@ -108,11 +108,18 @@ export const POS_DAY_METHODS = [
   'kaspi_manual',
   'aggregator_yandex_eda',
   'aggregator_glovo',
+  'aggregator_wolt',
   'chocofood',
   'staff_meal',
   'marketing',
 ] as const;
-export const POS_DAY_CHANNELS = ['hall_dine_in', 'hall_takeaway', 'yandex_eda', 'glovo'] as const;
+export const POS_DAY_CHANNELS = [
+  'hall_dine_in',
+  'hall_takeaway',
+  'yandex_eda',
+  'glovo',
+  'wolt',
+] as const;
 export const POS_SALE_STATE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   paid: 'Оплачен',
   voided: 'Отменён',

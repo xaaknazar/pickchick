@@ -510,6 +510,32 @@
 .dc-state-active {
   font-weight: 600;
 }
+/* «Скидки на кассе» (04.12): the «На кассе» line; the words carry the state, the mark helps. */
+.dc-till {
+  font-size: 0.875rem;
+}
+.dc-till::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #8a94a6;
+  vertical-align: middle;
+}
+.dc-till-good::before {
+  background: #2f9e5b;
+}
+.dc-till-wait::before {
+  background: #d9a400;
+}
+.dc-till-bad {
+  color: #b42318;
+}
+.dc-till-bad::before {
+  background: #c92a2a;
+}
 .dc-actions {
   flex-wrap: wrap;
   gap: 6px;
@@ -949,4 +975,58 @@
   .as-dialog {
     width: calc(100vw - 16px);
   }
+}
+/* «Явки с кассы» (cloud 098): the marks to check above the time sheet. */
+.wf-marks {
+  margin: 0.5rem 0 1.5rem;
+}
+.wf-marks h3 {
+  margin: 1.25rem 0 0.25rem;
+}
+.wf-marks > .muted {
+  margin: 0.25rem 0 0.75rem;
+}
+/* «Персонал», срез 3 (cloud 099): statement, payments, staff meals and pay schemes. */
+.wf-pay-section {
+  margin: 0.5rem 0 1.5rem;
+}
+.wf-pay-section h3 {
+  margin: 1.25rem 0 0.25rem;
+}
+.wf-pay-section > .muted {
+  margin: 0.25rem 0 0.75rem;
+}
+.wf-review-label {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff4e0;
+  color: #753700;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.wf-overpaid {
+  color: #a12424;
+  font-weight: 600;
+}
+.wf-voided {
+  color: #6b6b6b;
+  text-decoration: line-through;
+}
+.wf-meal-match {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.wf-meal-match .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }

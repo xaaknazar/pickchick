@@ -3,7 +3,17 @@ import { listRestoreReviews, decideRestoreReview } from './restore-review.js';
 import { assertDeviceRevocation } from './device-access.js';
 import { z } from 'zod';
 import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import { backofficeUsersEnabled, bearerManager, branchAccess } from '@pickchick/catalog-admin';
+import { adminUsersReadable } from './admin-users.js';
+import { AUDIT_READ_PERMISSION } from './event-journal.js';
+import {
+  BRANCH_SETTINGS_PERMISSION,
+  BranchSettingsRequest,
+  readBranchSettings,
+  saveBranchSettings,
+  type BranchSettingsRequestInput,
+} from './branch-settings.js';
+import { branchSettingsReady, branchSettingsWritable } from './branch-settings-store.js';
 import { CommerceRepository, CommerceError, digest } from '@pickchick/commerce-core';
 import {
   BackofficeError as ErrorCode,
@@ -31,8 +41,9 @@ import {
   permissionsOf,
   requirePermission,
   resolveBackofficeRole,
+  roleBase,
   type BackofficeAnyPermission,
-  type BackofficeEffectiveRole,
+  type BackofficeRole,
 } from './roles.js';
 import { readCosting } from './costing.js';
 import { nomenclatureReady, readNomenclature } from './nomenclature.js';
@@ -57,6 +68,7 @@ import {
   RegisterSettingsRequest,
   isRegisterSettingsQuery,
   publishRegisterSettings,
+  publishRegisterSettingsDiscounts,
   readRegisterSettings,
   registerSettingsReady,
   registerSettingsWritable,
@@ -70,17 +82,17 @@ import {
   menuDishesWritable,
   readMenuDishes,
 } from './menu-dishes.js';
+import { isWoltPricesQuery, readWoltPrices } from './wolt-prices.js';
 import { assertStockV2, readStockOps, stockV2Readable, stockV2Writable } from './stock-v2.js';
 import { readSalesReport } from './sales-report.js';
 import { readKitchenSpeed } from './kitchen-speed.js';
 import { p1Capabilities } from './p1-flags.js';
+import { featureRightLists } from './feature-rights.js';
 import { p2Capabilities, staffAssignmentAvailable, supplyAvailable } from './p2-flags.js';
 import {
   P2Request,
   P2_COMMAND_FLAGS,
   P2_COMMAND_PERMISSIONS,
-  STAFF_ASSIGNMENT_PERMISSIONS,
-  SUPPLY_PERMISSIONS,
   type P2RequestInput,
 } from './p2-commands.js';
 import { readStaffAssignments, staffAssignmentCommand } from './staff-assignments.js';
@@ -94,7 +106,22 @@ import {
   stockConsumption,
   withIngredientP2,
 } from './stock-reports.js';
-import { posOrderCard, posOrderExtras, posStaffNames, readPosDay } from './pos-day.js';
+import {
+  cashierReportsReadable,
+  posDayReadable,
+  posOrderCard,
+  posOrderExtras,
+  posStaffNames,
+  readPosDay,
+} from './pos-day.js';
+import {
+  CASH_SHIFTS_ACCEPT_PERMISSION,
+  CashShiftRequest,
+  acceptCashShift,
+  cashShiftsWritable,
+  readCashShifts,
+  type CashShiftRequestInput,
+} from './cash-shifts.js';
 import {
   IngredientP1,
   STOCK_P1_RECORD_KEYS,
@@ -111,6 +138,20 @@ import {
   type P1RequestInput,
 } from './stock-p1.js';
 import { RecipeP1 } from './consumption.js';
+import {
+  STAFF_PIN_COMMANDS,
+  STAFF_PIN_PERMISSION,
+  StaffPinRequest,
+  isStaffRosterStatusQuery,
+  readStaffRosterStatus,
+  staffPinCommand,
+  staffPinDigestInput,
+  staffPinVerifier,
+  staffRosterReady,
+  staffRosterWritable,
+  syncStaffRoster,
+  type StaffPinRequestInput,
+} from './pos-staff-roster.js';
 import {
   approveMenuLinks,
   assertManualConsume,
@@ -158,25 +199,33 @@ export * from './guests.js';
 export * from './splash.js';
 export * from './station-plans.js';
 export * from './roles.js';
+export * from './admin-users.js';
+export * from './event-journal.js';
 export * from './costing.js';
 export * from './nomenclature.js';
 export * from './menu-dishes.js';
+export * from './wolt-prices.js';
 export * from './realization.js';
 export * from './store-documents.js';
 export * from './store-sales-acts.js';
 export * from './store-place-rules.js';
 export * from './register-settings.js';
+export * from './branch-settings.js';
+export * from './branch-settings-store.js';
 export * from './stock-v2.js';
 export * from './sales-report.js';
 export * from './kitchen-speed.js';
 export * from './p1-flags.js';
 export * from './p2-flags.js';
 export * from './p2-commands.js';
+export * from './feature-rights.js';
 export * from './supply.js';
 export * from './supplier-import.js';
 export * from './stock-reports.js';
 export * from './staff-assignments.js';
 export * from './pos-day.js';
+export * from './cash-shifts.js';
+export * from './pos-staff-roster.js';
 export * from './edge-staff.js';
 export * from './stock-p1.js';
 export * from './consumption.js';
@@ -195,8 +244,11 @@ type Actor = {
   organization_id: string;
   /** The bo_access_grants role, unchanged in every response (`role`). */
   role: 'manager' | 'analyst';
-  /** Cutover CC-5: equal to `role` unless BACKOFFICE_ROLES_ENABLED and a designation apply. */
-  effective: BackofficeEffectiveRole;
+  /**
+   * Cutover CC-5: equal to `role` unless BACKOFFICE_ROLES_ENABLED and a designation apply; a
+   * cabinet role of cloud 100 while BACKOFFICE_USERS_ENABLED is on.
+   */
+  effective: BackofficeRole;
   /** BACKOFFICE_ROLES_ENABLED and cloud074 readable. */
   designations: boolean;
 };
@@ -246,6 +298,17 @@ export class Backoffice {
     private enabled = false,
     private options: BackofficeOptions = {},
   ) {}
+  /**
+   * «Администрирование» -> «Настройки точки» (cloud 102, branch-settings.ts): GET .../admin/settings
+   * for admin.settings; NOT_READY without 102 or its read right.
+   */
+  async branchSettings(token: string, branch: string) {
+    return transaction(this.pool, async (db) => {
+      await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      await this.scope(db, token, branch, BRANCH_SETTINGS_PERMISSION);
+      return readBranchSettings(db, branch, { canEdit: true });
+    });
+  }
   async restoreReviews(token: string, branch: string, query: unknown = {}) {
     return transaction(this.pool, async (db) => {
       await this.scope(db, token, branch);
@@ -272,19 +335,11 @@ export class Backoffice {
     if (!this.enabled) fail('SERVICE_UNAVAILABLE');
     parse(z.uuid(), branch);
     if (!/^[a-f0-9]{64}$/.test(token)) fail('UNAUTHORIZED');
-    const actor = (
-      await db.query<Actor>(
-        'SELECT id,organization_id FROM catalog_managers WHERE token_hash=$1 AND revoked_at IS NULL FOR SHARE',
-        [catalogHash(token)],
-      )
-    ).rows[0];
-    if (!actor) return fail('UNAUTHORIZED');
-    const grant = (
-      await db.query<{ role: Actor['role'] }>(
-        'SELECT g.role FROM bo_access_grants g JOIN catalog_manager_branches s ON s.actor_id=g.actor_id AND s.branch_id=g.branch_id WHERE g.actor_id=$1 AND g.branch_id=$2 AND s.organization_id=$3 FOR SHARE OF g,s',
-        [actor.id, branch, actor.organization_id],
-      )
-    ).rows[0];
+    // A cabinet session and a cabinet role (cloud 100) only while BACKOFFICE_USERS_ENABLED is on.
+    const person = await bearerManager(db, token);
+    if (!person) return fail('UNAUTHORIZED');
+    const actor = { id: person.id, organization_id: person.organization_id };
+    const grant = await branchAccess(db, actor.id, actor.organization_id, branch);
     if (!grant) return fail('FORBIDDEN');
     const resolved = await resolveBackofficeRole(
       db,
@@ -292,6 +347,7 @@ export class Backoffice {
       branch,
       grant.role,
       this.options.rolesEnabled === true,
+      grant.user,
     );
     requirePermission(resolved.role, need, this.options.calculatorEnabled === true);
     return {
@@ -698,47 +754,49 @@ export class Backoffice {
       // with `write`.
       const registerSettings = this.registerSettingsOn() && (await registerSettingsReady(db));
       const registerSettingsEdit = registerSettings && (await registerSettingsWritable(db));
+      // «Кассовые смены и их приём» (04.12, cloud 095): the list rides BACKOFFICE_POS_DAY_ENABLED,
+      // accepting also needs the 095 write rights.
+      const cashShiftsAccept =
+        this.options.posDayEnabled === true && (await cashShiftsWritable(db));
+      // «Сотрудники и ПИН из кабинета» (05.12, cloud 097): with its flag and the positions, read
+      // with the 097 rights, PINs set with `write`.
+      const staffRoster = this.staffRosterOn() && (await staffRosterReady(db));
+      const staffPins = staffRoster && (await staffRosterWritable(db));
       // Back-office P1 (bo-ui): {} without a query while every P1 flag is off.
       const p1 = await p1Capabilities(db, this.options, stockP1);
       // Back-office second wave (bo-ui2): {} without a query while its three flags are off.
       const p2 = await p2Capabilities(db, this.options);
+      // «Администрирование» (cloud 100): with BACKOFFICE_USERS_ENABLED the rights are listed
+      // whatever BACKOFFICE_ROLES_ENABLED says (the cabinet hides what a role may not do).
+      const users = backofficeUsersEnabled() && (await adminUsersReadable(db));
+      // P1 and second-wave rights only for the features that are available (feature-rights.ts,
+      // the same list as the role editor of «Администрирование»).
+      const rights = featureRightLists({
+        stockP1,
+        autoconsume,
+        managerShifts,
+        staffPositions,
+        discounts: p1.discounts === true,
+        calculator: this.options.calculatorEnabled === true,
+        nomenclatureEdit,
+        storeDocsEdit,
+        placeRules,
+        registerSettingsEdit,
+        cashShiftsAccept,
+        staffPins,
+        eventJournal: this.options.eventJournalEnabled === true,
+        supply: p2.supply === true,
+        staffAssignment: p2.staff_assignment === true,
+      });
       const roles =
-        this.options.rolesEnabled === true
+        this.options.rolesEnabled === true || users
           ? {
-              effective_role: actor.effective,
+              effective_role: roleBase(actor.effective),
+              ...(typeof actor.effective === 'string' ? {} : { role_name: actor.effective.name }),
               permissions: permissionsOf(
                 actor.effective,
-                [
-                  ...(stockP1
-                    ? (['stock.reverse', 'menu_links.write', 'menu_links.approve'] as const)
-                    : []),
-                  ...(autoconsume ? (['stock.settings', 'consumption.write'] as const) : []),
-                  ...(managerShifts
-                    ? (['manager_shifts.write', 'manager_shifts.template'] as const)
-                    : []),
-                  ...(staffPositions ? (['staff.positions'] as const) : []),
-                  // Discounts (step 7): the editor, while the 075 rights are there.
-                  ...(p1.discounts === true ? (['discounts.write'] as const) : []),
-                  // Бухгалтер-калькулятор (28.11): ingredients and recipes apart from records.
-                  ...(this.options.calculatorEnabled === true
-                    ? (['stock_records.write'] as const)
-                    : []),
-                  // «Номенклатура и техкарты» (02.12): the three iiko rights of the editor.
-                  ...(nomenclatureEdit
-                    ? (['nomenclature.write', 'charts.write', 'charts.write_past'] as const)
-                    : []),
-                  ...(storeDocsEdit
-                    ? (['store_docs.write', 'store_docs.write_past'] as const)
-                    : []),
-                  ...(placeRules ? (['stock.settings'] as const) : []),
-                  ...(registerSettingsEdit ? ([REGISTER_SETTINGS_PERMISSION] as const) : []),
-                ],
-                // Second wave (bo-ui2): suppliers and requests, while the 076 rights are there;
-                // step 5: the staff assignment, while it is available.
-                [
-                  ...(p2.supply === true ? SUPPLY_PERMISSIONS : []),
-                  ...(p2.staff_assignment === true ? STAFF_ASSIGNMENT_PERMISSIONS : []),
-                ],
+                rights.p1,
+                rights.p2,
                 this.options.calculatorEnabled === true,
               ),
             }
@@ -895,6 +953,8 @@ export class Backoffice {
           (await menuDishesReady(db))
             ? {
                 menu_dishes: true,
+                // «Цены Wolt из iiko» (06.12): GET .../ops/nomenclature?menu=wolt_prices.
+                menu_wolt_prices: true,
                 ...(nomenclatureEdit && (await menuDishesWritable(db))
                   ? { menu_dishes_edit: true }
                   : {}),
@@ -908,6 +968,20 @@ export class Backoffice {
           ...(placeRules ? { store_place_rules: true } : {}),
           // 04.12: «Справочники кассы» (cloud 092): GET .../ops/nomenclature?register=settings.
           ...(registerSettings ? { register_settings: true } : {}),
+          // 05.12: «Сотрудники и ПИН из кабинета» (cloud 097): GET .../ops/staff-roster?delivery=status.
+          ...(staffRoster ? { staff_roster: true } : {}),
+          // «Администрирование» (cloud 100): «Пользователи» and «Роли» for admin.users only.
+          ...(users && can(actor.effective, 'admin.users') ? { admin_users: true } : {}),
+          // «Журнал событий» (cloud 101): GET .../admin/journal for audit.read, with its flag.
+          ...(this.options.eventJournalEnabled === true &&
+          can(actor.effective, AUDIT_READ_PERMISSION)
+            ? { event_journal: true }
+            : {}),
+          // «Настройки точки» (cloud 102): GET .../admin/settings for admin.settings («Владелец»)
+          // while 102 is readable; no flag (only a cabinet role holds the right).
+          ...(can(actor.effective, BRANCH_SETTINGS_PERMISSION) && (await branchSettingsReady(db))
+            ? { branch_settings: true }
+            : {}),
         },
       };
     });
@@ -922,7 +996,8 @@ export class Backoffice {
    *   otherwise exactly the 404 of an unknown view.
    * - `pos-day` (bo-ui «Касса», pos-day.ts) and `orders` (the order registry on the server,
    *   orders-registry.ts, audit F10): only while BACKOFFICE_POS_DAY_ENABLED is on; otherwise
-   *   exactly the 404 of an unknown view.
+   *   exactly the 404 of an unknown view. `cash-shifts` («Кассовые смены», cash-shifts.ts, owner
+   *   04.12.2026) with the same flag.
    * - `discounts` (bo-ui step 7, discounts.ts): only while BACKOFFICE_DISCOUNTS_ENABLED is on;
    *   otherwise exactly the 404 of an unknown view.
    * - `suppliers`, `supply-requests` and `supplier-imports` (bo-ui2 steps 2-3, supply.ts and
@@ -966,6 +1041,12 @@ export class Backoffice {
         requirePermission(actor.effective, 'finance.read', true);
         // «Единое меню» (02.12, cloud 086): `{menu: 'dishes'}`, the menu against the dishes. It
         // rides this view because the public gateway lists the views (no gateway release).
+        // «Цены Wolt из iiko» (06.12): `{menu: 'wolt_prices'}`, read only (wolt-prices.ts); the
+        // cabinet writes the confirmed prices into the catalog draft by the editor's own save.
+        if (isWoltPricesQuery(input)) {
+          if (!(await nomenclatureReady(db))) throw new ErrorCode('NOT_READY');
+          return readWoltPrices(db, branch, input, new Date());
+        }
         if (isMenuQuery(input)) {
           if (!(await nomenclatureReady(db))) throw new ErrorCode('NOT_READY');
           return readMenuDishes(db, branch, input, new Date());
@@ -987,6 +1068,12 @@ export class Backoffice {
       // Back-office P1 «Касса» (bo-ui, pos-day.ts): only while BACKOFFICE_POS_DAY_ENABLED is on.
       if (view === 'pos-day' && this.options.posDayEnabled === true)
         return readPosDay(db, branch, input, new Date());
+      // «Кассовые смены» (04.12, cash-shifts.ts): exactly while ops/pos-day is; every role reads,
+      // the answer says whether this actor may accept (cash_shifts.accept and the 095 rights).
+      if (view === 'cash-shifts' && this.options.posDayEnabled === true)
+        return readCashShifts(db, branch, input, new Date(), {
+          canAccept: can(actor.effective, CASH_SHIFTS_ACCEPT_PERMISSION),
+        });
       // The order registry searched, sorted, paged and totalled on the server (audit F10).
       if (view === 'orders' && this.options.posDayEnabled === true)
         return readOrdersRegistry(db, branch, input, new Date());
@@ -1007,6 +1094,18 @@ export class Backoffice {
       if (view === 'manager-shifts' && this.options.managerShiftsEnabled === true) {
         if (!(await managerShiftsAvailable(db, this.options))) throw new ErrorCode('NOT_READY');
         return readManagerShifts(db, branch, input, new Date(), this.options);
+      }
+      // «Сотрудники и ПИН из кабинета» (05.12, cloud 097, pos-staff-roster.ts): `{delivery:
+      // 'status'}` rides the roster view (the gateway lists the views); every role reads it (only
+      // whether a PIN is set, never PIN material), while the cloud roster is on; otherwise exactly
+      // the 404 of an unknown view.
+      if (view === 'staff-roster' && isStaffRosterStatusQuery(input)) {
+        if (!this.staffRosterOn()) return fail('NOT_FOUND');
+        if (!(await staffRosterReady(db))) throw new ErrorCode('NOT_READY');
+        return readStaffRosterStatus(db, branch, input, {
+          canEdit: can(actor.effective, STAFF_PIN_PERMISSION) && (await staffRosterWritable(db)),
+          deliveryEnabled: true,
+        });
       }
       // The roster of the cashier edge (step 6): the manager only (staff.positions).
       if (view === 'staff-roster' && this.options.staffPositionsEnabled === true) {
@@ -1343,10 +1442,89 @@ export class Backoffice {
       return null;
     return parse(RegisterSettingsRequest, input);
   }
+  /**
+   * «Кассовые смены и их приём» (cash-shifts.ts): a command of type cash_shift_accept is parsed by
+   * its own envelope while BACKOFFICE_POS_DAY_ENABLED is on (it also needs cloud 095 and its write
+   * rights, checked in the transaction). With the flag off it is an unknown command.
+   */
+  private cashShiftRequest(input: unknown): CashShiftRequestInput | null {
+    if (this.options.posDayEnabled !== true) return null;
+    const command =
+      input !== null && typeof input === 'object'
+        ? (input as { command?: unknown }).command
+        : undefined;
+    if (
+      command === null ||
+      typeof command !== 'object' ||
+      (command as { type?: unknown }).type !== 'cash_shift_accept'
+    )
+      return null;
+    return parse(CashShiftRequest, input);
+  }
+  /**
+   * «Сотрудники и ПИН из кабинета» (05.12, cloud 097): BACKOFFICE_STAFF_ROSTER_ENABLED, and only
+   * with the staff positions (the cashier access of a card is a position field).
+   */
+  private staffRosterOn() {
+    return this.options.staffRosterEnabled === true && this.options.staffPositionsEnabled === true;
+  }
+  /**
+   * staff_pin_set / staff_pin_clear (pos-staff-roster.ts): parsed by their own envelope while the
+   * cloud roster is on (they also need cloud 097 and its write rights, checked in the
+   * transaction). With the flag off they are unknown commands.
+   */
+  private staffPinRequest(input: unknown): StaffPinRequestInput | null {
+    if (!this.staffRosterOn()) return null;
+    const command =
+      input !== null && typeof input === 'object'
+        ? (input as { command?: unknown }).command
+        : undefined;
+    const type =
+      command !== null && typeof command === 'object'
+        ? (command as { type?: unknown }).type
+        : undefined;
+    if (!(STAFF_PIN_COMMANDS as readonly unknown[]).includes(type)) return null;
+    return parse(StaffPinRequest, input);
+  }
+  /**
+   * «Настройки точки» (branch-settings.ts, cloud 102): branch_settings_save is parsed by its own
+   * envelope (no flag: it needs admin.settings and 102 with its rights, checked in the
+   * transaction; the settings are checked there by their schema, with the path of the refusal).
+   */
+  private branchSettingsRequest(input: unknown): BranchSettingsRequestInput | null {
+    const command =
+      input !== null && typeof input === 'object'
+        ? (input as { command?: unknown }).command
+        : undefined;
+    if (
+      command === null ||
+      typeof command !== 'object' ||
+      (command as { type?: unknown }).type !== 'branch_settings_save'
+    )
+      return null;
+    return parse(BranchSettingsRequest, input);
+  }
   async command(token: string, branch: string, input: unknown) {
+    const pinRequest = this.staffPinRequest(input);
+    // The scrypt work of a new PIN runs before the command transaction (no lock held), and only
+    // for an actor who may set PINs on this branch: a stranger never makes the server derive.
+    let hashed: { salt: string; verifier: string } | null = null;
+    if (pinRequest?.command.type === 'staff_pin_set') {
+      await transaction(this.pool, (db) => this.scope(db, token, branch, STAFF_PIN_PERMISSION));
+      hashed = await staffPinVerifier(pinRequest.command.pin);
+    }
     const req:
-      z.infer<typeof Request> | P1RequestInput | P2RequestInput | RegisterSettingsRequestInput =
+      | z.infer<typeof Request>
+      | P1RequestInput
+      | P2RequestInput
+      | RegisterSettingsRequestInput
+      | CashShiftRequestInput
+      | StaffPinRequestInput
+      | BranchSettingsRequestInput =
+      pinRequest ??
+      this.branchSettingsRequest(input) ??
       this.registerRequest(input) ??
+      this.cashShiftRequest(input) ??
       this.p1Request(input) ??
       this.p2Request(input) ??
       parse(Request, input);
@@ -1362,12 +1540,18 @@ export class Backoffice {
       ? p2Permissions[0]!
       : c0.type === 'register_settings_publish'
         ? REGISTER_SETTINGS_PERMISSION
-        : c0.type in P1_COMMAND_PERMISSIONS
-          ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
-          : commandPermission(
-              c0 as z.infer<typeof Request>['command'],
-              this.options.calculatorEnabled === true,
-            );
+        : c0.type === 'branch_settings_save'
+          ? BRANCH_SETTINGS_PERMISSION
+          : c0.type === 'cash_shift_accept'
+            ? CASH_SHIFTS_ACCEPT_PERMISSION
+            : c0.type === 'staff_pin_set' || c0.type === 'staff_pin_clear'
+              ? STAFF_PIN_PERMISSION
+              : c0.type in P1_COMMAND_PERMISSIONS
+                ? P1_COMMAND_PERMISSIONS[c0.type as keyof typeof P1_COMMAND_PERMISSIONS]
+                : commandPermission(
+                    c0 as z.infer<typeof Request>['command'],
+                    this.options.calculatorEnabled === true,
+                  );
     try {
       return await transaction(this.pool, async (db) => {
         const actor = await this.scope(db, token, branch, permission);
@@ -1376,7 +1560,8 @@ export class Backoffice {
         await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
           'bo:actor:' + actor.id + ':' + req.request_id,
         ]);
-        const hash = digest({ branch, ...req });
+        // A PIN never reaches bo_commands, not even as a digest input (staffPinDigestInput).
+        const hash = digest({ branch, ...(pinRequest ? staffPinDigestInput(pinRequest) : req) });
         const previous = (
           await db.query(
             'SELECT digest,result FROM bo_commands WHERE actor_id=$1 AND request_id=$2',
@@ -1481,6 +1666,8 @@ export class Backoffice {
           // The branch list of positions (positions.ts).
           result = await saveStaffPositions(db, branch, actor.id, c);
           entity = null;
+          // «Сотрудники и ПИН из кабинета» (cloud 097): a new roster version if the list changed it.
+          if (this.staffRosterOn()) await syncStaffRoster(db, branch, actor.id);
         } else if (
           c.type === 'nomenclature_item_save' ||
           c.type === 'nomenclature_item_state' ||
@@ -1554,7 +1741,49 @@ export class Backoffice {
           // rights; the right register.settings (the manager). The same set is a no-op.
           if (!(await registerSettingsReady(db)) || !(await registerSettingsWritable(db)))
             throw new ErrorCode('NOT_READY');
-          const done = await publishRegisterSettings(db, branch, actor.id, c);
+          // «Скидки на кассе» (cloud 094): the active discounts go into the version while the
+          // discount editor is available.
+          const done = await publishRegisterSettings(db, branch, actor.id, c, {
+            discounts: await discountsAvailable(db, this.options),
+          });
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'branch_settings_save') {
+          // «Настройки точки» (branch-settings.ts, owner 05.12.2026): 102 with its rights; the
+          // right admin.settings («Владелец»). The same settings are a no-op; new receipt texts
+          // publish a register settings version (schema 4) in this transaction.
+          if (!(await branchSettingsWritable(db))) throw new ErrorCode('NOT_READY');
+          const done = await saveBranchSettings(db, branch, actor.organization_id, actor.id, {
+            request_id: req.request_id,
+            reason: req.reason,
+            command: c,
+          });
+          result = done.result;
+          before = done.before;
+          entity = done.entity;
+        } else if (c.type === 'cash_shift_accept') {
+          // «Кассовые смены и их приём» (cash-shifts.ts, owner 04.12.2026): the Z reports of
+          // cloud 073 and the 095 write rights; the right cash_shifts.accept (the manager, the
+          // shift manager). Once per shift; the comment explains a discrepancy.
+          if (!(await posDayReadable(db)) || !(await cashShiftsWritable(db)))
+            throw new ErrorCode('NOT_READY');
+          const done = await acceptCashShift(
+            db,
+            branch,
+            actor.id,
+            c,
+            await cashierReportsReadable(db),
+          );
+          result = done.result;
+          entity = done.entity;
+        } else if (c.type === 'staff_pin_set' || c.type === 'staff_pin_clear') {
+          // «Сотрудники и ПИН из кабинета» (pos-staff-roster.ts, owner 05.12.2026): 097 with its
+          // write rights; the right staff.pin (the manager). The answer, the audit row and
+          // bo_commands say only whether a PIN is set, never the PIN or its hash.
+          if (!(await staffRosterReady(db)) || !(await staffRosterWritable(db)))
+            throw new ErrorCode('NOT_READY');
+          const done = await staffPinCommand(db, branch, actor.id, c, hashed);
           result = done.result;
           before = done.before;
           entity = done.entity;
@@ -1573,10 +1802,20 @@ export class Backoffice {
           before = done.before;
           entity = done.entity;
         } else if (c.type === 'discount_save' || c.type === 'discount_state') {
-          // Discount editor (discounts.ts): the flag and the cloud075 rights; never published.
+          // Discount editor (discounts.ts): the flag, the cloud075 rights and cloud 094. «Скидки на
+          // кассе»: a command that changes the active discounts (switched on, off, archived, or an
+          // active discount edited back to draft) publishes a new register settings version in
+          // this transaction when the branch has one (register-settings.ts); the answer then
+          // carries it as `register_settings`.
           if (!(await discountsAvailable(db, this.options))) throw new ErrorCode('NOT_READY');
           const done = await discountCommand(db, branch, actor.id, c, new Date());
-          result = done.result;
+          const changed =
+            done.result.revision !== done.before?.revision &&
+            (done.before?.state === 'active' || done.result.state === 'active');
+          const published = changed
+            ? await publishRegisterSettingsDiscounts(db, branch, actor.id)
+            : null;
+          result = published ? { ...done.result, register_settings: published } : done.result;
           before = done.before;
           entity = c.id;
         } else if (c.type === 'save') {
@@ -1679,6 +1918,10 @@ export class Backoffice {
               'INSERT INTO bo_stock_balances(branch_id,ingredient_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
               [branch, c.id],
             );
+          // «Сотрудники и ПИН из кабинета» (cloud 097): a card whose name, cashier access or
+          // working status changed the roster makes a new roster version in this transaction.
+          if (c.kind === 'employee' && this.staffRosterOn())
+            await syncStaffRoster(db, branch, actor.id);
         } else if (c.type === 'publish') {
           const row = (
             await db.query<Row>(

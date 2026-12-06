@@ -629,7 +629,8 @@ async function switchOn(ctx, desk, pos) {
     status.cash_desks.map((d) => [d.terminal_id, d.client_version]),
     [[desk.cashier.terminal_id, DESK_BUILD]],
   );
-  const methods = PosPaymentMethodSchema.options;
+  // The C4 edge is at 028: no aggregator_wolt row (edge 034), so the eight older methods.
+  const methods = PosPaymentMethodSchema.options.filter((code) => code !== 'aggregator_wolt');
   const switched = await enablePosSales(edge, ctx.branch, {
     methods,
     reason: 'Т7 пробная смена',

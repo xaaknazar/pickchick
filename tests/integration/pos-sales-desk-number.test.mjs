@@ -207,7 +207,9 @@ test('028 on a populated edge (every migration before it): rows and audit unchan
         // History of the schema026 subjects: a pos_sale switch and back, a receipt policy.
         for (const desk of [desks.one, desks.two])
           await readPosConfig(pool, ctx.branch, staffAuth(desk), 'pos-desktop-0.5.0');
-        await enablePosSales(pool, ctx.branch, { methods: [...POS_METHODS], reason: 'Т7 смена' });
+        // Before 034 the point has no aggregator_wolt row: the eight older methods.
+        const methods = POS_METHODS.filter((code) => code !== 'aggregator_wolt');
+        await enablePosSales(pool, ctx.branch, { methods, reason: 'Т7 смена' });
         await disablePosSales(pool, ctx.branch, { reason: 'Возврат после Т7' });
         await setPosFiscalPolicy(pool, ctx.branch, {
           method: 'chocofood',
@@ -691,6 +693,7 @@ test('GET pos/config: desk_number of the session terminal as the last key, every
           { code: 'hall', enabled: false },
           { code: 'yandex_eda', enabled: false },
           { code: 'glovo', enabled: false },
+          { code: 'wolt', enabled: false },
         ],
         fiscal_mode: 'manual_webkassa',
         approval_ttl_seconds: 120,
@@ -712,12 +715,14 @@ test('GET pos/config: desk_number of the session terminal as the last key, every
             kaspi_terminal_link: false,
             // Schema031: no register settings applied on this edge.
             register_settings: null,
+            // Schema033: no closed shift on this desk yet.
+            last_closing_balance_minor: null,
           },
         );
         assert.equal(
           text,
           legacy(body).slice(0, -1) +
-            ',"desk_number":null,"kaspi_terminal_link":false,"register_settings":null}',
+            ',"desk_number":null,"kaspi_terminal_link":false,"register_settings":null,"last_closing_balance_minor":null}',
         );
       }
       await setDeskNumber(pool, ctx.branch, {
@@ -737,7 +742,7 @@ test('GET pos/config: desk_number of the session terminal as the last key, every
         assert.equal(
           text,
           legacy(body).slice(0, -1) +
-            `,"desk_number":${number},"kaspi_terminal_link":false,"register_settings":null}`,
+            `,"desk_number":${number},"kaspi_terminal_link":false,"register_settings":null,"last_closing_balance_minor":null}`,
         );
         assert.deepEqual(
           { ...body, server_time: undefined, desk_number: undefined },
@@ -749,6 +754,8 @@ test('GET pos/config: desk_number of the session terminal as the last key, every
             kaspi_terminal_link: false,
             // Schema031: no register settings applied on this edge.
             register_settings: null,
+            // Schema033: no closed shift on this desk yet.
+            last_closing_balance_minor: null,
           },
         );
       }

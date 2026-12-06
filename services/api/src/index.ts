@@ -85,8 +85,11 @@ import { CatalogAdminController } from './catalog-admin-controller.js';
 import { encodeCatalogImage } from './catalog-image-encoder.js';
 import { CatalogMediaController, useCatalogAssetBodyParser } from './catalog-media-controller.js';
 import {
+  AdminUsers,
   BACKOFFICE,
+  EventJournal,
   Backoffice,
+  backofficeUsersEnabled,
   backofficeOptions,
   backofficeP1Options,
   backofficeP2Options,
@@ -98,6 +101,13 @@ import {
 } from './device-registry-controller.js';
 import { BackofficeController, BackofficeContentController } from './backoffice-controller.js';
 import {
+  ADMIN_USERS_SERVICE,
+  AdminSessionsController,
+  AdminUsersController,
+  EVENT_JOURNAL_SERVICE,
+  EventJournalController,
+} from './admin-users-controller.js';
+import {
   AppSplashController,
   AppSplashMediaController,
   useSplashPartBodyParser,
@@ -105,6 +115,7 @@ import {
 import { FulfillmentTransportController } from './fulfillment-transport-controller.js';
 import { StationPlanTransportController } from './station-plan-controller.js';
 import { RegisterSettingsTransportController } from './register-settings-controller.js';
+import { StaffRosterTransportController } from './staff-roster-controller.js';
 import { PosOrderSyncController } from './pos-order-sync-controller.js';
 import {
   CLOUD_KITCHEN,
@@ -313,6 +324,11 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       CatalogMediaController,
       BackofficeController,
       BackofficeContentController,
+      // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): 404 while the flag is off.
+      AdminUsersController,
+      AdminSessionsController,
+      // «Администрирование» -> «Журнал событий» (cloud 101): 404 while its flag is off.
+      EventJournalController,
       // Video of the app storefront (owner 15.11.2026): answers 404 while the flag is off.
       AppSplashController,
       AppSplashMediaController,
@@ -321,6 +337,7 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
       DeviceAccessTransportController,
       StationPlanTransportController,
       RegisterSettingsTransportController,
+      StaffRosterTransportController,
       FulfillmentTransportController,
       PosOrderSyncController,
       ...(kitchenApi.enabled ? [CloudKitchenController] : []),
@@ -351,6 +368,37 @@ export async function createApi(config: ServiceConfig = loadConfig('api')) {
         inject: [RESOURCE],
         useFactory: (resources: Resources) =>
           new Workforce(resources.pool, config.workforceEnabled === true, {
+            rolesEnabled: backofficeOptions(process.env).rolesEnabled === true,
+            // «Сотрудники и ПИН из кабинета» (cloud 097): only together with the positions.
+            staffRosterEnabled:
+              backofficeOptions(process.env).staffRosterEnabled === true &&
+              config.backofficeStaffPositionsEnabled === true,
+          }),
+      },
+      {
+        provide: ADMIN_USERS_SERVICE,
+        inject: [RESOURCE],
+        useFactory: (resources: Resources) =>
+          new AdminUsers(resources.pool, {
+            enabled: config.backofficeEnabled === true && backofficeUsersEnabled(process.env),
+            rolesEnabled: backofficeOptions(process.env).rolesEnabled === true,
+            // «Права P1 видны в роли, только пока включена их функция»: the same flags as the
+            // back office, so the role editor shows the rights GET branches/:id lists.
+            features: {
+              ...backofficeOptions(process.env),
+              ...backofficeP1Options(config),
+              ...backofficeP2Options(config),
+            },
+          }),
+      },
+      {
+        provide: EVENT_JOURNAL_SERVICE,
+        inject: [RESOURCE],
+        useFactory: (resources: Resources) =>
+          new EventJournal(resources.pool, {
+            enabled:
+              config.backofficeEnabled === true &&
+              backofficeOptions(process.env).eventJournalEnabled === true,
             rolesEnabled: backofficeOptions(process.env).rolesEnabled === true,
           }),
       },

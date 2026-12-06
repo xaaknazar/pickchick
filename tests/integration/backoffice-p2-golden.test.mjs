@@ -17,11 +17,19 @@ import {
   goldenOutputs,
   migrationsUpTo,
 } from './fixtures/backoffice-bo-ui-golden.mjs';
+import { withoutPosDiscounts } from './fixtures/pos-discounts-golden.mjs';
+import { withoutCashShifts } from './fixtures/cash-shifts-golden.mjs';
+import { withoutWolt } from './fixtures/wolt-golden.mjs';
 
 const golden = async () => JSON.parse(await readFile(GOLDEN_FILE, 'utf8'));
-async function sameAsGolden(c) {
+// The full schema has cloud 094 and 095, the bo-ui schema (075) neither.
+const outputs = async (c, options, full = true) =>
+  withoutWolt(
+    withoutCashShifts(withoutPosDiscounts(await goldenOutputs(lane, c, options), full), full),
+  );
+async function sameAsGolden(c, cloud094 = true) {
   const expected = await golden();
-  const ours = await goldenOutputs(lane, c, lane.backofficeP2Options({}));
+  const ours = await outputs(c, lane.backofficeP2Options({}), cloud094);
   for (const set of Object.keys(expected))
     for (const name of Object.keys(expected[set]))
       assert.deepStrictEqual(ours[set]?.[name], expected[set][name], `${set}: ${name}`);
@@ -33,18 +41,17 @@ async function sameAsGolden(c) {
 }
 
 test('every second-wave flag off on the full schema (076): the outputs of the bo-ui build aff89ce6', () =>
-  withSyncDatabases(sameAsGolden));
+  withSyncDatabases((c) => sameAsGolden(c)));
 
 test('every second-wave flag off on the bo-ui schema (075): the same outputs', () =>
   migrationsUpTo(BO_UI_LAST_MIGRATION, (directory) =>
-    withSyncDatabases(sameAsGolden, { cloudMigrationDirectory: directory }),
+    withSyncDatabases((c) => sameAsGolden(c, false), { cloudMigrationDirectory: directory }),
   ));
 
 test('the comparison can fail: the stock reports flag changes exactly the reads and the movement', () =>
   withSyncDatabases(async (c) => {
     const expected = await golden();
-    const ours = await goldenOutputs(
-      lane,
+    const ours = await outputs(
       c,
       lane.backofficeP2Options({ backofficeStockReportsEnabled: true }),
     );
@@ -83,8 +90,7 @@ test('the comparison can fail: the stock reports flag changes exactly the reads 
 test('the comparison can fail: the staff assignment flag changes exactly the reads and its views', () =>
   withSyncDatabases(async (c) => {
     const expected = await golden();
-    const ours = await goldenOutputs(
-      lane,
+    const ours = await outputs(
       c,
       lane.backofficeP2Options({ backofficeStaffAssignmentEnabled: true }),
     );

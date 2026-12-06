@@ -21,7 +21,8 @@
   padding-bottom: 14px;
   border-bottom: 1px solid #d5deea;
 }
-.inventory-tabs .selected {
+.inventory-tabs .selected,
+.inventory-tabs .button.selected:hover:not(:disabled) {
   background: #0047bb;
   color: white;
   border-color: #0047bb;
@@ -617,4 +618,286 @@
 }
 [data-testid='rs-payments'] td {
   vertical-align: middle;
+}
+/* «Администрирование» (cloud 100, admin-users.ts): people, roles and the access journal. */
+.au-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.au-head .inventory-tabs {
+  flex: 1;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.au-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin: 16px 0;
+}
+.au-bar .op-note {
+  flex: 1 1 320px;
+  margin: 0;
+}
+.au-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.au-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e8efff;
+  color: #0047bb;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.au-badge.muted {
+  background: #eef1f5;
+  color: #4c5a70;
+}
+.au-state-disabled,
+.au-state-invite_expired {
+  color: #a3271b;
+}
+.au-state-invited {
+  color: #8a5a00;
+}
+.au-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.admin-users td {
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.au-journal-title {
+  margin: 24px 0 8px;
+}
+.au-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.op-dialog.au-dialog-wide {
+  width: min(960px, calc(100vw - 32px));
+}
+.au-dialog-body {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+.au-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+.au-link {
+  width: 100%;
+  font: inherit;
+  padding: 10px 12px;
+}
+.au-rights {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.au-group {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  border: 1px solid #d5deea;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.au-group legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.au-group .check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.au-group .check input {
+  width: auto;
+  min-height: 0;
+  margin-top: 3px;
+}
+@media (max-width: 640px) {
+  .op-dialog.au-dialog,
+  .op-dialog.au-dialog-wide {
+    width: calc(100vw - 16px);
+    padding: 16px;
+  }
+  .au-rights {
+    grid-template-columns: 1fr;
+  }
+}
+/* «Журнал событий» (cloud 101, event-journal.ts): filters, the list newest first, CSV. */
+.ej-filter-wrap {
+  margin: 16px 0 8px;
+}
+.ej-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+.ej-filters .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+.ej-filters .check input {
+  width: auto;
+  min-height: 0;
+}
+.ej-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ej-hint {
+  margin: 8px 0 0;
+}
+.ej-summary {
+  margin: 12px 0 8px;
+}
+.ej-table td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.ej-time,
+.ej-amount {
+  white-space: nowrap;
+}
+.ej-source-pos {
+  color: #0047bb;
+}
+.ej-source-office {
+  color: #4c5a70;
+}
+@media (max-width: 640px) {
+  .ej-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ej-actions .button {
+    flex: 1 1 auto;
+  }
+  /* The cards of a phone: no label without a value. */
+  .ej-table td:has(> span:empty) {
+    display: none;
+  }
+}
+/* «Настройки точки» (cloud 102, branch-settings.ts): the point, hours, receipt texts, history. */
+.bs {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+.bs-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+}
+.bs-title {
+  margin: 0 0 12px;
+}
+.bs-subtitle {
+  margin: 16px 0 8px;
+}
+.bs-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 8px;
+}
+.bs-facts dt {
+  color: var(--muted);
+}
+.bs-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.bs-grid textarea {
+  min-height: 64px;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+.bs-hours-table .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bs-hours-table .check input {
+  width: auto;
+  min-height: 0;
+}
+.bs-time {
+  width: 6.5em;
+}
+.bs-card > .field {
+  max-width: 280px;
+}
+.bs-preview {
+  max-width: 48ch;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  background: #fff;
+  color: #111;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 13px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.bs-lead {
+  font-size: 16px;
+  font-weight: 700;
+}
+.bs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.bs-delivery {
+  margin: 12px 0 0;
+}
+@media (max-width: 640px) {
+  .bs-card {
+    padding: 12px;
+  }
+  .bs-facts {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .bs-facts dd {
+    margin-bottom: 6px;
+  }
+  .bs-grid {
+    grid-template-columns: 1fr;
+  }
+  .bs-actions .button {
+    flex: 1 1 auto;
+  }
+  .bs-time {
+    width: 100%;
+  }
 }

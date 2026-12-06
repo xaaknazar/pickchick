@@ -458,7 +458,7 @@ export class CatalogModel {
         );
       if (catalogHasBlockedAggregatorPrices(this.payload, aggregators))
         throw new Error(
-          'Цены Яндекс Еды и Glovo пока нельзя публиковать: их публикация на кассу ещё не включена. Очистите поля «Цены агрегаторов», сохраните черновик и опубликуйте.',
+          'Цены Яндекс Еды, Glovo и Wolt пока нельзя публиковать: их публикация на кассу ещё не включена. Очистите поля «Цены агрегаторов», сохраните черновик и опубликуйте.',
         );
       await this.command('publish', {
         expected_revision: this.state.draft.revision,

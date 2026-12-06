@@ -27,6 +27,11 @@
  *            aggregator price is compared and the report is exactly the previous one. The public
  *            GET /v1/catalog/branches/:id never carries aggregator prices, so this switch refuses
  *            it as --catalog (exit 2): use the admin response or a bare payload.
+ * --wolt-prices
+ *            optional, only with --aggregator-prices (docs/operations/backoffice-wolt.md): the
+ *            edge also advertises the wolt_prices menu feature (edge 034), so the Wolt channel
+ *            price is compared too. Without it the projection is the one an edge before 034 gets
+ *            (the wolt key dropped, as the cloud does) and the report is exactly the previous one.
  *
  * The catalog is projected with the same projectCatalogMenu the cloud publishes with, then
  * compared item by item. Exit 0: no failure (with --allow: exactly the reviewed changes).
@@ -41,11 +46,20 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MenuSnapshotSchema } from '@pickchick/contracts';
 import { CatalogPayloadSchema } from '@pickchick/catalog-admin/contracts';
-import { projectCatalogMenu, deriveRouting, MenuRoutingError } from '@pickchick/menu-sync';
+import {
+  projectCatalogMenu,
+  deriveRouting,
+  MenuRoutingError,
+  withoutWoltPrices,
+} from '@pickchick/menu-sync';
 
 const PROJECTION_RELEASE = '00000000-0000-4000-8000-000000000000';
-/** Aggregator channels of MenuItem.aggregator_prices_minor (contracts 5.3). */
+/**
+ * Aggregator channels of MenuItem.aggregator_prices_minor (contracts 5.3); wolt only for an edge
+ * with the wolt_prices menu feature (--wolt-prices).
+ */
 const AGGREGATOR_CHANNELS = Object.freeze(['yandex_eda', 'glovo']);
+const WOLT_CHANNELS = Object.freeze([...AGGREGATOR_CHANNELS, 'wolt']);
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export class ParityInputError extends Error {}
@@ -115,7 +129,7 @@ const optionRule = (option) => ({
  * adds the before/after values to entries that otherwise carry just the identity, so a reviewed
  * list pins every value; off, the entries are exactly the historical ones.
  */
-function compareItem(edge, next, failures, warnings, detailed, aggregatorPrices) {
+function compareItem(edge, next, failures, warnings, detailed, aggregatorPrices, woltPrices) {
   const at = { variant_id: edge.variant_id, name: name(edge) };
   if (edge.price_minor !== next.price_minor)
     failures.push({
@@ -126,7 +140,7 @@ function compareItem(edge, next, failures, warnings, detailed, aggregatorPrices)
     });
   // Only with --aggregator-prices; null = not sold in that channel (no key).
   if (aggregatorPrices)
-    for (const channel of AGGREGATOR_CHANNELS) {
+    for (const channel of woltPrices ? WOLT_CHANNELS : AGGREGATOR_CHANNELS) {
       const before = edge.aggregator_prices_minor?.[channel] ?? null,
         after = next.aggregator_prices_minor?.[channel] ?? null;
       if (before !== after)
@@ -228,9 +242,11 @@ function compareItem(edge, next, failures, warnings, detailed, aggregatorPrices)
  */
 export function catalogEdgeParity(
   { catalog, snapshot, routing },
-  { detailed = false, aggregatorPrices = false } = {},
+  { detailed = false, aggregatorPrices = false, woltPrices = false } = {},
 ) {
   const source = catalogInput(catalog);
+  if (woltPrices && !aggregatorPrices)
+    throw new ParityInputError('--wolt-prices needs --aggregator-prices');
   // Compared with a catalog that cannot hold aggregator prices, every edge price would look
   // unchanged or removed and the gate would say nothing about the publication.
   if (aggregatorPrices && source.form === 'public')
@@ -255,6 +271,8 @@ export function catalogEdgeParity(
       PROJECTION_RELEASE,
       ...(aggregatorPrices ? [{ aggregatorPrices: true }] : []),
     );
+    // An edge before 034 never gets the Wolt price (menu-sync menuDeliveryForm).
+    if (!woltPrices) projected = withoutWoltPrices(projected);
   } catch (error) {
     // The cloud would refuse to publish this catalog to the edge at all.
     failures.push({ code: 'PROJECTION_FAILED', reason: error?.code ?? 'INVALID_MENU' });
@@ -270,7 +288,7 @@ export function catalogEdgeParity(
       items.push({ variant_id: item.variant_id, name: name(item), status: 'removed' });
       continue;
     }
-    compareItem(item, next, failures, warnings, detailed, aggregatorPrices);
+    compareItem(item, next, failures, warnings, detailed, aggregatorPrices, woltPrices);
     items.push({
       variant_id: item.variant_id,
       source_id: next.source_id,
@@ -341,6 +359,7 @@ export function catalogEdgeParity(
   return {
     ok: failures.length === 0,
     ...(aggregatorPrices ? { aggregator_prices: true } : {}),
+    ...(woltPrices ? { wolt_prices: true } : {}),
     branch_id: edge.branch_id,
     catalog_version: source.version,
     edge_release_id: edge.release_id,
@@ -493,8 +512,18 @@ export function allowReviewedChanges(report, expected, { payloadSha256, fileSha2
 }
 
 /** One CLI run: the historical report, or with an --allow list the gated detailed report. */
-export function parityRun({ catalog, snapshot, routing, allow, aggregatorPrices = false }) {
-  const options = aggregatorPrices ? { aggregatorPrices: true } : {};
+export function parityRun({
+  catalog,
+  snapshot,
+  routing,
+  allow,
+  aggregatorPrices = false,
+  woltPrices = false,
+}) {
+  const options = {
+    ...(aggregatorPrices ? { aggregatorPrices: true } : {}),
+    ...(woltPrices ? { woltPrices: true } : {}),
+  };
   if (!allow) return catalogEdgeParity({ catalog, snapshot, routing }, options);
   const report = catalogEdgeParity({ catalog, snapshot, routing }, { detailed: true, ...options });
   const result = allowReviewedChanges(report, allow.expected, {
@@ -525,9 +554,14 @@ export function parseArguments(argv) {
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index],
       value = argv[index + 1];
-    // The only switch without a value (cutover CC-3).
+    // The switches without a value (cutover CC-3, Wolt).
     if (flag === '--aggregator-prices' && !('aggregatorPrices' in options)) {
       options.aggregatorPrices = true;
+      index -= 1;
+      continue;
+    }
+    if (flag === '--wolt-prices' && !('woltPrices' in options)) {
+      options.woltPrices = true;
       index -= 1;
       continue;
     }
@@ -539,12 +573,14 @@ export function parseArguments(argv) {
     }[flag];
     if (!key || !value || value.startsWith('--') || key in options)
       throw new ParityInputError(
-        'Usage: catalog-edge-parity.mjs --catalog <file> --edge <file> [--routing <file>] [--allow <expected.json>] [--aggregator-prices]',
+        'Usage: catalog-edge-parity.mjs --catalog <file> --edge <file> [--routing <file>] [--allow <expected.json>] [--aggregator-prices [--wolt-prices]]',
       );
     options[key] = value;
   }
   if (!options.catalog || !options.edge)
     throw new ParityInputError('--catalog and --edge are required');
+  if (options.woltPrices && !options.aggregatorPrices)
+    throw new ParityInputError('--wolt-prices needs --aggregator-prices');
   return options;
 }
 
@@ -557,6 +593,7 @@ async function main() {
     routing: options.routing ? await readJson(options.routing) : undefined,
     allow: allowBytes ? { expected: jsonOf(allowBytes), sha256: sha256(allowBytes) } : undefined,
     aggregatorPrices: options.aggregatorPrices === true,
+    woltPrices: options.woltPrices === true,
   });
   console.log(JSON.stringify(report, null, 2));
   process.exitCode = report.ok ? 0 : 1;

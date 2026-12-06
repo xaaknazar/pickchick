@@ -31,7 +31,7 @@ import { appliedRemovalWriteoff, removalWritesOff } from './register-settings.js
  * realization of that Asia/Almaty day would write off at this branch.
  *
  * 1. Sales of the day: the cashier sales (cloud073 cloud_pos_sales, business_date; channel hall,
- *    glovo or yandex_eda as the cashier recorded it) and the paid cloud orders of the app and the
+ *    glovo, yandex_eda or wolt as the cashier recorded it) and the paid cloud orders of the app and the
  *    kiosk (commerce captures, the Almaty date of the first capture; channel hall). Staff meals and
  *    marketing are written off too (the food left the kitchen). A void or a full refund is not
  *    written off unless the kitchen had started the order (the rule of consumption-store.ts: the
@@ -50,6 +50,11 @@ import { appliedRemovalWriteoff, removalWritesOff } from './register-settings.js
  *    товар is written off as is. A nested item without a card in force is written off as is and
  *    reported. The sold position itself without a link, with a deleted dish or without a card is
  *    listed as not written off.
+ * 3a. «Скидки на кассе» (cloud 094), as iiko's act shows the sum of a dish: a product position of an
+ *    order of the act of realization (class `sales`) adds its line's money: sales_minor = the
+ *    line's gross minus its part of the discounts, discount_minor = that part (options are in
+ *    their product's line). Staff meals, marketing and dish removals have no sum. A line without
+ *    money (an unreadable order) adds nothing.
  * 4. Quantities are exact fractions until the end: one half-up rounding per товар to 9 places of
  *    its main unit (numeric(20,9), as the cards keep them). Cost is the cost of nomenclature.ts on
  *    that day (iiko's cost price of a товар), one half-up rounding to a tiyn per row.
@@ -123,6 +128,9 @@ export type SoldPosition = {
   quantity: number;
   /** The dish of «Единое меню» for this channel, or null. */
   item_id: string | null;
+  /** Step 3a: what the guests paid for the position (after discounts) and the discounts. */
+  sales_minor?: string;
+  discount_minor?: string;
 };
 export type GoodsKind = 'goods' | 'direct' | 'no_chart';
 /**
@@ -275,6 +283,10 @@ export function realize(input: {
       unlinked_quantity: unlinked.reduce((n, p) => n + p.quantity, 0),
       goods: goodsRows.length,
       cost_minor: total.toString(),
+      sales_minor: positions.reduce((n, p) => n + BigInt(p.sales_minor ?? '0'), 0n).toString(),
+      discount_minor: positions
+        .reduce((n, p) => n + BigInt(p.discount_minor ?? '0'), 0n)
+        .toString(),
       // Every sold position written off and every row priced.
       complete: priced && unlinked.length === 0 && warnings.size === 0,
     },
@@ -500,6 +512,7 @@ export async function readRealization(
     product: string,
     quantity: number,
     parent: string | null,
+    money?: OrderLine['money'],
   ) => {
     const id = `${key}|${channel}`;
     const p = sold.get(id) ?? {
@@ -510,8 +523,20 @@ export async function readRealization(
       product_name_ru: product,
       quantity: 0,
       item_id: links.get(id) ?? null,
+      sales_minor: '0',
+      discount_minor: '0',
     };
     p.quantity += quantity;
+    if (money && cls === 'sales') {
+      p.sales_minor = (
+        BigInt(p.sales_minor ?? '0') +
+        BigInt(money.gross_minor) -
+        BigInt(money.discount_minor)
+      ).toString();
+      p.discount_minor = (
+        BigInt(p.discount_minor ?? '0') + BigInt(money.discount_minor)
+      ).toString();
+    }
     sold.set(id, p);
     if (!options.split) return;
     const q = soldSplit.get(`${cls}|${id}`) ?? {
@@ -522,6 +547,8 @@ export async function readRealization(
       product_name_ru: product,
       quantity: 0,
       item_id: links.get(id) ?? null,
+      sales_minor: '0',
+      discount_minor: '0',
       class: cls,
       parent_key: parent,
     };
@@ -557,6 +584,7 @@ export async function readRealization(
         product.name.ru,
         line.quantity,
         null,
+        line.money,
       );
       for (const s of line.selections) {
         const group = product.modifier_groups.find((g) => g.id === s.group_id);

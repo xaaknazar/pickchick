@@ -5,7 +5,7 @@ import { BackofficeError, parse } from './model.js';
 import { P1_FEATURE_RELATIONS, p1RelationsReady } from './p1-flags.js';
 import { readable, type BackofficeOptions } from './stops.js';
 import { readStaffPositions, type StaffPosition } from './positions.js';
-import { requirePermission, type BackofficeEffectiveRole } from './roles.js';
+import { requirePermission, type BackofficeRole } from './roles.js';
 import { stockWindowValid } from './stock-v2.js';
 
 /**
@@ -304,7 +304,7 @@ async function assign(
   db: Db,
   branch: string,
   actor: string,
-  role: BackofficeEffectiveRole,
+  role: BackofficeRole,
   c: z.infer<typeof StaffAssignCommand>,
 ) {
   const stations = await stationsOf(db, branch);
@@ -425,7 +425,7 @@ export async function staffAssignmentCommand(
   db: Db,
   branch: string,
   actor: string,
-  role: BackofficeEffectiveRole,
+  role: BackofficeRole,
   c: StaffAssignmentCommandInput,
 ): Promise<{ result: unknown; before: unknown; entity: string }> {
   return c.type === 'staff_assign'

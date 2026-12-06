@@ -30,6 +30,9 @@ import { OrderError } from './errors.js';
 import { priceCart } from './pricing.js';
 import { command, lockBranch } from './commands.js';
 import { requireOpenCashShift, loadCashShift } from './shifts.js';
+import { chosenDiscounts, discountApprovalSubject, priceDiscounts } from './discounts.js';
+import { consumeApproval } from './approvals.js';
+import { runtimeRegisterSettings } from './register-settings.js';
 
 /** Kitchen admission of a cashier order: unpaid service, or a paid POS sale (cutover 5.2). */
 export type LocalAdmissionKind = 'unpaid_service' | 'pos_sale';
@@ -147,7 +150,9 @@ export function cartStopIds(
 /**
  * POST checkout/quotes. The cart may name an aggregator sales_channel (cutover 5.1): only in
  * pos_sale mode, only takeaway, priced by the channel; 'hall' or no field is the hall quote,
- * byte for byte as before.
+ * byte for byte as before. «Скидки на кассе» (edge 032): `discounts` only in pos_sale mode, priced
+ * by discounts.ts on the applied register settings; a manager approval of action 'discount' is
+ * spent here, in the quote's transaction. Without discounts the quote is byte for byte as before.
  */
 export async function createQuote(
   pool: DatabasePool,
@@ -157,22 +162,51 @@ export async function createQuote(
 ) {
   const parsed = PosQuoteRequestSchema.safeParse(input);
   if (!parsed.success) throw new OrderError('INVALID_REQUEST');
-  const { sales_channel: requested, ...cart } = parsed.data;
+  const { sales_channel: requested, discounts: choices, approval, ...cart } = parsed.data;
   const channel = requested === 'hall' ? undefined : requested;
   if (channel && cart.service_mode !== 'takeaway') throw new OrderError('INVALID_REQUEST');
+  if (approval && !choices) throw new OrderError('INVALID_REQUEST');
   return transaction(pool, async (client) => {
     const actor = await authenticateStaff(client, branchId, auth);
     requirePermission(actor, 'checkout');
     const branch = await lockBranch(client, branchId);
     if (!branch.ordering_enabled) throw new OrderError('BRANCH_UNAVAILABLE');
-    if (channel && branch.pos_service_mode !== 'pos_sale')
+    if ((channel || choices) && branch.pos_service_mode !== 'pos_sale')
       throw new OrderError('SERVICE_MODE_DISABLED');
     const menu = await activeMenu(client, branchId);
-    const pricing = priceCart(menu, cart, channel ?? 'hall');
+    let pricing: ReturnType<typeof priceCart> & { discounts?: Quote['discounts'] } = priceCart(
+      menu,
+      cart,
+      channel ?? 'hall',
+    );
     await checkStops(client, branchId, cartStopIds(menu, cart.items));
     const time = (await client.query('SELECT clock_timestamp() AS time')).rows[0].time as Date;
+    const quoteId = randomUUID();
+    if (choices) {
+      const settings = await runtimeRegisterSettings(client, branchId);
+      const chosen = chosenDiscounts(menu, pricing, {
+        choices,
+        // Schema 2 and every later schema that carries discounts (Wolt schema 3, cloud 096).
+        available: settings && 'discounts' in settings ? settings.discounts : null,
+        channel: channel ?? 'hall',
+        at: time,
+      });
+      if (chosen.some((discount) => discount.requires_manager_pin))
+        await consumeApproval(
+          client,
+          branchId,
+          actor,
+          quoteId,
+          approval,
+          'discount',
+          discountApprovalSubject(chosen, pricing.subtotal_minor),
+        );
+      pricing = { ...pricing, ...priceDiscounts(menu, pricing, chosen, choices) };
+      // Nothing left to pay is not a sale: no tender, no fiscal receipt (DISCOUNT_WHOLE_ORDER).
+      if (BigInt(pricing.total_minor) === 0n) throw new OrderError('DISCOUNT_WHOLE_ORDER');
+    }
     const quote = QuoteSchema.parse({
-      quote_id: randomUUID(),
+      quote_id: quoteId,
       branch_id: branchId,
       release_id: menu.release_id,
       menu_version: menu.version,

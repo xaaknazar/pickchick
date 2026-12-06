@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transaction, type DatabasePool, type DatabaseClient } from '@pickchick/database';
-import { catalogHash } from '@pickchick/catalog-admin';
+import { bearerManager, branchAccess, mayWrite } from '@pickchick/catalog-admin';
 import { digest } from '@pickchick/commerce-core';
 import { BackofficeError, parse } from './model.js';
 
@@ -70,21 +70,13 @@ export class KioskPaymentIncidents {
     if (!this.enabled) fail('SERVICE_UNAVAILABLE');
     parse(z.uuid(), branch);
     if (!/^[a-f0-9]{64}$/.test(token)) fail('UNAUTHORIZED');
-    const actor = (
-      await db.query<Actor>(
-        'SELECT id,organization_id FROM catalog_managers WHERE token_hash=$1 AND revoked_at IS NULL FOR SHARE',
-        [catalogHash(token)],
-      )
-    ).rows[0];
-    if (!actor) return fail('UNAUTHORIZED');
-    const grant = (
-      await db.query<{ role: Actor['role'] }>(
-        'SELECT g.role FROM bo_access_grants g JOIN catalog_manager_branches s ON s.actor_id=g.actor_id AND s.branch_id=g.branch_id WHERE g.actor_id=$1 AND g.branch_id=$2 AND s.organization_id=$3 FOR SHARE OF g,s',
-        [actor.id, branch, actor.organization_id],
-      )
-    ).rows[0];
-    if (!grant || (write && grant.role !== 'manager')) return fail('FORBIDDEN');
-    return { ...actor, role: grant.role };
+    // A cabinet session and role (cloud 100) only while BACKOFFICE_USERS_ENABLED is on.
+    const person = await bearerManager(db, token);
+    if (!person) return fail('UNAUTHORIZED');
+    const actor = { id: person.id, organization_id: person.organization_id };
+    const grant = await branchAccess(db, actor.id, actor.organization_id, branch);
+    if (!grant || (write && !mayWrite(grant, 'orders.refund'))) return fail('FORBIDDEN');
+    return { ...actor, role: grant.role } satisfies Actor;
   }
   async list(token: string, branch: string) {
     return transaction(this.pool, async (db) => {

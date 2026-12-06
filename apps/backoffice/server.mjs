@@ -1,4 +1,4 @@
-import { loadStaffAccess, staffError } from './staff-auth.mjs';
+import { loadStaffAccess, sessionDirectory, staffError } from './staff-auth.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, URLSearchParams } from 'node:url';
@@ -281,6 +281,28 @@ export const allowed = (method, path) => {
       (terminal === null || new RegExp(`^${UUID}$`, 'i').test(terminal))
     );
   }
+  // «Кассовые смены» of «Касса» (stage 4, cloud 095): a window of Almaty days, optionally one
+  // cash desk and only the accepted shifts (accepted=only).
+  if (
+    method === 'GET' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/cash-shifts$`, 'i').test(pathname)
+  ) {
+    const q = new URLSearchParams(search ?? '');
+    const terminal = q.get('terminal_id');
+    const accepted = q.get('accepted');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].every((k) => ['from', 'to', 'terminal_id', 'accepted'].includes(k)) &&
+      q.getAll('from').length === 1 &&
+      q.getAll('to').length === 1 &&
+      q.getAll('terminal_id').length <= 1 &&
+      q.getAll('accepted').length <= 1 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') ?? '') &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') ?? '') &&
+      (terminal === null || new RegExp(`^${UUID}$`, 'i').test(terminal)) &&
+      (accepted === null || accepted === 'only')
+    );
+  }
   // Lane bo-ui (audit F10): the order registry of an Almaty date window, searched, sorted and
   // paged on the server (BACKOFFICE_POS_DAY_ENABLED).
   if (
@@ -332,7 +354,8 @@ export const allowed = (method, path) => {
     method === 'GET' &&
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/ops/staff-roster$`, 'i').test(pathname)
   )
-    return search === undefined;
+    // «Состав кассы» (05.12.2026, cloud 097): the roster file (no query) or delivery=status.
+    return search === undefined || search === 'delivery=status';
   // «Скорость кухни» (owner 27.11): exactly one Almaty day.
   if (
     method === 'GET' &&
@@ -362,8 +385,10 @@ export const allowed = (method, path) => {
     const date = q.get('date');
     return (
       (search?.length ?? 0) <= 200 &&
-      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes.
-      (q.get('menu') === null || (q.get('menu') === 'dishes' && [...q.keys()].length === 1)) &&
+      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes; «Цены Wolt из
+      // iiko» (06.12): menu=wolt_prices alone.
+      (q.get('menu') === null ||
+        (['dishes', 'wolt_prices'].includes(q.get('menu') ?? '') && [...q.keys()].length === 1)) &&
       // «Акт реализации» (stage 3, 02.12): realization=<day> alone.
       (q.get('realization') === null ||
         (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
@@ -474,6 +499,46 @@ export const allowed = (method, path) => {
   }
   if (method === 'GET' && new RegExp(`^/v1/admin/backoffice/branches/${UUID}$`, 'i').test(pathname))
     return reportQuery(search ?? '');
+  // «Администрирование» -> «Журнал событий» (cloud 101): one read of a period with its filters,
+  // each at most once; the server checks the 31 days and the right audit.read again. `text` is a
+  // part of the reason: one line of at most 100 signs (percent-encoded up to 6 bytes each).
+  if (
+    method === 'GET' &&
+    new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/journal$`, 'i').test(pathname)
+  ) {
+    if (search === undefined) return true;
+    const q = new URLSearchParams(search);
+    const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt', 'text'];
+    const one = (k, re) => q.get(k) === null || re.test(q.get(k) ?? '');
+    return (
+      search.length <= 1600 &&
+      [...q.keys()].every((k) => known.includes(k) && q.getAll(k).length === 1) &&
+      (q.get('from') === null) === (q.get('to') === null) &&
+      one('from', /^\d{4}-\d{2}-\d{2}$/) &&
+      one('to', /^\d{4}-\d{2}-\d{2}$/) &&
+      one('scope', /^(branch|all)$/) &&
+      one('type', /^[a-z_]{1,24}$/) &&
+      one('source', /^(pos|office)$/) &&
+      one(
+        'person',
+        /^(employee|staff|manager):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      ) &&
+      one('receipt', /^[1-9]\d{0,8}$/) &&
+      one('text', /^[^\p{Cc}]{1,100}$/u)
+    );
+  }
+  // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): one read, one command route;
+  // «Настройки точки» (cloud 102): one read, saved through the commands route of the branch.
+  if (
+    search === undefined &&
+    ((method === 'GET' &&
+      new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/(?:users|settings)$`, 'i').test(
+        pathname,
+      )) ||
+      (method === 'POST' &&
+        new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/commands$`, 'i').test(pathname)))
+  )
+    return true;
   if (search !== undefined) return false;
   // Audit 19.10, finding 4.3: kiosk payment incidents (list for manager/analyst, accept for the
   // branch manager only; the API keeps the role check, the 15-minute guard and the audit).
@@ -572,6 +637,8 @@ const assets = new Map([
     'expenses-model',
     'workforce',
     'workforce-model',
+    // «Персонал», срез 3 (cloud 099, used only while the time sheet says pay_ready).
+    'workforce-pay-model',
     'finance-report',
     'finance-charts',
     'sales-report',
@@ -591,9 +658,12 @@ const assets = new Map([
     'manager-shift',
     'manager-shift-model',
     'staff-positions-model',
+    // «Сотрудники и ПИН из кабинета» (cloud 097, shown only with capabilities.staff_roster).
+    'staff-pins-model',
     // Lane bo-ui step 7 «Скидки» (shown only with capabilities.discounts).
     'discounts',
     'discounts-model',
+    'discounts-till-model',
     // Lane bo-ui2 step 2 «Закупки» (shown only with capabilities.supply).
     'supply',
     'supply-model',
@@ -615,6 +685,9 @@ const assets = new Map([
     'realization',
     'realization-model',
     'menu-add',
+    // «Цены Wolt из iiko» of «Внешнее меню» (06.12, shown only with menu_wolt_prices).
+    'wolt-prices',
+    'wolt-prices-model',
     // «Склад» (stage 3, 03.12, shown only with store_documents).
     'store-documents',
     'store-documents-model',
@@ -622,6 +695,21 @@ const assets = new Map([
     // «Справочники кассы» (stage 4, 04.12, shown only with register_settings).
     'register-settings',
     'register-settings-model',
+    // «Кассовые смены» of «Касса» (stage 4, 04.12, shown with capabilities.pos_day).
+    'cash-shifts',
+    'cash-shifts-model',
+    // «Администрирование» (cloud 100, shown only with capabilities.admin_users) and the page of
+    // the invite link (only while the server reports invites).
+    'admin-users',
+    'admin-users-model',
+    // «Журнал событий» of «Администрирование» (cloud 101, shown only with
+    // capabilities.event_journal).
+    'event-journal',
+    'event-journal-model',
+    // «Настройки точки» of «Администрирование» (cloud 102, shown only with
+    // capabilities.branch_settings).
+    'branch-settings',
+    'branch-settings-model',
   ].map((n) => [`/${n}.js`, [`${n}.js`, 'text/javascript; charset=utf-8']]),
   ...['logo.png', 'shot.jpg', ...Array.from({ length: 24 }, (_, i) => `i${i}.jpg`)].map((n) => [
     `/assets/${n}`,
@@ -855,10 +943,11 @@ export function createBackofficeServer({
           // stock report lists up to 200 documents with all their lines; a sales report lists up
           // to 200 refunds and 200 staff meals with 92 days; a cashier day («Касса») up to 2200
           // receipts with their items, tenders, refunds and Webkassa receipts; the discounts up to
-          // 200 with their catalog scope and the catalog names.
+          // 200 with their catalog scope and the catalog names; the cash shifts of up to 31 days
+          // with their cards.
           const limit = /\/ops\/pos-day\?/.test(path)
             ? 8 * 1024 * 1024
-            : /\/(?:reconciliation|ops\/stock|ops\/sales)\?/.test(path) ||
+            : /\/(?:reconciliation|ops\/stock|ops\/sales|ops\/cash-shifts)\?/.test(path) ||
                 /\/ops\/discounts(?:\?|$)/.test(path)
               ? 4 * 1024 * 1024
               : 1024 * 1024;
@@ -917,7 +1006,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     throw new Error('Invalid backoffice port');
   // Per-person accounts file (private permissions checked before it is read).
   const privateFile = process.env.BACKOFFICE_STAFF_FILE;
-  const staffAccess = privateFile ? await loadStaffAccess(privateFile) : null;
+  // Cloud 100: logins of the cloud database after the file (BACKOFFICE_USERS_ENABLED and its key).
+  const staffAccess = privateFile
+    ? await loadStaffAccess(privateFile, {
+        directory: sessionDirectory(process.env, { apiHost: 'pickchick-staging-api-1', apiPort }),
+      })
+    : null;
   createBackofficeServer({
     apiPort,
     staffAccess,

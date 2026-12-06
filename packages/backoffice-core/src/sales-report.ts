@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import type { DatabaseClient } from '@pickchick/database';
 import { parse, periodWindow } from './model.js';
+import {
+  businessDaySql,
+  businessDayStart,
+  businessDayStartText,
+  businessDayWindow,
+} from './branch-settings-store.js';
 
 /**
  * Sales report (cutover CC-7; contracts 5.7, R6; design-backoffice 2 «Отчёты»).
@@ -26,7 +32,19 @@ import { parse, periodWindow } from './model.js';
  * - Staff meals and marketing are «Без выручки»: never in revenue, channels or average check;
  *   they have their own block and their own payment methods.
  * - Every one of the eight cashier payment methods is its own row; the cloud channels are paid
- *   online (`online`). Discounts are a P1 mechanism: discount_minor is reported and is 0 today.
+ *   online (`online`). `sales_minor` is what the guest paid (after discounts).
+ * - «Скидки на кассе» (cloud 094): discount_minor of a channel and of the totals is the sum of the
+ *   discounts of its revenue sales (voided ones included, like sales_minor). `discounts` lists them
+ *   by name (cloud_pos_sale_discounts): checks = sales of the period with that discount not voided
+ *   before the period ended, voided_checks, amount_minor = the sum over every revenue sale of the
+ *   period (so the list adds up to totals.discount_minor). coverage.discounts says whether the
+ *   discounts of the sales are readable (cloud 094 and its grants); without it the list is empty.
+ * - «Настройки точки» (cloud 102): with a start of the business day S after midnight (up to
+ *   06:00) a day is the business day `(Almaty time - S)::date`: a cashier sale by its sold_at, a
+ *   void, a refund and a cloud payment by their own time, and the period is [start_date + S,
+ *   end_date + 1 day + S). The hours stay clock hours. With S = 00:00 (no settings, or 102 not
+ *   readable) every query is exactly the one of before (the cashier sale by its business_date)
+ *   and the answer has no `business_day_start`.
  * Money is whole tiyn in strings; arithmetic is BigInt.
  */
 
@@ -42,6 +60,8 @@ export const POS_PAYMENT_METHODS = [
   'marketing',
   'kaspi_manual',
   'chocofood',
+  // Wolt (cloud 096, docs/operations/backoffice-wolt.md).
+  'aggregator_wolt',
 ] as const;
 export type PosPaymentMethod = (typeof POS_PAYMENT_METHODS)[number];
 /** Row order of the report: the owner's list (contracts section 00, item 1). */
@@ -51,6 +71,7 @@ export const SALES_REPORT_METHODS = [
   'kaspi_manual',
   'aggregator_yandex_eda',
   'aggregator_glovo',
+  'aggregator_wolt',
   'chocofood',
   'staff_meal',
   'marketing',
@@ -66,6 +87,7 @@ export const SALES_REPORT_CHANNELS = [
   'hall_takeaway',
   'yandex_eda',
   'glovo',
+  'wolt',
   'mobile',
   'kiosk',
 ] as const;
@@ -75,6 +97,7 @@ const POS_CHANNELS: readonly SalesReportChannel[] = [
   'hall_takeaway',
   'yandex_eda',
   'glovo',
+  'wolt',
 ];
 const CLOUD_CHANNELS: readonly SalesReportChannel[] = ['mobile', 'kiosk'];
 /** The cloud073 projections the report reads; all of them must be present and readable. */
@@ -118,6 +141,19 @@ export async function salesReportPosReadable(db: Db): Promise<boolean> {
   return r.rows[0]?.ok === true;
 }
 
+/**
+ * A query of the report for the start of the business day `shift` (minutes): with 0 the query as
+ * it is; otherwise the cashier sale's business_date is the business day of its sold_at, and every
+ * Almaty date of a time is its business day (branch-settings-store.ts businessDaySql).
+ */
+export function salesReportDaySql(sql: string, shift: number): string {
+  if (shift === 0) return sql;
+  return sql
+    .replaceAll('s.business_date', `(${businessDaySql('s.sold_at', shift)})`)
+    .replace(/\(([a-z]\.[a-z_]+) AT TIME ZONE 'Asia\/Almaty'\)::date/g, (_, ts: string) =>
+      businessDaySql(ts, shift),
+    );
+}
 const big = (v: unknown) => BigInt(String(v ?? '0'));
 /** sum / count rounded half up; '0' when there is nothing to divide. */
 export function averageMinor(sum: bigint, count: number): string {
@@ -140,13 +176,15 @@ const channelExpression = `CASE WHEN s.sales_channel='hall' THEN 'hall_'||s.serv
  */
 export async function readSalesReport(db: Db, branch: string, input: unknown, now: Date) {
   const q = parse(SalesReportQuery, input);
-  const { start, end } = periodWindow(
-    { period: 'custom', start_date: q.start_date, end_date: q.end_date },
-    now,
-  );
+  // «Настройки точки» (cloud 102): the start of the business day; 0 keeps every query as it was.
+  const shift = await businessDayStart(db, branch);
+  const { start, end } =
+    shift === 0
+      ? periodWindow({ period: 'custom', start_date: q.start_date, end_date: q.end_date }, now)
+      : businessDayWindow(q.start_date, q.end_date, shift);
   const pos = await salesReportPosReadable(db);
   const rows = async <T = Record<string, unknown>>(sql: string, args: unknown[]) =>
-    (await db.query(sql, args)).rows as T[];
+    (await db.query(salesReportDaySql(sql, shift), args)).rows as T[];
   // Parameter sets: $1 branch with $2/$3 either the Almaty dates (cashier business_date) or
   // the same window as instants [start, end) for everything stamped with a time; `asOfEnd`
   // adds $4 = end for the state of a sale when the period ended (cloud073: voided_at is set
@@ -216,6 +254,9 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
   let shiftsTruncated = false;
   let topItems: Record<string, unknown>[] = [];
   let posReceivedAt: string | null = null;
+  let discountsReadable = false;
+  let discounts: { name: string; checks: number; voided_checks: number; amount_minor: string }[] =
+    [];
 
   if (pos) {
     const revenueSales = `FROM cloud_pos_sales s
@@ -426,6 +467,30 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
        GROUP BY 1,2 ORDER BY sum((l->>'total_minor')::bigint) DESC,2,1 LIMIT ${SALES_REPORT_LIMITS.top_items}`,
       asOfEnd,
     );
+    discountsReadable =
+      (
+        await rows<{ ok: boolean }>(
+          `SELECT to_regclass('cloud_pos_sale_discounts') IS NOT NULL
+          AND has_table_privilege(current_user,to_regclass('cloud_pos_sale_discounts'),'SELECT') AS ok`,
+          [],
+        )
+      )[0]?.ok === true;
+    if (discountsReadable)
+      discounts = (
+        await rows<{ name: string; checks: number; voided: number; amount: string }>(
+          `SELECT d.name,count(*) FILTER(WHERE ${paidAtEnd})::int AS checks,
+            count(*) FILTER(WHERE ${voidedAtEnd})::int AS voided,sum(d.amount_minor)::text AS amount
+           FROM cloud_pos_sale_discounts d JOIN cloud_pos_sales s ON s.order_id=d.sale_id AND s.branch_id=d.branch_id
+           WHERE s.branch_id=$1 AND s.business_date BETWEEN $2::date AND $3::date AND s.revenue_kind='revenue'
+           GROUP BY d.name ORDER BY sum(d.amount_minor) DESC,d.name`,
+          asOfEnd,
+        )
+      ).map((r) => ({
+        name: r.name,
+        checks: r.checks,
+        voided_checks: r.voided,
+        amount_minor: r.amount,
+      }));
     const received = (
       await rows<{ at: Date | null }>(
         `SELECT greatest((SELECT max(received_at) FROM cloud_pos_sales WHERE branch_id=$1),
@@ -589,7 +654,8 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
     period_start: start.toISOString(),
     period_end: end.toISOString(),
     as_of: now.toISOString(),
-    coverage: { pos, cloud: true, pos_received_at: posReceivedAt, discounts: false },
+    ...(shift === 0 ? {} : { business_day_start: businessDayStartText(shift) }),
+    coverage: { pos, cloud: true, pos_received_at: posReceivedAt, discounts: discountsReadable },
     totals: {
       checks,
       voided_checks: channels.reduce((a, c) => a + c.voided_checks, 0),
@@ -635,6 +701,7 @@ export async function readSalesReport(db: Db, branch: string, input: unknown, no
     refunds: refunds.slice(0, SALES_REPORT_LIMITS.refunds),
     shifts,
     top_items: topItems,
+    discounts,
     truncated: {
       refunds: refunds.length > SALES_REPORT_LIMITS.refunds,
       no_revenue: noRevenue.truncated,

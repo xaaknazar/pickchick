@@ -30,6 +30,17 @@ import {
   registerSettingsView,
 } from './register-settings-model.js';
 import { RegisterSettingsPage } from './register-settings.js';
+import { AdminUsersPage, InvitePage } from './admin-users.js';
+import { EventJournalView } from './event-journal.js';
+import { eventJournalAvailable, parseJournal } from './event-journal-model.js';
+import { BranchSettingsView } from './branch-settings.js';
+import { branchSettingsAvailable, parseBranchSettings } from './branch-settings-model.js';
+import {
+  ADMIN_SECTION,
+  adminUsersAvailable,
+  adminView,
+  inviteFromHash,
+} from './admin-users-model.js';
 import { SupplyPage } from './supply.js';
 import { NomenclaturePage } from './nomenclature.js';
 import { MenuDishesPage } from './menu-dishes.js';
@@ -62,6 +73,7 @@ import {
   supplyRequestsView,
 } from './supply-model.js';
 import { staffPositions } from './staff-positions-model.js';
+import { STAFF_PIN_PERMISSION, staffRosterStatus } from './staff-pins-model.js';
 import { AssignmentPage } from './assignment.js';
 import { ASSIGNMENT_SECTION, assignmentRangeView } from './assignment-model.js';
 import { FinanceModel } from './finance-model.js';
@@ -90,9 +102,18 @@ import {
   navigationIcon,
 } from './dom.js';
 import { openEditor, emptyProduct, type EditorContext } from './editor.js';
-import { renderExternalMenu } from './external-menu.js';
+import { renderExternalMenu, setExternalNotice } from './external-menu.js';
+import { woltPricesDialog } from './wolt-prices.js';
+import { woltPrices, woltPricesAvailable } from './wolt-prices-model.js';
 const root = document.querySelector<HTMLDivElement>('#app')!,
   model = new CatalogModel(transport, window.sessionStorage);
+/**
+ * Cloud 100: the one-time invite link (#invite=<token>). Read once, then removed from the
+ * address bar and the history entry; the token stays only in this variable.
+ */
+let pendingInvite = inviteFromHash(location.hash);
+if (pendingInvite) history.replaceState(null, '', location.pathname + location.search);
+let invitesOn = false;
 let page = sections.some((s) => s[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 /**
  * Phone menu («Разделы кабинета»): open or closed. Kept here and not in the shell: every redraw
@@ -119,6 +140,9 @@ let wantAssignment = location.hash === '#assignment';
 let wantRegister = location.hash === '#register';
 // «Расходы» (cloud077): #expenses opens once the server answers GET expenses/meta for this login.
 let wantExpenses = location.hash === '#expenses';
+// «Администрирование» (cloud 100): #admin opens once the server reports admin_users or (cloud
+// 101) event_journal.
+let wantAdmin = location.hash === '#admin';
 /**
  * The sections of this server: `sections`, plus «Касса» after «Заказы» while pos_day is on,
  * «Справочники кассы» after «Касса» while register_settings is on,
@@ -151,9 +175,12 @@ const allSections = (): readonly (readonly [string, string, string])[] => {
   // «Расходы» takes the place of «Финансы» while the server has it for this login; the former
   // ledger stays readable inside it (tab «Прежние «Финансы»»).
   if (expenses.available) list = list.map((s) => (s[0] === 'finance' ? EXPENSES_SECTION : s));
-  if (!discountsAvailable(operations.data)) return list;
-  const at = list.findIndex((s) => s[0] === 'promo') + 1;
-  return [...list.slice(0, at), DISCOUNTS_SECTION, ...list.slice(at)];
+  if (discountsAvailable(operations.data)) {
+    const at = list.findIndex((s) => s[0] === 'promo') + 1;
+    list = [...list.slice(0, at), DISCOUNTS_SECTION, ...list.slice(at)];
+  }
+  // «Администрирование» last: the owner opens it rarely.
+  return adminShown() ? [...list, ADMIN_SECTION] : list;
 };
 let cashierJournalOpen = false;
 const operations = new OperationsModel(
@@ -265,6 +292,24 @@ workforceView.positions = () => ({
     }
   },
 });
+// «Сотрудники и ПИН из кабинета» (stage 5, 05.12.2026): «ПИН для кассы» in the employee card and
+// «Состав кассы» on the «Сотрудники» tab, only with capabilities.staff_roster. A PIN command is
+// sent once and never kept in the session storage (executeSecret).
+workforceView.pins = () => ({
+  available:
+    ((operations.data?.capabilities ?? {}) as Record<string, unknown>)['staff_roster'] === true,
+  may: operations.data !== null && permitted(operations.data, STAFF_PIN_PERMISSION),
+  rights: rightsText(operations.data, STAFF_PIN_PERMISSION),
+  status: async () => staffRosterStatus(await operations.staffRosterStatus(), operations.branch),
+  send: async (command, reason) => {
+    try {
+      if (await operations.executeSecret(command, reason)) return null;
+      return message(operations.error);
+    } catch (e) {
+      return message(e);
+    }
+  },
+});
 // Lane bo-ui step 6 «Смена менеджера» on the «Смены» page, only with capabilities.manager_shifts.
 const managerShift = new ManagerShiftView({
   load: (date) => operations.managerShifts(date),
@@ -311,8 +356,94 @@ const registerPage = new RegisterSettingsPage({
   scope: () => `${operations.actor}:${operations.branch}`,
   changed: () => softRender(),
 });
+// «Администрирование» -> «Журнал событий» (cloud 101), only with capabilities.event_journal.
+const journalView = new EventJournalView({
+  load: async (query) =>
+    parseJournal(
+      await model.operations(
+        `branches/${operations.branch}/admin/journal${query ? `?${query}` : ''}`,
+      ),
+    ),
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+  manyBranches: () => model.branches.length > 1,
+});
+// «Администрирование» -> «Настройки точки» (cloud 102), only with capabilities.branch_settings.
+const settingsView = new BranchSettingsView({
+  load: async () =>
+    parseBranchSettings(await model.operations(`branches/${operations.branch}/admin/settings`)),
+  execute: async (command, reason) => {
+    try {
+      if (await operations.execute(command, reason)) return null;
+      return operations.error ?? new ApiError('PENDING');
+    } catch (e) {
+      return e;
+    }
+  },
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+});
+/** The section shows «Пользователи» и «Роли», «Журнал событий», «Настройки точки» or several. */
+function adminShown() {
+  return (
+    adminUsersAvailable(operations.data) ||
+    eventJournalAvailable(operations.data) ||
+    branchSettingsAvailable(operations.data)
+  );
+}
+// «Администрирование» -> «Пользователи» и «Роли» (cloud 100), only with capabilities.admin_users.
+const adminPage = new AdminUsersPage({
+  load: async () => {
+    const branch = operations.branch;
+    return adminView(await model.operations(`branches/${branch}/admin/users`), branch);
+  },
+  send: (reason, command) =>
+    model.operations(`branches/${operations.branch}/admin/commands`, {
+      method: 'POST',
+      body: { reason, command },
+    }),
+  scope: () => `${operations.actor}:${operations.branch}`,
+  changed: () => softRender(),
+  origin: () => location.origin,
+  users: () => adminUsersAvailable(operations.data),
+  journal: { shown: () => eventJournalAvailable(operations.data), view: journalView },
+  settings: { shown: () => branchSettingsAvailable(operations.data), view: settingsView },
+});
+// The page of the invite link: the person sets the password and is signed in at once.
+const invitePage = pendingInvite
+  ? new InvitePage(
+      pendingInvite,
+      {
+        info: async (invite) => {
+          const out = await staffAuth('invite', { invite });
+          if (typeof out.username !== 'string' || typeof out.name !== 'string')
+            throw new ApiError('INVALID_RESPONSE');
+          return { username: out.username, name: out.name };
+        },
+        accept: async (invite, password, remember) => {
+          await staffAuth('accept', { invite, password, remember });
+          pendingInvite = null;
+          if (model.actor) model.logout();
+          await model.login(JSON.stringify({ token: 'session' }));
+          render();
+        },
+        leave: () => {
+          pendingInvite = null;
+          render();
+        },
+        enabled: () => invitesOn,
+      },
+      () => render(),
+    )
+  : null;
 const discountPage = new DiscountsPage({
   load: (id) => operations.discounts(id),
+  // «Скидки на кассе» (04.12): the «На кассе» lines from the register settings read.
+  tillAvailable: () => registerSettingsAvailable(operations.data),
+  till: async () => {
+    const out = await operations.opsView('nomenclature', registerSettingsQuery());
+    return registerSettingsView(out.value, out.branch);
+  },
   execute: async (command, reason) => {
     try {
       if (await operations.execute(command, reason)) return null;
@@ -794,6 +925,11 @@ function render() {
   // Lane bo-ui audit fixes: one switch for every view (ui-fixes.ts), and a root class for CSS.
   ui.fixes = Boolean(model.actor) && operations.fixes;
   document.documentElement.classList.toggle('bo-fixes', ui.fixes);
+  if (pendingInvite && invitePage && staffMode !== null) {
+    navigationOpen = false;
+    invitePage.render(root);
+    return;
+  }
   if (!model.actor) {
     navigationOpen = false;
     login();
@@ -836,6 +972,11 @@ function render() {
     wantExpenses = false;
     if (expenses.available) page = 'expenses';
   }
+  if (wantAdmin && operations.data) {
+    wantAdmin = false;
+    if (adminShown()) page = 'admin';
+  }
+  if (page === 'admin' && operations.data && !adminShown()) page = 'dash';
   if (page === 'finance' && expenses.available) page = 'expenses';
   if (page === 'expenses' && expenses.available === false) page = 'finance';
   if (page !== shownPage) navigationOpen = false;
@@ -1062,7 +1203,8 @@ function render() {
     page !== 'discounts' &&
     page !== 'supply' &&
     page !== 'assignment' &&
-    page !== 'nomenclature'
+    page !== 'nomenclature' &&
+    page !== 'admin'
   ) {
     const periods = el('div', 'op-periods');
     for (const [id, label] of [
@@ -1309,6 +1451,10 @@ function render() {
       content.append(n);
     }
     discountPage.render(content);
+    return;
+  }
+  if (page === 'admin') {
+    adminPage.render(content);
     return;
   }
   if (page === 'register') {
@@ -1581,6 +1727,28 @@ function render() {
       support: model.state.publication_support,
       disabled: model.busy || Boolean(model.pending),
       apply: (products) => model.updateProducts(products),
+      // «Цены Wolt из iiko» (06.12): the comparison reads the nomenclature (finance.read), the
+      // save is the editor's draft save (records.write); only for the branch of both models.
+      woltFromIiko:
+        woltPricesAvailable(operations.data) &&
+        permitted(operations.data, 'finance.read') &&
+        permitted(operations.data, 'records.write') &&
+        operations.branch === model.state.branch.id
+          ? () =>
+              woltPricesDialog({
+                load: async () => {
+                  const out = await operations.opsView('nomenclature', { menu: 'wolt_prices' });
+                  return woltPrices(out.value, out.branch);
+                },
+                catalog: model,
+                done: (count) => {
+                  setExternalNotice(
+                    `Цены Wolt из iiko записаны в черновик: ${count} поз. Проверьте их, подтвердите проверку содержимого и опубликуйте меню, когда будете готовы.`,
+                  );
+                  render();
+                },
+              })
+          : undefined,
     });
   function rows() {
     tbody.replaceChildren();
@@ -1910,6 +2078,7 @@ async function bootAccess() {
   try {
     const session = await staffAuth('session');
     staffMode = session.enabled === true;
+    invitesOn = staffMode && session.invites === true;
     if (staffMode) {
       if (session.authenticated) await model.login(JSON.stringify({ token: 'session' }));
     } else await model.boot();

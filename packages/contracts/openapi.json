@@ -760,8 +760,51 @@
                     "enum": [
                       "hall",
                       "yandex_eda",
-                      "glovo"
+                      "glovo",
+                      "wolt"
                     ]
+                  },
+                  "discounts": {
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "discount_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "amount_minor": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{0,14}00$"
+                        }
+                      },
+                      "required": [
+                        "discount_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "approval": {
+                    "type": "object",
+                    "properties": {
+                      "approval_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "token": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "approval_id",
+                      "token"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1646,6 +1689,10 @@
                       "token"
                     ],
                     "additionalProperties": false
+                  },
+                  "final_withdrawal_minor": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d{0,18})$"
                   }
                 },
                 "required": [
@@ -1905,7 +1952,7 @@
                       ]
                     },
                     "methods": {
-                      "maxItems": 8,
+                      "maxItems": 9,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -1920,7 +1967,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "enabled": {
@@ -1951,7 +1999,7 @@
                       }
                     },
                     "channels": {
-                      "maxItems": 3,
+                      "maxItems": 4,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -1961,7 +2009,8 @@
                             "enum": [
                               "hall",
                               "yandex_eda",
-                              "glovo"
+                              "glovo",
+                              "wolt"
                             ]
                           },
                           "enabled": {
@@ -2027,24 +2076,15 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "additionalProperties": {
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 60
-                              },
-                              "required": [
-                                "cash",
-                                "kaspi_terminal",
-                                "aggregator_yandex_eda",
-                                "aggregator_glovo",
-                                "staff_meal",
-                                "marketing",
-                                "kaspi_manual",
-                                "chocofood"
-                              ]
+                              }
                             },
                             "payment_order": {
                               "type": "array",
@@ -2058,7 +2098,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               }
                             },
@@ -2117,6 +2158,259 @@
                                 ],
                                 "additionalProperties": false
                               }
+                            },
+                            "discounts": {
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "percent_bp": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10000
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "value_minor": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^[1-9][0-9]{0,14}00$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "min_order_minor": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^[1-9][0-9]{0,14}00$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "partial": {
+                                    "type": "boolean"
+                                  },
+                                  "channels": {
+                                    "minItems": 1,
+                                    "maxItems": 4,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "hall",
+                                        "yandex_eda",
+                                        "glovo",
+                                        "wolt"
+                                      ]
+                                    }
+                                  },
+                                  "schedule": {
+                                    "type": "object",
+                                    "properties": {
+                                      "start_at": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "end_at": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "weekdays": {
+                                        "minItems": 1,
+                                        "maxItems": 7,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 7
+                                        }
+                                      },
+                                      "hours": {
+                                        "maxItems": 4,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "from": {
+                                              "type": "string",
+                                              "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+                                            },
+                                            "to": {
+                                              "type": "string",
+                                              "pattern": "^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+                                            }
+                                          },
+                                          "required": [
+                                            "from",
+                                            "to"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "start_at",
+                                      "end_at",
+                                      "weekdays",
+                                      "hours"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "requires_manager_pin": {
+                                    "type": "boolean"
+                                  },
+                                  "combinable": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "percent_bp",
+                                  "value_minor",
+                                  "min_order_minor",
+                                  "partial",
+                                  "channels",
+                                  "schedule",
+                                  "requires_manager_pin",
+                                  "combinable"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "receipt": {
+                              "type": "object",
+                              "properties": {
+                                "address_kk": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "address_ru": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "thanks_kk": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                },
+                                "thanks_ru": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                },
+                                "footer_kk": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                },
+                                "footer_ru": {
+                                  "maxItems": 2,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  }
+                                }
+                              },
+                              "required": [
+                                "address_kk",
+                                "address_ru",
+                                "thanks_kk",
+                                "thanks_ru",
+                                "footer_kk",
+                                "footer_ru"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -2127,6 +2421,17 @@
                             "cash_types"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "last_closing_balance_minor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(0|[1-9]\\d{0,18})$"
                         },
                         {
                           "type": "null"
@@ -2266,7 +2571,8 @@
                             "staff_meal",
                             "marketing",
                             "kaspi_manual",
-                            "chocofood"
+                            "chocofood",
+                            "aggregator_wolt"
                           ]
                         },
                         "amount_minor": {
@@ -2493,7 +2799,8 @@
                               "type": "string",
                               "enum": [
                                 "yandex_eda",
-                                "glovo"
+                                "glovo",
+                                "wolt"
                               ]
                             },
                             "quote_id": {
@@ -2652,6 +2959,10 @@
                                   "total_minor": {
                                     "type": "string",
                                     "pattern": "^(0|[1-9]\\d{0,18})$"
+                                  },
+                                  "discount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
                                   }
                                 },
                                 "required": [
@@ -2675,7 +2986,7 @@
                             },
                             "discount_minor": {
                               "type": "string",
-                              "const": "0"
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             },
                             "total_minor": {
                               "type": "string",
@@ -2690,6 +3001,64 @@
                               "type": "string",
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "discounts": {
+                              "minItems": 1,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "discount_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2147483647
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "amount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
+                                  }
+                                },
+                                "required": [
+                                  "discount_id",
+                                  "revision",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "amount_minor"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -2762,7 +3131,8 @@
                           "enum": [
                             "hall",
                             "yandex_eda",
-                            "glovo"
+                            "glovo",
+                            "wolt"
                           ]
                         },
                         "external_order_ref": {
@@ -2839,7 +3209,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -3853,7 +4224,8 @@
                       "enum": [
                         "hall",
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "external_order_ref": {
@@ -3930,7 +4302,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "amount_minor": {
@@ -4301,6 +4674,30 @@
                         },
                         "required": [
                           "shift_id",
+                          "amount_minor"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "discount_ids": {
+                            "minItems": 1,
+                            "maxItems": 5,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
+                          "amount_minor": {
+                            "type": "string",
+                            "pattern": "^(?:0|[1-9][0-9]{0,17})$"
+                          }
+                        },
+                        "required": [
+                          "discount_ids",
                           "amount_minor"
                         ],
                         "additionalProperties": false
@@ -4693,7 +5090,8 @@
                               "type": "string",
                               "enum": [
                                 "yandex_eda",
-                                "glovo"
+                                "glovo",
+                                "wolt"
                               ]
                             },
                             "quote_id": {
@@ -4852,6 +5250,10 @@
                                   "total_minor": {
                                     "type": "string",
                                     "pattern": "^(0|[1-9]\\d{0,18})$"
+                                  },
+                                  "discount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
                                   }
                                 },
                                 "required": [
@@ -4875,7 +5277,7 @@
                             },
                             "discount_minor": {
                               "type": "string",
-                              "const": "0"
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             },
                             "total_minor": {
                               "type": "string",
@@ -4890,6 +5292,64 @@
                               "type": "string",
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "discounts": {
+                              "minItems": 1,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "discount_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2147483647
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "amount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
+                                  }
+                                },
+                                "required": [
+                                  "discount_id",
+                                  "revision",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "amount_minor"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -4962,7 +5422,8 @@
                           "enum": [
                             "hall",
                             "yandex_eda",
-                            "glovo"
+                            "glovo",
+                            "wolt"
                           ]
                         },
                         "external_order_ref": {
@@ -5039,7 +5500,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -5470,7 +5932,8 @@
                       "enum": [
                         "hall",
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "external_order_ref": {
@@ -5547,7 +6010,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "amount_minor": {
@@ -5909,7 +6373,8 @@
                                 "staff_meal",
                                 "marketing",
                                 "kaspi_manual",
-                                "chocofood"
+                                "chocofood",
+                                "aggregator_wolt"
                               ]
                             }
                           },
@@ -6373,7 +6838,7 @@
                       ]
                     },
                     "methods": {
-                      "maxItems": 8,
+                      "maxItems": 9,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -6388,7 +6853,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "sales_minor": {
@@ -6415,7 +6881,7 @@
                       }
                     },
                     "channels": {
-                      "maxItems": 3,
+                      "maxItems": 4,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -6425,7 +6891,8 @@
                             "enum": [
                               "hall",
                               "yandex_eda",
-                              "glovo"
+                              "glovo",
+                              "wolt"
                             ]
                           },
                           "total_minor": {
@@ -6518,6 +6985,14 @@
                       "type": "string",
                       "format": "date-time",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "final_withdrawal_minor": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
+                    },
+                    "closing_balance_minor": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
                     }
                   },
                   "required": [
@@ -6719,7 +7194,7 @@
                       ]
                     },
                     "methods": {
-                      "maxItems": 8,
+                      "maxItems": 9,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -6734,7 +7209,8 @@
                               "staff_meal",
                               "marketing",
                               "kaspi_manual",
-                              "chocofood"
+                              "chocofood",
+                              "aggregator_wolt"
                             ]
                           },
                           "sales_minor": {
@@ -6761,7 +7237,7 @@
                       }
                     },
                     "channels": {
-                      "maxItems": 3,
+                      "maxItems": 4,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -6771,7 +7247,8 @@
                             "enum": [
                               "hall",
                               "yandex_eda",
-                              "glovo"
+                              "glovo",
+                              "wolt"
                             ]
                           },
                           "total_minor": {
@@ -6864,6 +7341,14 @@
                       "type": "string",
                       "format": "date-time",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "final_withdrawal_minor": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
+                    },
+                    "closing_balance_minor": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
                     }
                   },
                   "required": [
@@ -6956,6 +7441,755 @@
           }
         },
         "description": "PickChick Z report frozen when the sales shift closed (not fiscal). 404 for a shift that did not open in pos_sale mode."
+      }
+    },
+    "/edge/v1/pos/personal-shift": {
+      "get": {
+        "operationId": "readPersonalShift",
+        "security": [
+          {
+            "staffBearer": [],
+            "staffSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "shift": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "personal_shift_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "staff_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "opened_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                            },
+                            "terminal_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
+                          "required": [
+                            "personal_shift_id",
+                            "staff_id",
+                            "opened_at",
+                            "terminal_id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "shift"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired local staff session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role cannot perform operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Edge without schema026, or resource outside actor scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "The open personal shift of the signed-in person, or null. 404 on an edge without schema036: the cash desk shows no personal shift."
+      }
+    },
+    "/edge/v1/pos/personal-shift/open": {
+      "post": {
+        "operationId": "openPersonalShift",
+        "security": [
+          {
+            "staffBearer": [],
+            "staffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "maxProperties": 0
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The open personal shift",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "shift": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "personal_shift_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "staff_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "opened_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                            },
+                            "terminal_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
+                          "required": [
+                            "personal_shift_id",
+                            "staff_id",
+                            "opened_at",
+                            "terminal_id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "shift"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired local staff session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role cannot perform operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Edge without schema026, or resource outside actor scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "«Начать смену». One transaction: the shift, its 'in' attendance mark and the posSales event of kind 'attendance'. While a shift of this person is open it is returned as it is, with no second mark. Selling never needs a personal shift."
+      }
+    },
+    "/edge/v1/pos/personal-shift/close": {
+      "post": {
+        "operationId": "closePersonalShift",
+        "security": [
+          {
+            "staffBearer": [],
+            "staffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "personal_shift_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "personal_shift_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The closed personal shift",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "object",
+                      "properties": {
+                        "personal_shift_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "staff_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "opened_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "closed_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "terminal_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "closed_terminal_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "closed_by_staff_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": [
+                        "personal_shift_id",
+                        "staff_id",
+                        "opened_at",
+                        "closed_at",
+                        "terminal_id",
+                        "closed_terminal_id",
+                        "closed_by_staff_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "closed"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired local staff session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role cannot perform operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Edge without schema026, or resource outside actor scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PERSONAL_SHIFT_NOT_OPEN, or CONFLICT (idempotency)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "«Закончить смену»: the person's own open shift, named by its id, with its 'out' attendance mark and posSales event."
+      }
+    },
+    "/edge/v1/pos/personal-shifts": {
+      "get": {
+        "operationId": "listOpenPersonalShifts",
+        "security": [
+          {
+            "staffBearer": [],
+            "staffSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "shifts": {
+                      "maxItems": 500,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "personal_shift_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "staff_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "opened_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "terminal_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "cashier",
+                              "shift_manager",
+                              "kitchen"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "personal_shift_id",
+                          "staff_id",
+                          "opened_at",
+                          "terminal_id",
+                          "name",
+                          "role"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "server_time": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    }
+                  },
+                  "required": [
+                    "shifts",
+                    "server_time"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired local staff session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role cannot perform operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Edge without schema026, or resource outside actor scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Open personal shifts of the branch with names; shift manager only (403)."
+      }
+    },
+    "/edge/v1/pos/personal-shift/close-other": {
+      "post": {
+        "operationId": "closeOtherPersonalShift",
+        "security": [
+          {
+            "staffBearer": [],
+            "staffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "personal_shift_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "personal_shift_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The closed personal shift",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "object",
+                      "properties": {
+                        "personal_shift_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "staff_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "opened_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "closed_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "terminal_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "closed_terminal_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "closed_by_staff_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": [
+                        "personal_shift_id",
+                        "staff_id",
+                        "opened_at",
+                        "closed_at",
+                        "terminal_id",
+                        "closed_terminal_id",
+                        "closed_by_staff_id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "closed"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired local staff session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role cannot perform operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Edge without schema026, or resource outside actor scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PERSONAL_SHIFT_NOT_OPEN, or CONFLICT (idempotency)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "A shift manager closes someone's forgotten open shift; its 'out' attendance mark names closed_by_staff_id (403 for any other role)."
       }
     },
     "/edge/v1/orders/{orderId}": {
@@ -15507,6 +16741,194 @@
         }
       }
     },
+    "/internal/v1/edge/staff-roster/pull": {
+      "post": {
+        "operationId": "pullStaffRoster",
+        "description": "Records the staff roster version the authenticated edge serves, then returns the newest roster version of its branch when it is newer than that one and was not rejected (null otherwise). Repeated delivery is expected. The roster carries PIN lookup logins and scrypt verifiers, never a PIN. Disabled by default (BACKOFFICE_STAFF_ROSTER_ENABLED with BACKOFFICE_STAFF_POSITIONS_ENABLED), private transport only; not routed by the public gateway.",
+        "security": [
+          {
+            "deviceBearer": [],
+            "deviceId": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffRosterPullRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffRosterPullResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Disabled, or version outside the device branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, checksum or verdict conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds HTTP limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/edge/staff-roster/receipt": {
+      "post": {
+        "operationId": "recordStaffRosterReceipt",
+        "description": "Edge verdict after its durable local commit: applied, or rejected with a reason while the previous roster stays active. Version and checksum must match; an identical repeat returns the same answer, a different verdict for the same version conflicts. Disabled by default (BACKOFFICE_STAFF_ROSTER_ENABLED with BACKOFFICE_STAFF_POSITIONS_ENABLED), private transport only; not routed by the public gateway.",
+        "security": [
+          {
+            "deviceBearer": [],
+            "deviceId": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffRosterReceipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffRosterReceiptResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Disabled, or version outside the device branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, checksum or verdict conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds HTTP limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/backoffice/branches/{branchId}": {
       "get": {
         "operationId": "readBackoffice",
@@ -16394,7 +17816,8 @@
                 "consumption",
                 "manager-shifts",
                 "staff-roster",
-                "discounts"
+                "discounts",
+                "cash-shifts"
               ]
             }
           }
@@ -19590,6 +21013,10 @@
                     "glovo": {
                       "type": "string",
                       "pattern": "^(0|[1-9]\\d{0,18})$"
+                    },
+                    "wolt": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
                     }
                   },
                   "additionalProperties": false
@@ -19872,6 +21299,13 @@
               "TERMINAL_ATTEMPT_INVALID",
               "REASON_UNKNOWN",
               "CASH_TYPE_UNKNOWN",
+              "DISCOUNT_UNKNOWN",
+              "DISCOUNT_NOT_APPLICABLE",
+              "DISCOUNT_MIN_ORDER",
+              "DISCOUNT_AMOUNT_INVALID",
+              "DISCOUNT_NOT_COMBINABLE",
+              "DISCOUNT_WHOLE_ORDER",
+              "PERSONAL_SHIFT_NOT_OPEN",
               "SHIFT_CLOSED",
               "HANDOVER_MARKS_REQUIRED",
               "KIOSK_TERMINAL_TAKEN",
@@ -20187,6 +21621,10 @@
                               "pattern": "^(0|[1-9]\\d{0,18})$"
                             },
                             "glovo": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
+                            },
+                            "wolt": {
                               "type": "string",
                               "pattern": "^(0|[1-9]\\d{0,18})$"
                             }
@@ -20662,6 +22100,10 @@
                                       "pattern": "^(0|[1-9]\\d{0,18})$"
                                     },
                                     "glovo": {
+                                      "type": "string",
+                                      "pattern": "^(0|[1-9]\\d{0,18})$"
+                                    },
+                                    "wolt": {
                                       "type": "string",
                                       "pattern": "^(0|[1-9]\\d{0,18})$"
                                     }
@@ -21330,7 +22772,8 @@
             "type": "string",
             "enum": [
               "yandex_eda",
-              "glovo"
+              "glovo",
+              "wolt"
             ]
           },
           "quote_id": {
@@ -21489,6 +22932,10 @@
                 "total_minor": {
                   "type": "string",
                   "pattern": "^(0|[1-9]\\d{0,18})$"
+                },
+                "discount_minor": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,14}00$"
                 }
               },
               "required": [
@@ -21512,7 +22959,7 @@
           },
           "discount_minor": {
             "type": "string",
-            "const": "0"
+            "pattern": "^(0|[1-9]\\d{0,18})$"
           },
           "total_minor": {
             "type": "string",
@@ -21527,6 +22974,64 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "discounts": {
+            "minItems": 1,
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "discount_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "receipt_name": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "percent",
+                    "amount",
+                    "open_amount"
+                  ]
+                },
+                "amount_minor": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,14}00$"
+                }
+              },
+              "required": [
+                "discount_id",
+                "revision",
+                "name",
+                "receipt_name",
+                "kind",
+                "amount_minor"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -21690,7 +23195,8 @@
                 "type": "string",
                 "enum": [
                   "yandex_eda",
-                  "glovo"
+                  "glovo",
+                  "wolt"
                 ]
               },
               "quote_id": {
@@ -21849,6 +23355,10 @@
                     "total_minor": {
                       "type": "string",
                       "pattern": "^(0|[1-9]\\d{0,18})$"
+                    },
+                    "discount_minor": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,14}00$"
                     }
                   },
                   "required": [
@@ -21872,7 +23382,7 @@
               },
               "discount_minor": {
                 "type": "string",
-                "const": "0"
+                "pattern": "^(0|[1-9]\\d{0,18})$"
               },
               "total_minor": {
                 "type": "string",
@@ -21887,6 +23397,64 @@
                 "type": "string",
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "discounts": {
+                "minItems": 1,
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "discount_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "receipt_name": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "percent",
+                        "amount",
+                        "open_amount"
+                      ]
+                    },
+                    "amount_minor": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,14}00$"
+                    }
+                  },
+                  "required": [
+                    "discount_id",
+                    "revision",
+                    "name",
+                    "receipt_name",
+                    "kind",
+                    "amount_minor"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
@@ -22084,7 +23652,8 @@
                       "type": "string",
                       "enum": [
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "quote_id": {
@@ -22243,6 +23812,10 @@
                           "total_minor": {
                             "type": "string",
                             "pattern": "^(0|[1-9]\\d{0,18})$"
+                          },
+                          "discount_minor": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,14}00$"
                           }
                         },
                         "required": [
@@ -22266,7 +23839,7 @@
                     },
                     "discount_minor": {
                       "type": "string",
-                      "const": "0"
+                      "pattern": "^(0|[1-9]\\d{0,18})$"
                     },
                     "total_minor": {
                       "type": "string",
@@ -22281,6 +23854,64 @@
                       "type": "string",
                       "format": "date-time",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "discounts": {
+                      "minItems": 1,
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "discount_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 2147483647
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "receipt_name": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 40
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "percent",
+                              "amount",
+                              "open_amount"
+                            ]
+                          },
+                          "amount_minor": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,14}00$"
+                          }
+                        },
+                        "required": [
+                          "discount_id",
+                          "revision",
+                          "name",
+                          "receipt_name",
+                          "kind",
+                          "amount_minor"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -29490,6 +31121,10 @@
                                 "glovo": {
                                   "type": "string",
                                   "pattern": "^(0|[1-9][0-9]{0,15})$"
+                                },
+                                "wolt": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]{0,15})$"
                                 }
                               },
                               "additionalProperties": false
@@ -30064,6 +31699,10 @@
                                   "pattern": "^(0|[1-9][0-9]{0,15})$"
                                 },
                                 "glovo": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]{0,15})$"
+                                },
+                                "wolt": {
                                   "type": "string",
                                   "pattern": "^(0|[1-9][0-9]{0,15})$"
                                 }
@@ -30702,6 +32341,10 @@
                         "glovo": {
                           "type": "string",
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
+                        },
+                        "wolt": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,15})$"
                         }
                       },
                       "additionalProperties": false
@@ -31301,6 +32944,10 @@
                         "glovo": {
                           "type": "string",
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
+                        },
+                        "wolt": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,15})$"
                         }
                       },
                       "additionalProperties": false
@@ -31864,6 +33511,10 @@
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
                         },
                         "glovo": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,15})$"
+                        },
+                        "wolt": {
                           "type": "string",
                           "pattern": "^(0|[1-9][0-9]{0,15})$"
                         }
@@ -32525,7 +34176,8 @@
                 "type": "string",
                 "enum": [
                   "yandex_eda",
-                  "glovo"
+                  "glovo",
+                  "wolt"
                 ]
               },
               "externalNumber": {
@@ -32902,7 +34554,8 @@
                 "type": "string",
                 "enum": [
                   "yandex_eda",
-                  "glovo"
+                  "glovo",
+                  "wolt"
                 ]
               },
               "externalNumber": {
@@ -33313,7 +34966,8 @@
                       "type": "string",
                       "enum": [
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "externalNumber": {
@@ -34176,7 +35830,8 @@
                       "type": "string",
                       "enum": [
                         "yandex_eda",
-                        "glovo"
+                        "glovo",
+                        "wolt"
                       ]
                     },
                     "externalNumber": {
@@ -34260,6 +35915,7 @@
             "enum": [
               "yandex_eda",
               "glovo",
+              "wolt",
               "other"
             ]
           },
@@ -34304,6 +35960,7 @@
             "enum": [
               "yandex_eda",
               "glovo",
+              "wolt",
               "other"
             ]
           },
@@ -34373,6 +36030,7 @@
                   "enum": [
                     "yandex_eda",
                     "glovo",
+                    "wolt",
                     "other"
                   ]
                 },
@@ -34749,6 +36407,10 @@
                               "total_minor": {
                                 "type": "string",
                                 "pattern": "^(0|[1-9][0-9]{0,29})$"
+                              },
+                              "discount_minor": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]{0,29})$"
                               }
                             },
                             "required": [
@@ -35114,7 +36776,8 @@
                                         "type": "string",
                                         "enum": [
                                           "yandex_eda",
-                                          "glovo"
+                                          "glovo",
+                                          "wolt"
                                         ]
                                       },
                                       "externalNumber": {
@@ -35458,7 +37121,8 @@
                                         "type": "string",
                                         "enum": [
                                           "yandex_eda",
-                                          "glovo"
+                                          "glovo",
+                                          "wolt"
                                         ]
                                       },
                                       "externalNumber": {
@@ -36523,7 +38187,8 @@
                     "type": "string",
                     "enum": [
                       "yandex_eda",
-                      "glovo"
+                      "glovo",
+                      "wolt"
                     ]
                   },
                   "quote_id": {
@@ -36682,6 +38347,10 @@
                         "total_minor": {
                           "type": "string",
                           "pattern": "^(0|[1-9]\\d{0,18})$"
+                        },
+                        "discount_minor": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{0,14}00$"
                         }
                       },
                       "required": [
@@ -36705,7 +38374,7 @@
                   },
                   "discount_minor": {
                     "type": "string",
-                    "const": "0"
+                    "pattern": "^(0|[1-9]\\d{0,18})$"
                   },
                   "total_minor": {
                     "type": "string",
@@ -36720,6 +38389,64 @@
                     "type": "string",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "discounts": {
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "discount_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2147483647
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "receipt_name": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "percent",
+                            "amount",
+                            "open_amount"
+                          ]
+                        },
+                        "amount_minor": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{0,14}00$"
+                        }
+                      },
+                      "required": [
+                        "discount_id",
+                        "revision",
+                        "name",
+                        "receipt_name",
+                        "kind",
+                        "amount_minor"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -37147,7 +38874,8 @@
                               "type": "string",
                               "enum": [
                                 "yandex_eda",
-                                "glovo"
+                                "glovo",
+                                "wolt"
                               ]
                             },
                             "quote_id": {
@@ -37306,6 +39034,10 @@
                                   "total_minor": {
                                     "type": "string",
                                     "pattern": "^(0|[1-9]\\d{0,18})$"
+                                  },
+                                  "discount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
                                   }
                                 },
                                 "required": [
@@ -37329,7 +39061,7 @@
                             },
                             "discount_minor": {
                               "type": "string",
-                              "const": "0"
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             },
                             "total_minor": {
                               "type": "string",
@@ -37344,6 +39076,64 @@
                               "type": "string",
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "discounts": {
+                              "minItems": 1,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "discount_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2147483647
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "receipt_name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 40
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "percent",
+                                      "amount",
+                                      "open_amount"
+                                    ]
+                                  },
+                                  "amount_minor": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,14}00$"
+                                  }
+                                },
+                                "required": [
+                                  "discount_id",
+                                  "revision",
+                                  "name",
+                                  "receipt_name",
+                                  "kind",
+                                  "amount_minor"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -37388,7 +39178,8 @@
                           "enum": [
                             "hall",
                             "yandex_eda",
-                            "glovo"
+                            "glovo",
+                            "wolt"
                           ]
                         },
                         "external_order_ref": {
@@ -37532,7 +39323,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -37716,7 +39508,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -37872,7 +39665,8 @@
                                   "staff_meal",
                                   "marketing",
                                   "kaspi_manual",
-                                  "chocofood"
+                                  "chocofood",
+                                  "aggregator_wolt"
                                 ]
                               },
                               "amount_minor": {
@@ -38196,7 +39990,7 @@
                               ]
                             },
                             "methods": {
-                              "maxItems": 8,
+                              "maxItems": 9,
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -38211,7 +40005,8 @@
                                       "staff_meal",
                                       "marketing",
                                       "kaspi_manual",
-                                      "chocofood"
+                                      "chocofood",
+                                      "aggregator_wolt"
                                     ]
                                   },
                                   "sales_minor": {
@@ -38238,7 +40033,7 @@
                               }
                             },
                             "channels": {
-                              "maxItems": 3,
+                              "maxItems": 4,
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -38248,7 +40043,8 @@
                                     "enum": [
                                       "hall",
                                       "yandex_eda",
-                                      "glovo"
+                                      "glovo",
+                                      "wolt"
                                     ]
                                   },
                                   "total_minor": {
@@ -38341,6 +40137,14 @@
                               "type": "string",
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "final_withdrawal_minor": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
+                            },
+                            "closing_balance_minor": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
                             }
                           },
                           "required": [
@@ -38373,6 +40177,273 @@
                         "shift_id",
                         "terminal_id",
                         "report"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "event_id",
+                    "branch_id",
+                    "sequence",
+                    "occurred_at",
+                    "kind",
+                    "payload"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "event_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "branch_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "sequence": {
+                      "type": "string",
+                      "pattern": "^[1-9]\\d{0,18}$"
+                    },
+                    "occurred_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "attendance"
+                    },
+                    "payload": {
+                      "type": "object",
+                      "properties": {
+                        "attendance_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "personal_shift_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "branch_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "staff_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "terminal_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "direction": {
+                          "type": "string",
+                          "enum": [
+                            "in",
+                            "out"
+                          ]
+                        },
+                        "occurred_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "closed_by_staff_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": [
+                        "attendance_id",
+                        "personal_shift_id",
+                        "branch_id",
+                        "staff_id",
+                        "terminal_id",
+                        "direction",
+                        "occurred_at"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "event_id",
+                    "branch_id",
+                    "sequence",
+                    "occurred_at",
+                    "kind",
+                    "payload"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "event_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "branch_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "sequence": {
+                      "type": "string",
+                      "pattern": "^[1-9]\\d{0,18}$"
+                    },
+                    "occurred_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "audit"
+                    },
+                    "payload": {
+                      "type": "object",
+                      "properties": {
+                        "audit_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "branch_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "staff_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "staff_name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1200
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "staff.pin_login",
+                            "staff.password_login",
+                            "staff.session_logout",
+                            "cash_shift.opened",
+                            "cash_shift.closed",
+                            "cash_shift.movement",
+                            "pos_sale.voided",
+                            "pos_sale.refunded",
+                            "order.cancelled",
+                            "availability.changed",
+                            "ordering.opened",
+                            "ordering.closed"
+                          ]
+                        },
+                        "resource_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "occurred_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "terminal_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "cash_shift_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "opening_cash_minor": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
+                            },
+                            "counted_cash_minor": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
+                            },
+                            "discrepancy_minor": {
+                              "type": "string",
+                              "pattern": "^(0|-?[1-9]\\d{0,18})$"
+                            },
+                            "direction": {
+                              "type": "string",
+                              "enum": [
+                                "in",
+                                "out"
+                              ]
+                            },
+                            "amount_minor": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d{0,18})$"
+                            },
+                            "reason": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1200
+                            },
+                            "order_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "refund_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "reason_code": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z_]{0,39}$"
+                            },
+                            "approved_by_staff_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "variant_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "stopped",
+                                "available"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "audit_id",
+                        "branch_id",
+                        "staff_id",
+                        "action",
+                        "resource_id",
+                        "occurred_at"
                       ],
                       "additionalProperties": false
                     }
@@ -38790,6 +40861,31 @@
                 "type": "null"
               }
             ]
+          },
+          "accepts": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "const": 1
+                },
+                {
+                  "type": "number",
+                  "const": 2
+                },
+                {
+                  "type": "number",
+                  "const": 3
+                },
+                {
+                  "type": "number",
+                  "const": 4
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -38850,7 +40946,8 @@
                                 "staff_meal",
                                 "marketing",
                                 "kaspi_manual",
-                                "chocofood"
+                                "chocofood",
+                                "aggregator_wolt"
                               ]
                             },
                             "name": {
@@ -39071,6 +41168,265 @@
         },
         "required": [
           "settings_id",
+          "recorded"
+        ],
+        "additionalProperties": false
+      },
+      "StaffRosterPullRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "roster_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "roster_id",
+                  "version"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accepts": {
+            "minItems": 1,
+            "maxItems": 1,
+            "type": "array",
+            "items": {
+              "type": "number",
+              "const": 1
+            }
+          }
+        },
+        "required": [
+          "active",
+          "accepts"
+        ],
+        "additionalProperties": false
+      },
+      "StaffRosterPullResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "delivery": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "roster": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "number",
+                        "const": 1
+                      },
+                      "roster_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "branch_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      "pin_key": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "staff": {
+                        "maxItems": 200,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "edge_staff_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "employee_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100
+                            },
+                            "role": {
+                              "type": "string",
+                              "enum": [
+                                "cashier",
+                                "shift_manager"
+                              ]
+                            },
+                            "pin": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "algorithm": {
+                                      "type": "string",
+                                      "const": "scrypt-v1"
+                                    },
+                                    "login": {
+                                      "type": "string",
+                                      "pattern": "^[a-f0-9]{64}$"
+                                    },
+                                    "salt": {
+                                      "type": "string",
+                                      "pattern": "^[a-f0-9]{64}$"
+                                    },
+                                    "verifier": {
+                                      "type": "string",
+                                      "pattern": "^[a-f0-9]{64}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "algorithm",
+                                    "login",
+                                    "salt",
+                                    "verifier"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "edge_staff_id",
+                            "employee_id",
+                            "name",
+                            "role",
+                            "pin"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "roster_id",
+                      "branch_id",
+                      "version",
+                      "created_at",
+                      "pin_key",
+                      "staff"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "checksum": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "roster",
+                  "checksum"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "delivery"
+        ],
+        "additionalProperties": false
+      },
+      "StaffRosterReceipt": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "roster_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "branch_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "checksum": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "rejected"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          }
+        },
+        "required": [
+          "roster_id",
+          "branch_id",
+          "version",
+          "checksum",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "StaffRosterReceiptResult": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "roster_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "recorded": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "roster_id",
           "recorded"
         ],
         "additionalProperties": false

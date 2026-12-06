@@ -26,11 +26,13 @@ import {
 } from './contracts.js';
 import type { CatalogCredential, CatalogPayload, CatalogState } from './contracts.js';
 import { authenticateCatalogActor, authorizeCatalog } from './auth.js';
+import { withdrawnBranches } from './access.js';
 import type { CatalogActor, CatalogBranch } from './auth.js';
 import { mockupCatalogDraft } from './seed.js';
 import { assertCatalogAssets } from './assets.js';
 export * from './contracts.js';
 export * from './auth.js';
+export * from './access.js';
 export * from './assets.js';
 export { readCatalogMenuDelivery } from '@pickchick/menu-sync';
 export const CATALOG_ADMIN = Symbol('CATALOG_ADMIN');
@@ -51,7 +53,7 @@ export interface CatalogAdminOptions {
   edgeComboStops?: boolean;
   /**
    * Cutover owner flag CATALOG_AGGREGATOR_PRICES_ENABLED (default off; contracts 5.3, 6.1): the
-   * edge publication branch may publish channel_prices_minor.yandex_eda/glovo and its cashier
+   * edge publication branch may publish channel_prices_minor.yandex_eda/glovo/wolt and its cashier
    * menu carries them as aggregator_prices_minor. The cloud delivers them only to an edge that
    * sends the aggregator_prices menu feature. Off: such a publication is refused as before
    * (CHANNEL_PRICES_NOT_SUPPORTED) and every state and release is byte-identical.
@@ -257,12 +259,14 @@ export class CatalogAdmin {
   async branches(token: string) {
     return transaction(this.pool, async (db) => {
       const actor = await this.actor(db, token);
+      // Cloud 100: a point whose cabinet role was withdrawn leaves the list (flag on only).
+      const withdrawn = await withdrawnBranches(db, actor.id);
       const rows = (
-        await db.query(
+        await db.query<{ id: string; code: string; name: string }>(
           'SELECT b.id,b.code,b.name FROM branches b JOIN catalog_manager_branches s ON s.branch_id=b.id AND s.organization_id=b.organization_id WHERE s.actor_id=$1 AND s.organization_id=$2 ORDER BY b.code,b.id',
           [actor.id, actor.organization_id],
         )
-      ).rows;
+      ).rows.filter((row) => !withdrawn.has(row.id));
       return CatalogBranchesSchema.parse({
         actor: { id: actor.id, name: actor.name },
         branches: rows,

@@ -108,7 +108,13 @@ export const MenuItemKindSchema = z.enum(['item', 'combo', 'set']);
  * advertise the aggregator_prices menu feature; installed edges parse strictly and never get it.
  */
 export const MenuAggregatorPricesSchema = z
-  .strictObject({ yandex_eda: MoneyMinorSchema.optional(), glovo: MoneyMinorSchema.optional() })
+  .strictObject({
+    yandex_eda: MoneyMinorSchema.optional(),
+    glovo: MoneyMinorSchema.optional(),
+    // Wolt (docs/operations/backoffice-wolt.md): sent only to edges with the wolt_prices feature;
+    // an edge without it parses this object strictly and must never see the key.
+    wolt: MoneyMinorSchema.optional(),
+  })
   .refine((prices) => Object.keys(prices).length > 0, 'Empty aggregator prices');
 
 export const MenuItemSchema = z
@@ -251,6 +257,17 @@ export const ErrorSchema = z.strictObject({
     // outside the six built-ins; cloud routes never send them.
     'REASON_UNKNOWN',
     'CASH_TYPE_UNKNOWN',
+    // Cashier edge discounts (schema032, PosDiscountErrorSchema; 409, DISCOUNT_AMOUNT_INVALID
+    // 400): only a POS that sends discounts in checkout/quotes gets them.
+    'DISCOUNT_UNKNOWN',
+    'DISCOUNT_NOT_APPLICABLE',
+    'DISCOUNT_MIN_ORDER',
+    'DISCOUNT_AMOUNT_INVALID',
+    'DISCOUNT_NOT_COMBINABLE',
+    'DISCOUNT_WHOLE_ORDER',
+    // Cashier edge personal shifts («Явки с кассы», schema036, 409): no open personal shift of
+    // that person to close. Only a POS that offers personal shifts calls those routes.
+    'PERSONAL_SHIFT_NOT_OPEN',
     'SHIFT_CLOSED',
     // Kitchen edge only (cutover KDS-4, CR kds-6): handoff of a delivery order without the three
     // courier marks. Only kitchen clients with the KDS layout send marks; cloud routes never
@@ -359,8 +376,10 @@ export const EdgeMenuStateQuerySchema = z.strictObject({
  * ignore unknown query keys and installed edges never send it; a cloud ignores values it does
  * not know. combo_stops: the edge applies combo_component_variant_ids / linked_variant_id.
  * aggregator_prices: the edge prices aggregator channels from aggregator_prices_minor.
+ * wolt_prices (edge 034): the edge also takes aggregator_prices_minor.wolt; without it the cloud
+ * drops that key (and an item whose only aggregator price is Wolt loses aggregator_prices_minor).
  */
-export const EdgeMenuFeatureSchema = z.enum(['combo_stops', 'aggregator_prices']);
+export const EdgeMenuFeatureSchema = z.enum(['combo_stops', 'aggregator_prices', 'wolt_prices']);
 export const EDGE_MENU_FEATURES_QUERY_KEY = 'menu_features';
 export type EdgeMenuFeature = z.infer<typeof EdgeMenuFeatureSchema>;
 export const AckReceiptSchema = z.strictObject({
@@ -429,6 +448,7 @@ export const ModifierSelectionSchema = z.strictObject({
 import {
   AggregatorChannelSchema,
   FiscalModeSchema,
+  PosPaymentMethodSchema,
   PosServiceModeSchema,
   SalesChannelSchema,
 } from './cutover-enums.js';
@@ -441,6 +461,11 @@ import {
   PosSaleSchema,
 } from './pos-sales.js';
 import { PosRegisterSettingsSchema, RegisterCashTypeCodeSchema } from './register-settings.js';
+import {
+  AppliedDiscountSchema,
+  POS_DISCOUNTS_PER_ORDER,
+  PosDiscountChoicesSchema,
+} from './pos-discounts.js';
 export const QuoteModifierSchema = ModifierSelectionSchema.extend({
   group_name: LocalizedTextSchema,
   name: LocalizedTextSchema,
@@ -473,25 +498,51 @@ export const QuoteLineSchema = z.strictObject({
   quantity: z.number().int().min(1).max(99),
   unit_price_minor: MoneyMinorSchema,
   total_minor: MoneyMinorSchema,
+  /**
+   * «Скидки на кассе» (pos-discounts.ts): the part of this line's discounts, whole tenge; present
+   * only when above zero (a quote without discounts stays byte for byte as before).
+   * total_minor stays the gross unit price × quantity.
+   */
+  discount_minor: z
+    .string()
+    .regex(/^[1-9][0-9]{0,14}00$/)
+    .optional(),
 });
-export const QuoteSchema = z.strictObject({
-  details: PosOrderDetailsSchema.optional(),
-  // Cutover: aggregator quote of a pos_sale (absent = hall; hall quotes stay byte-identical).
-  sales_channel: AggregatorChannelSchema.optional(),
-  quote_id: UuidSchema,
-  branch_id: UuidSchema,
-  release_id: UuidSchema,
-  menu_version: z.number().int().positive().max(2147483647),
-  service_mode: z.enum(['dine_in', 'takeaway']),
-  channel: z.literal('pos'),
-  lines: z.array(QuoteLineSchema).min(1).max(50),
-  currency: z.literal('KZT'),
-  subtotal_minor: MoneyMinorSchema,
-  discount_minor: z.literal('0'),
-  total_minor: MoneyMinorSchema,
-  created_at: z.iso.datetime(),
-  expires_at: z.iso.datetime(),
-});
+export const QuoteSchema = z
+  .strictObject({
+    details: PosOrderDetailsSchema.optional(),
+    // Cutover: aggregator quote of a pos_sale (absent = hall; hall quotes stay byte-identical).
+    sales_channel: AggregatorChannelSchema.optional(),
+    quote_id: UuidSchema,
+    branch_id: UuidSchema,
+    release_id: UuidSchema,
+    menu_version: z.number().int().positive().max(2147483647),
+    service_mode: z.enum(['dine_in', 'takeaway']),
+    channel: z.literal('pos'),
+    lines: z.array(QuoteLineSchema).min(1).max(50),
+    currency: z.literal('KZT'),
+    subtotal_minor: MoneyMinorSchema,
+    /** Sum of the line discounts ('0' without discounts, as before). */
+    discount_minor: MoneyMinorSchema,
+    total_minor: MoneyMinorSchema,
+    created_at: z.iso.datetime(),
+    expires_at: z.iso.datetime(),
+    /** The applied discounts, in the cashier's order; absent when none. */
+    discounts: z.array(AppliedDiscountSchema).min(1).max(POS_DISCOUNTS_PER_ORDER).optional(),
+  })
+  .superRefine((q, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
+    const lineDiscounts = q.lines.reduce((sum, l) => sum + BigInt(l.discount_minor ?? '0'), 0n);
+    const applied = (q.discounts ?? []).reduce((sum, d) => sum + BigInt(d.amount_minor), 0n);
+    if (BigInt(q.discount_minor) !== lineDiscounts || lineDiscounts !== applied)
+      issue('Discount totals disagree');
+    if (BigInt(q.subtotal_minor) - BigInt(q.discount_minor) !== BigInt(q.total_minor))
+      issue('Total is not subtotal minus discount');
+    if (q.lines.some((l) => BigInt(l.discount_minor ?? '0') > BigInt(l.total_minor)))
+      issue('A line discount exceeds its line');
+    if ((q.discounts !== undefined) !== (q.discount_minor !== '0'))
+      issue('Discounts are listed exactly when there is a discount');
+  });
 export const CreateLocalOrderSchema = z.strictObject({
   quote_id: UuidSchema,
   kitchen_admission: z.literal('unpaid').optional(),
@@ -649,18 +700,30 @@ export const LocalOrderListSchema = z.strictObject({
 /** POST checkout/quotes in pos_sale: CartSchema + sales_channel ('hall' = field absent). */
 export const PosQuoteRequestSchema = CartSchema.extend({
   sales_channel: SalesChannelSchema.optional(),
+  /** «Скидки на кассе» (edge 032, pos_sale only): the discounts the cashier chose. */
+  discounts: PosDiscountChoicesSchema.optional(),
+  /** Manager approval of action 'discount' when a chosen discount requires_manager_pin. */
+  approval: PosApprovalProofSchema.optional(),
 });
 /** POST cash-shifts/{id}/close of a sales shift: Kaspi terminal total and, with pending
  * receipts, the shift_close_pending_fiscal approval. */
 export const PosCashShiftCloseSchema = CashShiftCloseSchema.extend({
   terminal_reported_minor: MoneyMinorSchema.optional(),
   approval: PosApprovalProofSchema.optional(),
+  /**
+   * «Итоговое изъятие» (edge schema033, sales shift only): the cash the cashier takes out at
+   * closing, 0..counted_cash_minor (any tiyn amount). What stays is the closing balance, which
+   * the next shift of this desk is offered as its opening cash. Absent: the close is exactly as
+   * before (nothing stored, the Z report unchanged).
+   */
+  final_withdrawal_minor: MoneyMinorSchema.optional(),
 });
 /** GET pos/config: what the POS may offer now. */
 export const PosConfigSchema = z.strictObject({
   mode: PosServiceModeSchema,
-  methods: z.array(PosConfigMethodSchema).max(8),
-  channels: z.array(PosConfigChannelSchema).max(3),
+  // At most every method / channel once (Wolt, edge 034: nine methods, four channels).
+  methods: z.array(PosConfigMethodSchema).max(PosPaymentMethodSchema.options.length),
+  channels: z.array(PosConfigChannelSchema).max(SalesChannelSchema.options.length),
   fiscal_mode: FiscalModeSchema,
   approval_ttl_seconds: z.literal(POS_APPROVAL_TTL_SECONDS),
   server_time: z.iso.datetime(),
@@ -683,6 +746,13 @@ export const PosConfigSchema = z.strictObject({
    * as null and keeps its built-in names, reasons and free-text cash movements.
    */
   register_settings: PosRegisterSettingsSchema.nullable(),
+  /**
+   * «Итоговое изъятие» (edge schema033): present only when this edge stores a final withdrawal
+   * at closing, so the POS asks for one only then. The cash left in this desk's drawer by its last
+   * closed shift (its closing balance, else its counted cash), the opening cash the POS offers;
+   * null before the first closed shift. The last key: an edge without 033 answers as before.
+   */
+  last_closing_balance_minor: MoneyMinorSchema.nullable().optional(),
 });
 export type PosConfig = z.infer<typeof PosConfigSchema>;
 /** 201 of POST pos/sales and 200 of POST pos/sales/{orderId}/void. */
@@ -703,6 +773,10 @@ export * from './device-access.js';
 export * from './notifications.js';
 export * from './station-plans.js';
 export * from './register-settings.js';
+export * from './staff-roster.js';
+export * from './pos-attendance.js';
+export * from './pos-audit.js';
+export * from './pos-discounts.js';
 export * from './kds.js';
 
 export * from './combo-rewards.js';

@@ -42,6 +42,9 @@ with sync_playwright() as p:
         expect(row).to_have_attribute('aria-disabled', 'true')
         expect(row).to_have_attribute('aria-label', f'{name}, скоро')
         expect(row).to_contain_text('СКОРО')
+        # The sheet slides up; wait until the row has arrived, or the click lands mid-animation
+        # with «Element is outside of the viewport» (CI flake 05.12.2026).
+        expect(row).to_be_in_viewport(timeout=15000)
         # Disabled: a tap (forced past Playwright's own enabled check) chooses nothing.
         row.click(force=True)
         expect(sheet).to_be_visible()

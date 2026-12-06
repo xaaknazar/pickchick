@@ -115,7 +115,8 @@ with sync_playwright() as pw:
         expect(page.get_by_test_id('pos-day-totals')).to_contain_text('8 500 ₸')
         expect(page.get_by_test_id('pos-day-totals')).to_contain_text('Средний чек 2 000 ₸')
         methods = page.get_by_test_id('pos-day-methods')
-        expect(methods.locator('tbody tr')).to_have_count(8)
+        # Nine methods: Wolt is listed with zeros like every method (cloud 096).
+        expect(methods.locator('tbody tr')).to_have_count(9)
         cards = page.locator('.pos-shift')
         expect(cards).to_have_count(3)
         first = cards.nth(0)

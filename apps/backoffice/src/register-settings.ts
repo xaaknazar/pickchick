@@ -5,6 +5,9 @@ import {
   BLOCK_LABELS,
   CASH_HINT,
   DIRECTION_LABELS,
+  DISCOUNTS_TAB,
+  DISCOUNTS_TAB_HEAD,
+  DISCOUNTS_TAB_HINT,
   FISCAL_LABELS,
   FISCAL_POLICIES,
   LIST_MAX,
@@ -21,11 +24,13 @@ import {
   canRemoveCash,
   canRemoveReason,
   changedBlocks,
+  discountsTabEmpty,
   isBuiltinReason,
   moveRow,
   publishCommand,
   publishResult,
   publishResultText,
+  registerDiscountRows,
   registerDraft,
   registerDirty,
   registerErrorText,
@@ -61,6 +66,9 @@ type Editor = {
   conflict: boolean;
   saved: string;
 };
+/** The three blocks of the editor and the read-only «Скидки» of the version (cloud 094). */
+type Tab = Block | 'discounts';
+const TAB_LABELS: Record<Tab, string> = { ...BLOCK_LABELS, discounts: DISCOUNTS_TAB };
 /** The delivery status of the point server comes again at most this often while the page is on. */
 const REFRESH_MS = 30000;
 
@@ -154,7 +162,7 @@ export class RegisterSettingsPage {
   private loading = false;
   private loadedFor = '';
   private loadedAt = 0;
-  private tab: Block = 'payments';
+  private tab: Tab = 'payments';
   private body: HTMLElement | null = null;
   constructor(private readonly cb: RegisterSettingsCallbacks) {}
 
@@ -266,9 +274,9 @@ export class RegisterSettingsPage {
     const tabs = el('nav', 'inventory-tabs');
     tabs.setAttribute('aria-label', 'Справочники кассы');
     const changed = changedBlocks(v, e.draft);
-    for (const key of ['payments', 'reasons', 'cash'] as const) {
+    for (const key of ['payments', 'reasons', 'cash', 'discounts'] as const) {
       const b = button(
-        BLOCK_LABELS[key] + (changed.includes(key) ? ' •' : ''),
+        TAB_LABELS[key] + (key !== 'discounts' && changed.includes(key) ? ' •' : ''),
         () => {
           this.tab = key;
           this.redraw();
@@ -320,10 +328,31 @@ export class RegisterSettingsPage {
       e = this.editor;
     if (!v || !e) return;
     const write = this.write() && !e.busy;
+    if (this.tab === 'discounts') {
+      // Read only: the cabinet never sends discounts, the cloud puts them into each version.
+      this.refreshFooter = null;
+      this.drawDiscounts(body, v);
+      return;
+    }
     if (this.tab === 'payments') this.drawPayments(body, e, write);
     else if (this.tab === 'reasons') this.drawReasons(body, v, e, write);
     else this.drawCash(body, v, e, write);
     this.drawFooter(body, v, e);
+  }
+
+  /** «Скидки»: the discounts of the newest version, as the cash desk gets them. */
+  private drawDiscounts(body: HTMLElement, v: RegisterSettingsView) {
+    const hint = el('p', 'op-note', DISCOUNTS_TAB_HINT);
+    hint.dataset.testid = 'rs-discounts-hint';
+    body.append(hint);
+    const rows = registerDiscountRows(v).map((r) => {
+      const cells: Node[] = r.cells.map((text, i) =>
+        i === 0 ? el('strong', '', text) : el('span', '', text),
+      );
+      (cells[0] as HTMLElement).dataset.key = r.id;
+      return cells;
+    });
+    body.append(table(DISCOUNTS_TAB_HEAD, rows, 'rs-discounts', discountsTabEmpty(v)));
   }
 
   /** Up and down arrows of a row. */

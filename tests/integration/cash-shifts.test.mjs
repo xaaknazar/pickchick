@@ -569,9 +569,16 @@ test('an ordinary shift on schema026 keeps its CashShift, close body, frozen and
       ).receipts,
       [],
     );
+    // The cash shift actions are journal events of edge 037 (kind 'audit'), never sales events.
     for (const table of ['pos_shift_reports', 'pos_sale_outbox'])
       assert.equal(
-        Number((await pool.query(`SELECT count(*) FROM ${table}`)).rows[0].count),
+        Number(
+          (
+            await pool.query(
+              `SELECT count(*) FROM ${table}${table === 'pos_sale_outbox' ? " WHERE kind<>'audit'" : ''}`,
+            )
+          ).rows[0].count,
+        ),
         0,
         table,
       );

@@ -4,7 +4,7 @@ import { showInstall } from './install-view.js';
 import { photoFor } from './photos.js';
 import { ReferenceView } from './reference-view.js';
 import { SaleView } from './sale-view.js';
-import { OpsView, paidDayStats, receiptRow } from './ops-view.js';
+import { OpsView, openingCashTenge, paidDayStats, receiptRow } from './ops-view.js';
 import { almatyToday, openRangeDialog, rangeLabel, stepRange } from './day-range.js';
 import {
   PAID_TEXTS,
@@ -295,7 +295,16 @@ async function enterPin(pin, close = false) {
     } else {
       await pinLogin(pin, config.terminalId);
       if (!model.state.draft && !model.state.pending) model.newDraft();
+      // «Явки с кассы» (edge 036): this person's personal shift; an edge without it says 404 and
+      // nothing below changes.
+      await model.readPersonalShift();
+      const personal = model.personal;
       if (!model.state.shift && model.state.actor?.role !== 'shift_manager') {
+        if (personal.known) {
+          // No cash shift on this desk: the person (a cook, a runner) only marks attendance.
+          reference.setState({ pin: '', pinErr: '', screen: 'lock', personalAsk: 'alone' });
+          return;
+        }
         model.logout();
         throw Error('Смена не открыта - нужен PIN начальника смены');
       }
@@ -304,6 +313,9 @@ async function enterPin(pin, close = false) {
         pinErr: '',
         screen: model.state.shift ? 'work' : 'openshift',
         tab: 'order',
+        // Offered once after the sign-in: «Начать смену» or «Позже».
+        personalAsk: personal.known && !personal.shift ? 'offer' : null,
+        ...(model.state.shift ? {} : openingCash()),
       });
     }
   } catch (e) {
@@ -313,6 +325,15 @@ async function enterPin(pin, close = false) {
     signing = false;
     schedule();
   }
+}
+/**
+ * «Сумма в кассе на начало» (edge 033): the cash this desk left at the close of its last shift,
+ * from pos/config; the shift manager may change it before opening. An edge without the key, or a
+ * desk that never closed a shift, keeps the amount as before.
+ */
+function openingCash() {
+  const tenge = openingCashTenge(model.state.posConfig);
+  return tenge === null ? {} : { openCash: tenge };
 }
 function pinKeys(field, close = false) {
   return reference.keys(
@@ -387,7 +408,101 @@ function lock() {
   sale.reset();
   ops.reset();
   globalThis.pickchickPosJournal?.endSession();
-  reference.setState({ screen: 'lock', pin: '', user: null });
+  reference.setState({
+    screen: 'lock',
+    pin: '',
+    user: null,
+    personalAsk: null,
+    personalListOpen: false,
+  });
+}
+/**
+ * «Явки с кассы» (edge 036): the personal shift of the signed-in person, not the cash shift.
+ * `personalAsk`: 'offer' after a sign-in without an open personal shift (one tap, or «Позже»),
+ * 'end' to confirm «Закончить смену», 'alone' for a person signed in without a cash shift on this
+ * desk (a cook, a runner): they only start or end their shift and the desk locks again.
+ */
+function personalAction(fn) {
+  return async () => {
+    if (signing || blocked()) return;
+    signing = true;
+    try {
+      await fn();
+    } catch (e) {
+      say(errorMessage(e));
+    } finally {
+      signing = false;
+      schedule();
+    }
+  };
+}
+function personalDone(text) {
+  const alone = reference.state.personalAsk === 'alone';
+  reference.setState({ personalAsk: null });
+  if (alone) lock();
+  say(text);
+}
+const startPersonal = personalAction(async () => {
+  const shift = await model.startPersonalShift();
+  if (shift) personalDone(`Смена начата в ${time(shift.opened_at)}`);
+});
+const endPersonal = personalAction(async () => {
+  const closed = await model.endPersonalShift();
+  personalDone(closed ? `Смена закончена в ${time(closed.closed_at)}` : 'Личная смена уже закрыта');
+});
+function personalLater() {
+  if (reference.state.personalAsk === 'alone') lock();
+  else reference.setState({ personalAsk: null });
+}
+function personalValues(m, s) {
+  const personal = model.personal,
+    shift = personal.shift,
+    ask = s.personalAsk,
+    ending = ask === 'end' || (ask === 'alone' && shift);
+  const name = m.actor?.name ?? '';
+  const open = personal.open ?? [];
+  return {
+    personalAsk: Boolean(ask && m.actor && personal.known),
+    personalTitle: ending ? 'Закончить личную смену?' : 'Начать личную смену?',
+    personalSub: ending
+      ? `${name} · смена открыта в ${shift ? time(shift.opened_at) : '-'}`
+      : ask === 'alone'
+        ? `${name} · отметка прихода в табель, без кассовой смены`
+        : `${name} · отметка прихода в табель`,
+    personalPrimaryLabel: ending ? 'Закончить смену' : 'Начать смену',
+    personalPrimaryBg: ending ? 'var(--red)' : 'var(--orange)',
+    personalPrimary: ending ? endPersonal : startPersonal,
+    personalSecondaryLabel: ending ? 'Назад' : 'Позже',
+    personalSecondary: personalLater,
+    // The shift tab: «Начать смену» or «Закончить смену» with the time it was opened.
+    personalKnown: personal.known && Boolean(m.actor),
+    personalLine: personal.known
+      ? shift
+        ? `личная смена с ${time(shift.opened_at)}`
+        : 'личная смена не начата'
+      : `личная смена с ${m.shift ? time(m.shift.opened_at) : '-'}`,
+    personalBtnLabel: shift ? 'Закончить смену' : 'Начать смену',
+    personalBtnNote: shift ? `открыта в ${time(shift.opened_at)}` : 'отметка прихода в табель',
+    personalBtnColor: shift ? 'var(--red)' : 'var(--blue)',
+    personalBtn: shift ? () => reference.setState({ personalAsk: 'end' }) : startPersonal,
+    // «Открытые смены» of the shift manager, with «Закрыть» per person.
+    canListPersonal: personal.known && m.actor?.role === 'shift_manager',
+    openPersonalList: personalAction(async () => {
+      await model.readOpenPersonalShifts();
+      reference.setState({ personalListOpen: true });
+    }),
+    closePersonalList: () => reference.setState({ personalListOpen: false }),
+    personalListOpen: Boolean(s.personalListOpen && m.actor),
+    personalListEmpty: !open.length,
+    personalRows: open.map((row) => ({
+      name: row.name,
+      note: `${row.role === 'shift_manager' ? 'Начальник смены' : 'Кассир'} · с ${time(row.opened_at)}`,
+      close: personalAction(async () => {
+        await model.closeOtherPersonalShift(row.personal_shift_id);
+        say(`Смена закрыта: ${row.name}`);
+      }),
+    })),
+  };
 }
 function collectProducts(labels) {
   const groups = { combo: [], duo: [], party: [], dops: [], drinks: [] };
@@ -468,6 +583,12 @@ function guestView() {
           .slice(0, 200),
       })),
     };
+    // «Скидки на кассе» (edge 032): the guest sees each discount and the total after them.
+    if (q.discounts?.length)
+      view.discounts = q.discounts.map((d) => ({
+        name: (d.receipt_name ?? d.name).slice(0, 80),
+        amount_minor: d.amount_minor,
+      }));
     if (view.kind === 'pay' && ss.method) {
       view.method = GUEST_METHODS.includes(ss.method) ? ss.method : 'other';
       if (ss.method === 'cash' && ss.cash) {
@@ -823,6 +944,7 @@ function draw() {
     shiftByLabel: 'управляющим',
     syncLabel: 'Локальный сервер · внешние каналы ещё не подключены',
   });
+  Object.assign(v, personalValues(m, s));
   Object.assign(v, sale.templateValues(v));
   // The edge sells but this session has no pos/config yet (review 07.11 R1): asked again at the
   // next refresh; until then nothing is passed without payment and nothing says "test".
@@ -1136,7 +1258,11 @@ function draw() {
     v.dayTotal = ordersCount(listed.length) + (branch.truncated ? ' · первые 2000' : '');
     v.dayEmpty = listed.length === 0;
   }
-  v.dayFilters = dayFilterChips(Boolean(branch) || !m.branchOrdersMissing);
+  v.dayFilters = dayFilterChips(
+    Boolean(branch) || !m.branchOrdersMissing,
+    // Wolt (edge 034): the chip once this point lists the channel, even while it is switched off.
+    Boolean(m.posConfig?.channels.some((c) => c.code === 'wolt')),
+  );
   const stopRows = (m.menu?.items ?? [])
     .flatMap((p) => [
       p,
@@ -1277,6 +1403,7 @@ const HEADER_TITLES = Object.freeze({
 const DAY_CHANNELS = Object.freeze({
   yandex_eda: { filter: 'ya', label: 'ЯНДЕКС', color: '#8A6D00' },
   glovo: { filter: 'glovo', label: 'GLOVO', color: '#007A63' },
+  wolt: { filter: 'wolt', label: 'WOLT', color: '#0078A0' },
 });
 /** «1 заказ», «2 заказа», «5 заказов» (it said «1 заказов»). */
 function ordersCount(n) {
@@ -1310,6 +1437,7 @@ const BRANCH_CHANNELS = Object.freeze({
   kiosk: { filter: 'kiosk', label: 'КИОСК', color: '#B4530A' },
   yandex_eda: DAY_CHANNELS.yandex_eda,
   glovo: DAY_CHANNELS.glovo,
+  wolt: DAY_CHANNELS.wolt,
 });
 const BRANCH_STATES = Object.freeze({
   accepted: 'На кухне',
@@ -1319,8 +1447,11 @@ const BRANCH_STATES = Object.freeze({
   cancel_requested: 'Ожидает отмены',
   cancelled: 'Отменён',
 });
-/** The chips over the list; the app and kiosk ones once the server lists the whole branch. */
-function dayFilterChips(branch) {
+/**
+ * The chips over the list; the app and kiosk ones once the server lists the whole branch, Wolt
+ * once the point has the channel.
+ */
+function dayFilterChips(branch, wolt = false) {
   const s = reference.state;
   return [
     ['all', 'Все'],
@@ -1333,6 +1464,7 @@ function dayFilterChips(branch) {
       : []),
     ['ya', 'Яндекс Еда'],
     ['glovo', 'Glovo'],
+    ...(wolt ? [['wolt', 'Wolt']] : []),
   ].map(([key, label]) => ({
     label,
     bg: s.dayFilter === key ? 'var(--blue)' : '#fff',
@@ -1419,7 +1551,8 @@ function branchDayStats(orders) {
       share: 'Без отменённых заказов',
     };
   };
-  const delivery = (o) => o.channel === 'yandex_eda' || o.channel === 'glovo';
+  const delivery = (o) =>
+    o.channel === 'yandex_eda' || o.channel === 'glovo' || o.channel === 'wolt';
   return [
     stat('ВСЕ ЗАКАЗЫ', live),
     stat(
@@ -1642,7 +1775,11 @@ if (model.state.actor) {
   await model.refreshStops();
   if (!model.state.draft && !model.state.pending) model.newDraft();
 }
-if (model.state.actor) reference.setState({ screen: model.state.shift ? 'work' : 'openshift' });
+if (model.state.actor)
+  reference.setState({
+    screen: model.state.shift ? 'work' : 'openshift',
+    ...(model.state.shift ? {} : openingCash()),
+  });
 starting = false;
 schedule();
 setInterval(() => {

@@ -97,8 +97,16 @@ test('client validation, parsing and the catalog table line know the aggregator 
   assert.deepEqual(productIssues(p, payload), []);
   assert.equal(parsePayload(payload).products.length, 24);
   const unknown = structuredClone(p);
-  unknown.channel_prices_minor = { wolt: '1' };
+  unknown.channel_prices_minor = { uber_eats: '1' };
   assert.deepEqual(productIssues(unknown, payload), ['Цены каналов: неизвестный канал.']);
+  // «Wolt на кассе» (cloud 096): Wolt is the third aggregator channel of the catalog.
+  const wolt = structuredClone(p);
+  wolt.channel_prices_minor = { ...wolt.channel_prices_minor, wolt: '479000' };
+  assert.deepEqual(productIssues(wolt, payload), []);
+  assert.equal(
+    aggregatorPriceLine(wolt),
+    'Яндекс Еда: 4 590 ₸ · Glovo: 4 690,50 ₸ · Wolt: 4 790 ₸',
+  );
   assert.equal(hasAggregatorPrice(p), true);
   assert.equal(hasAggregatorPrice(mockupCatalogDraft.products[0]), false);
   assert.equal(aggregatorPriceLine(p), 'Яндекс Еда: 4 590 ₸ · Glovo: 4 690,50 ₸');
@@ -190,7 +198,10 @@ test('model publish: aggregator prices with the flag off are refused locally, wi
   const blocked = new CatalogModel(off.transport, storage());
   assert.equal(await blocked.login(JSON.stringify({ token: 'a'.repeat(64) })), true);
   assert.equal(await blocked.publish(), false);
-  assert.match(String(blocked.error?.message), /Цены Яндекс Еды и Glovo пока нельзя публиковать/);
+  assert.match(
+    String(blocked.error?.message),
+    /Цены Яндекс Еды, Glovo и Wolt пока нельзя публиковать/,
+  );
   assert.equal(
     off.calls.some(([method]) => method === 'POST'),
     false,

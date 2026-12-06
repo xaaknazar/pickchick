@@ -3,3 +3,5 @@
 db/edge/migrations/*.sql text eol=lf
 infra/windows/*.cmd text eol=crlf
 infra/windows/move-kit-readme.txt text eol=crlf
+infra/windows/upgrade-kit-readme.txt text eol=crlf
+infra/windows/owner-kit-readme.txt text eol=crlf

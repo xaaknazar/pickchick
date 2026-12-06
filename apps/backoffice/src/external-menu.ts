@@ -1,9 +1,9 @@
 /**
- * External menu of the delivery aggregators (Yandex Eda, Glovo) in «Меню и цены».
+ * External menu of the delivery aggregators (Yandex Eda, Glovo, Wolt) in «Меню и цены».
  *
  * One catalog, one stop list: an aggregator menu is the set of products that carry that
- * aggregator's price (channel_prices_minor.yandex_eda / glovo, cutover Аг4). An empty price means
- * the product is not sold there. The manager types the prices here into the catalog draft; they
+ * aggregator's price (channel_prices_minor.yandex_eda / glovo / wolt, cutover Аг4 and cloud
+ * 096). An empty price means the product is not sold there. The manager types the prices here into the catalog draft; they
  * are saved and published with the usual «Сохранить черновик» / «Опубликовать…». Only the
  * cashier receives them (orders typed in from the aggregator tablets); the kiosk and the app
  * never do. Option surcharges stay the hall surcharges (contracts 5.3, P0).
@@ -17,8 +17,9 @@ export type AggregatorChannel = (typeof AGGREGATOR_CHANNELS)[number];
 export const AGGREGATOR_LABELS: Record<AggregatorChannel, string> = {
   yandex_eda: 'Яндекс Еда',
   glovo: 'Glovo',
+  wolt: 'Wolt',
 };
-export type ExternalFilter = 'all' | 'yandex_eda' | 'glovo' | 'none';
+export type ExternalFilter = 'all' | AggregatorChannel | 'none';
 
 /** How many products each aggregator sells, and how many are sold on no aggregator. */
 export function externalMenuSummary(products: readonly Product[]) {
@@ -27,7 +28,8 @@ export function externalMenuSummary(products: readonly Product[]) {
     total: products.length,
     yandex_eda: products.filter((p) => has(p, 'yandex_eda')).length,
     glovo: products.filter((p) => has(p, 'glovo')).length,
-    none: products.filter((p) => !has(p, 'yandex_eda') && !has(p, 'glovo')).length,
+    wolt: products.filter((p) => has(p, 'wolt')).length,
+    none: products.filter((p) => AGGREGATOR_CHANNELS.every((c) => !has(p, c))).length,
   };
 }
 
@@ -72,10 +74,8 @@ export function filterExternal(
   const q = query.trim().toLocaleLowerCase();
   return products.filter((p) => {
     const prices = p.channel_prices_minor ?? {};
-    if (filter === 'yandex_eda' && prices.yandex_eda === undefined) return false;
-    if (filter === 'glovo' && prices.glovo === undefined) return false;
-    if (filter === 'none' && (prices.yandex_eda !== undefined || prices.glovo !== undefined))
-      return false;
+    if (filter !== 'all' && filter !== 'none' && prices[filter] === undefined) return false;
+    if (filter === 'none' && AGGREGATOR_CHANNELS.some((c) => prices[c] !== undefined)) return false;
     return !q || [p.name.ru, p.name.kk, p.sku, p.id].join(' ').toLocaleLowerCase().includes(q);
   });
 }
@@ -87,10 +87,19 @@ export type ExternalMenuContext = {
   disabled: boolean;
   /** Stage changed products into the draft; throws with a message the view shows. */
   apply: (products: Product[]) => void;
+  /**
+   * «Цены Wolt из iiko» (owner 06.12.2026, wolt-prices.ts): opens the comparison with the Wolt
+   * dishes «В …» of the nomenclature; absent without the server capability and the rights.
+   */
+  woltFromIiko?: (() => void) | undefined;
 };
 
 /** View state kept between renders (every draft change re-renders the page). */
-const view = { query: '', filter: 'all' as ExternalFilter, focus: '', error: '' };
+const view = { query: '', filter: 'all' as ExternalFilter, focus: '', error: '', notice: '' };
+/** A one-time message above the table (the Wolt prices from iiko went into the draft). */
+export function setExternalNotice(text: string) {
+  view.notice = text;
+}
 
 export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContext) {
   const products = ctx.payload.products;
@@ -98,14 +107,14 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
   const panel = el('section', 'panel external-menu');
   panel.dataset.testid = 'external-menu';
   const toolbar = el('div', 'panel-toolbar');
-  toolbar.append(el('h2', '', 'Внешнее меню: Яндекс Еда и Glovo'));
+  toolbar.append(el('h2', '', 'Внешнее меню: Яндекс Еда, Glovo и Wolt'));
   const intro = el('div', 'external-intro');
   panel.append(toolbar, intro);
   intro.append(
     el(
       'p',
       'muted',
-      'Меню и стоп-лист одни для всех каналов. Здесь задаются только цены агрегаторов. Позиция продаётся у агрегатора, если у неё есть его цена; пустое поле означает «не продаётся». Доплаты за модификаторы - как в зале. Цены получает только касса: по ним кассир пробивает заказы с планшетов Яндекса и Glovo. Приложение и киоск продают по цене зала.',
+      'Меню и стоп-лист одни для всех каналов. Здесь задаются только цены агрегаторов. Позиция продаётся у агрегатора, если у неё есть его цена; пустое поле означает «не продаётся». Доплаты за модификаторы - как в зале. Цены получает только касса: по ним кассир пробивает заказы с планшетов Яндекса, Glovo и Wolt. Приложение и киоск продают по цене зала.',
     ),
   );
   const status = el(
@@ -123,6 +132,7 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
     ['Позиций в меню', summary.total],
     ['Продаются в Яндекс Еде', summary.yandex_eda],
     ['Продаются в Glovo', summary.glovo],
+    ['Продаются в Wolt', summary.wolt],
     ['Без цен агрегаторов', summary.none],
   ] as const) {
     const s = el('div', 'stat');
@@ -131,6 +141,13 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
   }
   stats.dataset.testid = 'external-menu-summary';
   intro.append(stats);
+  if (view.notice) {
+    const n = el('p', 'notice', view.notice);
+    n.setAttribute('role', 'status');
+    n.dataset.testid = 'external-menu-notice';
+    intro.append(n);
+    view.notice = '';
+  }
   if (view.error) {
     const e = el('p', 'notice error', view.error);
     e.setAttribute('role', 'alert');
@@ -157,6 +174,7 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
         { value: 'all', label: 'Все позиции' },
         { value: 'yandex_eda', label: 'Продаются в Яндекс Еде' },
         { value: 'glovo', label: 'Продаются в Glovo' },
+        { value: 'wolt', label: 'Продаются в Wolt' },
         { value: 'none', label: 'Без цен агрегаторов' },
       ],
       (v) => {
@@ -183,6 +201,16 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
   );
   copyButton.disabled = ctx.disabled || !copyable.length;
   filters.append(copyButton);
+  if (ctx.woltFromIiko) {
+    const wolt = button(
+      'Цены Wolt из iiko',
+      () => ctx.woltFromIiko?.(),
+      'button small external-copy',
+      'external-wolt-iiko',
+    );
+    wolt.disabled = ctx.disabled;
+    filters.append(wolt);
+  }
   panel.append(filters);
   const wrap = el('div', 'table-scroll'),
     table = el('table'),
@@ -191,7 +219,8 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
     body = el('tbody');
   wrap.tabIndex = 0;
   wrap.setAttribute('aria-label', 'Таблица цен агрегаторов, горизонтальная прокрутка');
-  for (const h of ['Позиция', 'Цена зала', 'Яндекс Еда, ₸', 'Glovo, ₸']) hr.append(el('th', '', h));
+  for (const h of ['Позиция', 'Цена зала', 'Яндекс Еда, ₸', 'Glovo, ₸', 'Wolt, ₸'])
+    hr.append(el('th', '', h));
   head.append(hr);
   body.dataset.testid = 'external-rows';
   table.append(head, body);
@@ -254,17 +283,18 @@ export function renderExternalMenu(content: HTMLElement, ctx: ExternalMenuContex
       const name = el('td');
       name.append(el('strong', '', p.name.ru), el('small', 'muted', p.sku));
       if (!p.available) name.append(el('small', 'muted', 'Скрыта из меню'));
-      const yandex = el('td'),
-        glovo = el('td');
-      yandex.append(priceInput(p, 'yandex_eda'));
-      glovo.append(priceInput(p, 'glovo'));
-      r.append(name, el('td', 'price', money(p.price_minor)), yandex, glovo);
+      const cells = AGGREGATOR_CHANNELS.map((channel) => {
+        const td = el('td');
+        td.append(priceInput(p, channel));
+        return td;
+      });
+      r.append(name, el('td', 'price', money(p.price_minor)), ...cells);
       body.append(r);
     }
     if (!visible.length) {
       const r = el('tr'),
         td = el('td', 'empty', 'По запросу ничего не найдено.');
-      td.colSpan = 4;
+      td.colSpan = 2 + AGGREGATOR_CHANNELS.length;
       r.append(td);
       body.append(r);
     }

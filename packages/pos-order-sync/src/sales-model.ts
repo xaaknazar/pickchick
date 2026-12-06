@@ -2,6 +2,8 @@ import { z } from 'zod';
 import {
   ManagerApprovalActionSchema,
   POS_PAYMENT_METHOD_POLICY,
+  PosAttendanceEventSchema,
+  PosAuditEventSchema,
   PosFiscalReceiptSchema,
   PosPaymentConfirmationSchema,
   PosPaymentMethodSchema,
@@ -48,7 +50,15 @@ const money = z
 const positiveMoney = money.refine((value) => /^[1-9]\d{0,18}$/.test(value), 'Must be positive');
 const reference = z.string().trim().min(1).max(40);
 
-export const PosSaleEventKindSchema = z.enum(['sale', 'void', 'refund', 'fiscal', 'shift_report']);
+export const PosSaleEventKindSchema = z.enum([
+  'sale',
+  'void',
+  'refund',
+  'fiscal',
+  'shift_report',
+  'attendance',
+  'audit',
+]);
 export const PosSaleWireTenderSchema = z.strictObject({
   tender_id: uuid,
   method: PosPaymentMethodSchema,
@@ -121,6 +131,16 @@ export const PosSaleShiftReportPayloadSchema = z.strictObject({
   terminal_id: uuid,
   report: PosShiftReportSchema,
 });
+/**
+ * `attendance` («Явки с кассы», edge 036, cloud 098; contracts pos-attendance.ts): one open or
+ * close of a personal shift. Its branch_id repeats the envelope's.
+ */
+export const PosSaleAttendancePayloadSchema = PosAttendanceEventSchema;
+/**
+ * `audit` («Журнал событий», edge 037, cloud 101; contracts pos-audit.ts): one row of the edge
+ * local_audit of a listed action with its details. Its branch_id repeats the envelope's.
+ */
+export const PosSaleAuditPayloadSchema = PosAuditEventSchema;
 const envelope = { event_id: uuid, branch_id: uuid, sequence, occurred_at: datetime };
 export const PosSaleEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...envelope, kind: z.literal('sale'), payload: PosSaleSalePayloadSchema }),
@@ -132,6 +152,12 @@ export const PosSaleEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('shift_report'),
     payload: PosSaleShiftReportPayloadSchema,
   }),
+  z.strictObject({
+    ...envelope,
+    kind: z.literal('attendance'),
+    payload: PosSaleAttendancePayloadSchema,
+  }),
+  z.strictObject({ ...envelope, kind: z.literal('audit'), payload: PosSaleAuditPayloadSchema }),
 ]);
 /** POST body; `{events: []}` is the support probe (any 200 = the cloud supports posSales). */
 export const PosSaleBatchSchema = z.strictObject({
@@ -268,6 +294,16 @@ function shiftReportViolation(event: PosSaleEvent & { kind: 'shift_report' }) {
     BigInt(cash?.refunds_minor ?? '0') !== BigInt(r.cash_refunds_minor)
   )
     return 'cash';
+  // «Итоговое изъятие» (edge schema033): both keys or neither; withdrawal <= counted and the
+  // closing balance is what stays. A Z without them (every point before 033) is accepted as is.
+  if (
+    (r.final_withdrawal_minor === undefined) !== (r.closing_balance_minor === undefined) ||
+    (r.final_withdrawal_minor !== undefined &&
+      (BigInt(r.final_withdrawal_minor) > BigInt(r.counted_cash_minor) ||
+        BigInt(r.counted_cash_minor) - BigInt(r.final_withdrawal_minor) !==
+          BigInt(r.closing_balance_minor!)))
+  )
+    return 'cash';
   const terminalNet = BigInt(terminal?.sales_minor ?? '0') - BigInt(terminal?.refunds_minor ?? '0');
   if (
     (r.terminal_reported_minor === null) !== (r.terminal_discrepancy_minor === null) ||
@@ -311,6 +347,14 @@ export function posSaleEventViolation(event: PosSaleEvent): string | null {
     }
     case 'shift_report':
       return shiftReportViolation(event);
+    case 'attendance':
+      return event.payload.branch_id.toLowerCase() === event.branch_id.toLowerCase()
+        ? null
+        : 'attendance_branch';
+    case 'audit':
+      return event.payload.branch_id.toLowerCase() === event.branch_id.toLowerCase()
+        ? null
+        : 'audit_branch';
   }
 }
 

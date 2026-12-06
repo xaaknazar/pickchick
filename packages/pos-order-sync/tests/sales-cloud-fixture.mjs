@@ -31,8 +31,10 @@ const sum = (values) => values.reduce((total, value) => total + BigInt(value), 0
  * packages/local-orders/src/shift-reports.ts): all eight methods and all three channels in
  * contract order, from the sales of that shift and the refunds made in it, on top of the opening
  * cash, movements, counted cash and terminal total of `template` (with `change` applied first).
+ * An edge before 034 has no Wolt: aggregator_wolt and the channel wolt are listed only with
+ * `wolt` (the Z of an edge 034, «Wolt на кассе»).
  */
-export function zReportFor(events, template, change = {}) {
+export function zReportFor(events, template, change = {}, { wolt = false } = {}) {
   const r = { ...copy(template), ...change };
   const of = (kinds) =>
     events
@@ -43,16 +45,18 @@ export function zReportFor(events, template, change = {}) {
   const voided = new Set(
     events.filter((event) => event.kind === 'void').map((event) => event.payload.order_id),
   );
-  r.methods = PosPaymentMethodSchema.options.map((method) => {
-    const paid = sales.flatMap((sale) => sale.tenders).filter((t) => t.method === method);
-    const back = refunds.flatMap((refund) => refund.tenders).filter((t) => t.method === method);
-    return {
-      method,
-      sales_minor: sum(paid.map((t) => t.amount_minor)),
-      refunds_minor: sum(back.map((t) => t.amount_minor)),
-      count: paid.length,
-    };
-  });
+  r.methods = PosPaymentMethodSchema.options
+    .filter((method) => wolt || method !== 'aggregator_wolt')
+    .map((method) => {
+      const paid = sales.flatMap((sale) => sale.tenders).filter((t) => t.method === method);
+      const back = refunds.flatMap((refund) => refund.tenders).filter((t) => t.method === method);
+      return {
+        method,
+        sales_minor: sum(paid.map((t) => t.amount_minor)),
+        refunds_minor: sum(back.map((t) => t.amount_minor)),
+        count: paid.length,
+      };
+    });
   const row = (method) => r.methods.find((item) => item.method === method);
   r.cash_sales_minor = row('cash').sales_minor;
   r.cash_refunds_minor = row('cash').refunds_minor;
@@ -64,14 +68,16 @@ export function zReportFor(events, template, change = {}) {
     `-${r.cash_refunds_minor}`,
   ]);
   r.discrepancy_minor = sum([r.counted_cash_minor, `-${r.expected_cash_minor}`]);
-  r.channels = SalesChannelSchema.options.map((channel) => {
-    const inChannel = sales.filter((sale) => sale.sales_channel === channel);
-    return {
-      sales_channel: channel,
-      total_minor: sum(inChannel.map((sale) => sale.total_minor)),
-      count: inChannel.length,
-    };
-  });
+  r.channels = SalesChannelSchema.options
+    .filter((channel) => wolt || channel !== 'wolt')
+    .map((channel) => {
+      const inChannel = sales.filter((sale) => sale.sales_channel === channel);
+      return {
+        sales_channel: channel,
+        total_minor: sum(inChannel.map((sale) => sale.total_minor)),
+        count: inChannel.length,
+      };
+    });
   if (r.terminal_reported_minor !== null)
     r.terminal_discrepancy_minor = sum([
       r.terminal_reported_minor,

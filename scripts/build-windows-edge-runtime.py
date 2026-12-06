@@ -106,6 +106,39 @@ ADMIN_FILES = (
     # Its guarded edge 030 -> 031 step for a running point (update-runtime-head-031.ps1 follows);
     # it reads the reviewed ledger next to it and imports the two grant modules above.
     'infra/windows/register-settings-upgrade-db.mjs',
+    # POS discounts (edge 032, owner 04.12.2026): the guarded edge 031 -> 032 step for a running point
+    # (update-runtime-head-032.ps1 follows); it reads the reviewed ledger next to it and imports
+    # menu-sync-worker-grants.mjs only.
+    'infra/windows/pos-discounts-upgrade-db.mjs',
+    # «Итоговое изъятие» (edge 033, owner 04.12.2026): the runtime grant of the new column
+    # (imported by edge-runtime-grants.mjs and the upgrade step; no imports) and the guarded edge
+    # 032 -> 033 step for a running point (update-runtime-head-033.ps1 follows); the step reads the
+    # reviewed ledger next to it and imports menu-sync-worker-grants.mjs and the grant module.
+    'infra/windows/cash-shift-withdrawal-grants.mjs',
+    'infra/windows/cash-shift-withdrawal-upgrade-db.mjs',
+    # Wolt (edge 034, owner 05.12.2026): the guarded edge 033 -> 034 step for a running point
+    # (update-runtime-head-034.ps1 follows); it reads the reviewed ledger next to it and imports
+    # menu-sync-worker-grants.mjs only. 034 needs no new grant.
+    'infra/windows/wolt-upgrade-db.mjs',
+    # Staff roster from the back office (edge 035, owner 05.12.2026): the guarded edge 034 -> 035
+    # step for a running point (update-runtime-head-035.ps1 follows); it reads the reviewed ledger
+    # next to it and imports menu-sync-worker-grants.mjs and the grant module.
+    'infra/windows/staff-roster-grants.mjs',
+    'infra/windows/staff-roster-upgrade-db.mjs',
+    # Attendance from the cash desk (edge 036, owner 05.12.2026): the guarded edge 035 -> 036 step
+    # for a running point (update-runtime-head-036.ps1 follows); it reads the reviewed ledger next
+    # to it and imports the grant module (edge-runtime-grants.mjs composes it after 036).
+    'infra/windows/personal-shifts-grants.mjs',
+    'infra/windows/personal-shifts-upgrade-db.mjs',
+    # Event journal (edge 037, owner 05.12.2026): the guarded edge 036 -> 037 step for a running
+    # point (update-runtime-head-037.ps1 follows); it reads the reviewed ledger next to it and
+    # imports the module that lists the runtime rights the 037 trigger uses (037 grants nothing).
+    'infra/windows/event-journal-grants.mjs',
+    'infra/windows/event-journal-upgrade-db.mjs',
+    # «Настройки точки» (edge 038, owner 05.12.2026): the guarded edge 037 -> 038 step for a running
+    # point (update-runtime-head-038.ps1 follows); it reads the reviewed ledger next to it (038
+    # grants nothing and creates nothing).
+    'infra/windows/receipt-texts-upgrade-db.mjs',
     # Point core on a clean computer (owner 02.12.2026): install-point-server.ps1 builds the edge
     # database at head with this helper; it composes the grant modules above and the additive
     # grant tools, and creates the backup login through the backup setup module.

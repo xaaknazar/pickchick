@@ -44,7 +44,21 @@ const REFUND_NOTES = {
   kaspi_manual: 'Верните деньги гостю переводом Kaspi, затем подтвердите.',
 };
 const NO_REVENUE = ['staff_meal', 'marketing'];
-const STEPS = ['Сводка', 'Наличные', 'Терминал Kaspi', 'Чеки Webkassa', 'Причина', 'PIN'];
+/**
+ * Steps of the close. «Итоговое изъятие» (edge 033, docs/operations/backoffice-cash-shifts.md
+ * step 3) is shown only when pos/config offers it; without it the numbers in the titles are the
+ * ones of the close before 033.
+ */
+const STEPS = [
+  'Сводка',
+  'Наличные',
+  'Итоговое изъятие',
+  'Терминал Kaspi',
+  'Чеки Webkassa',
+  'Причина',
+  'PIN',
+];
+const LAST_STEP = STEPS.length;
 const blank = () => ({ card: null, report: null, close: null });
 /**
  * Under the day cards of the order tab: the order list carries neither the payment method nor
@@ -117,6 +131,15 @@ export const reportRevenue = (report) =>
     .filter((m) => !NO_REVENUE.includes(m.method))
     .reduce((sum, m) => sum + BigInt(m.sales_minor) - BigInt(m.refunds_minor), 0n)
     .toString();
+/**
+ * «Сумма в кассе на начало» of the next shift (edge 033): the last closing balance of this desk
+ * from pos/config, in tenge as the opening screen counts it; null when the edge has no such key
+ * or the desk never closed a shift (the screen then keeps its amount).
+ */
+export function openingCashTenge(config) {
+  const last = config?.last_closing_balance_minor;
+  return typeof last === 'string' ? Number(BigInt(last)) / 100 : null;
+}
 /** Money rows of an X or Z report, in the order of the paper report. */
 export function reportRows(report) {
   return [
@@ -127,6 +150,13 @@ export function reportRows(report) {
     ['Наличные возвраты', report.cash_refunds_minor],
     ['Ожидается в ящике', report.expected_cash_minor],
     ...(report.counted_cash_minor === null ? [] : [['Пересчитано', report.counted_cash_minor]]),
+    // Edge 033: what the cashier took at the close and what stays for the next shift.
+    ...(report.final_withdrawal_minor === undefined
+      ? []
+      : [
+          ['Итоговое изъятие', report.final_withdrawal_minor],
+          ['Остаток на конец смены', report.closing_balance_minor],
+        ]),
     ...(report.terminal_reported_minor === null
       ? []
       : [['Итог терминала Kaspi', report.terminal_reported_minor]]),
@@ -202,9 +232,11 @@ export function fiscalTicket(
 /**
  * What the branded fiscal receipt adds to the Webkassa form (owner 26.11): the order number,
  * pickup, what the guest chose under each line, the comment, cash received and change, and the
- * shift cashier's first name instead of the Webkassa cabinet owner.
+ * shift cashier's first name instead of the Webkassa cabinet owner. With «Настройки точки» (edge
+ * 038) also the address and the receipt texts of the point (`texts`, pos/config register_settings
+ * receipt); without them the printer keeps its built-in lines.
  */
-export function receiptOf(order, sale, actor) {
+export function receiptOf(order, sale, actor, texts = undefined) {
   const comment = order?.snapshot?.details?.kitchen_comment?.trim();
   const cashier = actor?.name?.trim().split(/\s+/)[0];
   return {
@@ -220,6 +252,7 @@ export function receiptOf(order, sale, actor) {
     ...(cashier ? { cashier: cashier.slice(0, 40) } : {}),
     ...(sale.cash_tendered_minor ? { cash_tendered_minor: sale.cash_tendered_minor } : {}),
     ...(sale.change_minor ? { change_minor: sale.change_minor } : {}),
+    ...(texts ? { texts } : {}),
   };
 }
 /** The non-fiscal order ticket of a paid order (section 5.8): number, pickup, lines, payment. */
@@ -243,7 +276,19 @@ export function orderTicket(
         .slice(0, 30)
         .map((m) => m.name.ru + (m.quantity > 1 ? ` × ${m.quantity}` : '')),
     })),
-    totals: [{ label: 'Итого', amount_minor: sale.total_minor }],
+    // «Скидки на кассе» (edge 032): the subtotal, «Скидка: <название в чеке> −X» per discount,
+    // then the total. An order without discounts prints exactly as before.
+    totals: order.snapshot.discounts?.length
+      ? [
+          { label: 'Подытог', amount_minor: order.snapshot.subtotal_minor },
+          ...order.snapshot.discounts.map((d) => ({
+            label: ('Скидка: ' + (d.receipt_name ?? d.name)).slice(0, 60),
+            amount_minor: d.amount_minor,
+            minus: true,
+          })),
+          { label: 'Итого', amount_minor: sale.total_minor },
+        ]
+      : [{ label: 'Итого', amount_minor: sale.total_minor }],
     tenders: sale.tenders.map((t) => ({
       method: t.method,
       label: nameOf(t.method),
@@ -953,7 +998,12 @@ export class OpsView {
       return true;
     }
     const receipt = context
-      ? receiptOf(context.order, context.sale, this.model.state.actor)
+      ? receiptOf(
+          context.order,
+          context.sale,
+          this.model.state.actor,
+          this.model.state.posConfig?.register_settings?.receipt,
+        )
       : undefined;
     await this.print(fiscalTicket(status.print, this.terminalLabel, undefined, receipt));
     return true;
@@ -1053,6 +1103,11 @@ export class OpsView {
       (report && terminalNetMinor(report) !== 0n),
     );
   }
+  /** «Итоговое изъятие» is asked only when the edge offers it (pos/config, edge 033). */
+  withdrawalAsked() {
+    const config = this.model.state.posConfig;
+    return Boolean(config && config.last_closing_balance_minor !== undefined);
+  }
   async startClose() {
     const m = this.model;
     if (m.state.actor?.role !== 'shift_manager') {
@@ -1067,18 +1122,32 @@ export class OpsView {
     await m.xReport();
     if (m.state.error) return;
     await m.refreshFiscal('shift');
-    this.setState({ close: { step: 1, shiftId, counted: '', terminal: '', reason: '' } });
+    this.setState({
+      close: {
+        step: 1,
+        shiftId,
+        counted: '',
+        terminal: '',
+        reason: '',
+        // Until the cashier types another amount the withdrawal is all the counted cash.
+        withdrawal: '',
+        withdrawalEdited: false,
+      },
+    });
   }
   closeNumbers() {
     const report = this.model.state.shiftReport,
       c = this.state.close;
     const expected = BigInt(report.expected_cash_minor),
       counted = tiyn(c.counted),
-      terminalNet = terminalNetMinor(report);
+      terminalNet = terminalNetMinor(report),
+      withdrawal = c.withdrawalEdited ? tiyn(c.withdrawal) : counted;
     return {
       expected,
       counted,
       cashDiff: counted - expected,
+      withdrawal,
+      remainder: counted - withdrawal,
       terminalNet,
       terminal: tiyn(c.terminal),
       terminalDiff: tiyn(c.terminal) - terminalNet,
@@ -1090,21 +1159,33 @@ export class OpsView {
     return n.cashDiff !== 0n || (this.terminalAsked() && n.terminalDiff !== 0n);
   }
   closeStepAllowed(step) {
-    return step !== 3 || this.terminalAsked();
+    if (step === 3) return this.withdrawalAsked();
+    return step !== 4 || this.terminalAsked();
+  }
+  /** The number a step shows: without the withdrawal step the later ones keep their old numbers. */
+  closeStepNumber(step) {
+    return step > 3 && !this.withdrawalAsked() ? step - 1 : step;
   }
   closeMove(delta) {
     const c = this.state.close;
     let step = c.step + delta;
-    while (step > 1 && step < 6 && !this.closeStepAllowed(step)) step += delta;
-    this.setState({ close: { ...c, step: Math.min(6, Math.max(1, step)) } });
+    while (step > 1 && step < LAST_STEP && !this.closeStepAllowed(step)) step += delta;
+    const next = Math.min(LAST_STEP, Math.max(1, step));
+    // The keypad of the withdrawal starts at the counted cash until the cashier changes it.
+    const shown = next === 3 && !c.withdrawalEdited ? { withdrawal: c.counted } : {};
+    this.setState({ close: { ...c, ...shown, step: next } });
   }
   closeNext() {
     const c = this.state.close;
-    if (c.step === 5 && this.needsReason() && c.reason.trim().length < 3) {
+    if (c.step === 3 && this.closeNumbers().remainder < 0n) {
+      this.say('Изъятие больше, чем пересчитано в ящике');
+      return;
+    }
+    if (c.step === 6 && this.needsReason() && c.reason.trim().length < 3) {
       this.say(this.text(new Error('REASON_REQUIRED')));
       return;
     }
-    if (c.step < 6) {
+    if (c.step < LAST_STEP) {
       this.closeMove(1);
       return;
     }
@@ -1128,6 +1209,7 @@ export class OpsView {
     // Taken before the manager's login, which starts a fresh session state.
     const numbers = this.closeNumbers(),
       terminal = this.terminalAsked(),
+      withdrawal = this.withdrawalAsked(),
       reason = this.needsReason() ? c.reason.trim() : c.reason.trim() || 'Закрытие смены';
     const credential = await this.pinCredential(pin);
     if (credential.role !== 'shift_manager') {
@@ -1147,6 +1229,7 @@ export class OpsView {
     await m.closeSaleShift(c.shiftId, {
       counted_cash_minor: numbers.counted.toString(),
       ...(terminal ? { terminal_reported_minor: numbers.terminal.toString() } : {}),
+      ...(withdrawal ? { final_withdrawal_minor: numbers.withdrawal.toString() } : {}),
       reason,
     });
     if (m.state.error || m.state.pending) return true;
@@ -1167,21 +1250,28 @@ export class OpsView {
       bg: diff === 0n ? 'rgba(18,161,80,.1)' : 'rgba(196,48,43,.08)',
       fg: diff === 0n ? '#0B7A3B' : 'var(--red)',
     });
+    // Typing on the withdrawal replaces the pre-filled counted cash, then edits as usual.
+    const edited = (field) => (field === 'withdrawal' ? { withdrawalEdited: true } : {});
     const digitsKeys = (field) =>
       this.sale.keys(
         (d) => {
-          const v = this.state.close[field];
+          const fresh = field === 'withdrawal' && !this.state.close.withdrawalEdited;
+          const v = fresh ? '' : this.state.close[field];
           if (v.length < 9 && !(v === '' && d === '0'))
-            this.setState({ close: { ...this.state.close, [field]: v + d } });
+            this.setState({ close: { ...this.state.close, ...edited(field), [field]: v + d } });
         },
         (all) =>
           this.setState({
             close: {
               ...this.state.close,
+              ...edited(field),
               [field]: all ? '' : this.state.close[field].slice(0, -1),
             },
           }),
       );
+    const title = (step, text) => `${this.closeStepNumber(step)} · ${text}`;
+    const rest =
+      n.remainder < 0n ? '-' + money((-n.remainder).toString()) : money(n.remainder.toString());
     const step = {
       1: {
         title: '1 · Сводка смены',
@@ -1206,7 +1296,17 @@ export class OpsView {
         ...diffTone(n.cashDiff),
       },
       3: {
-        title: '3 · Итог терминала Kaspi за смену',
+        title: title(3, 'Итоговое изъятие'),
+        rows: [{ label: 'Пересчитано в ящике', value: money(n.counted.toString()) }],
+        keypad: digitsKeys('withdrawal'),
+        amountTitle: 'Забираете из кассы',
+        amount: money(n.withdrawal.toString()),
+        diff: n.remainder < 0n ? 'Изъятие больше, чем в ящике' : 'Остаток в кассе ' + rest,
+        bg: n.remainder < 0n ? 'rgba(196,48,43,.08)' : 'var(--n100)',
+        fg: n.remainder < 0n ? 'var(--red)' : 'var(--n900)',
+      },
+      4: {
+        title: title(4, 'Итог терминала Kaspi за смену'),
         rows: [{ label: 'По кассе PickChick', value: money(n.terminalNet.toString()) }],
         keypad: digitsKeys('terminal'),
         amountTitle: 'Итог на терминале Kaspi',
@@ -1217,8 +1317,8 @@ export class OpsView {
             : 'Расхождение терминала ' + signed(n.terminalDiff),
         ...diffTone(n.terminalDiff),
       },
-      4: {
-        title: '4 · Чеки Webkassa',
+      5: {
+        title: title(5, 'Чеки Webkassa'),
         rows: receipts.slice(0, 6).map((r) => ({
           label: `№${r.display_number} · ${r.kind === 'refund' ? 'возврат' : 'продажа'}`,
           value: money(r.amount_minor),
@@ -1233,8 +1333,8 @@ export class OpsView {
           this.setTab('fiscal');
         }),
       },
-      5: {
-        title: '5 · Причина',
+      6: {
+        title: title(6, 'Причина'),
         rows: [],
         note: this.needsReason()
           ? 'Есть расхождение - укажите причину. Она останется в отчёте смены.'
@@ -1248,10 +1348,17 @@ export class OpsView {
           ),
         ),
       },
-      6: {
-        title: '6 · PIN начальника смены',
+      7: {
+        title: title(7, 'PIN начальника смены'),
         rows: [
           { label: 'В ящике', value: money(n.counted.toString()) },
+          ...(this.withdrawalAsked()
+            ? [
+                { label: 'Итоговое изъятие', value: money(n.withdrawal.toString()) },
+                // Every step is built here; a too large withdrawal never passes step 3.
+                { label: 'Остаток в кассе', value: rest },
+              ]
+            : []),
           ...(this.terminalAsked()
             ? [{ label: 'Терминал Kaspi', value: money(n.terminal.toString()) }]
             : []),
@@ -1287,7 +1394,7 @@ export class OpsView {
       opsCloseBack: g(() => (c.step === 1 ? this.setState({ close: null }) : this.closeMove(-1))),
       opsCloseBackLabel: c.step === 1 ? 'Отмена' : 'Назад',
       opsCloseNext: g(() => this.closeNext()),
-      opsCloseCta: c.step < 6 ? 'Дальше' : 'Закрыть смену · PIN начальника смены',
+      opsCloseCta: c.step < LAST_STEP ? 'Дальше' : 'Закрыть смену · PIN начальника смены',
     };
   }
 

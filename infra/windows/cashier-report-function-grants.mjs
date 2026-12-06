@@ -28,9 +28,9 @@ import { fileURLToPath } from 'node:url';
  *   append_cashier_order_report (it writes kitchen reservations that may belong to POS orders).
  *
  * The functions stay invoker: each still runs with the caller's own table rights. One transaction
- * under an advisory lock; the ledger must equal a reviewed prefix of length 016..031: rows 001..028
- * of native-edge-backup-ledger.json next to this tool, then the reviewed Kaspi 029, pairing 030 and
- * register settings 031 rows pinned here (the cutover ledger ends at 028; the test cashier runs 029,
+ * under an advisory lock; the ledger must equal a reviewed prefix of length 016..038: rows 001..028
+ * of native-edge-backup-ledger.json next to this tool, then the reviewed Kaspi 029, pairing 030,
+ * register settings 031, POS discounts 032, final withdrawal 033, Wolt 034, staff roster 035, personal shifts 036, event journal 037 and receipt texts 038 rows pinned here (the cutover ledger ends at 028; the test cashier runs 029,
  * then 030); one branch (EDGE_BRANCH_ID when set); restricted existing roles;
  * the full privilege map of every role must differ by exactly the added (or removed) EXECUTE
  * entries. A replay changes nothing. `revoke` removes only these entries (rollback). Output: role
@@ -58,10 +58,10 @@ export const OWNER_FUNCTIONS = Object.freeze([
   'edge_restore_fence(boolean)',
   'fulfillment_display_allocate(uuid)',
 ]);
-/** Ledger lengths: 016 adds the report functions, 026 the sales helpers; 031 is the reviewed end. */
+/** Ledger lengths: 016 adds the report functions, 026 the sales helpers; 038 is the reviewed end. */
 export const FIRST_SCHEMA = 16;
 export const SALES_SCHEMA = 26;
-export const LAST_SCHEMA = 31;
+export const LAST_SCHEMA = 38;
 /** The shipped cutover ledger ends at 028: a pinned file holds at least that many rows. */
 export const PINNED_MIN = 28;
 /**
@@ -97,7 +97,91 @@ export const REGISTER_SETTINGS_SCHEMA_ROW = Object.freeze({
   version: '031_edge_register_settings.sql',
   checksum: '966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6',
 });
-const REVIEWED_RANGE = 'Reviewed schema016 to schema031 required';
+/**
+ * 032 (POS discounts, «Скидки на кассе», owner 04.12.2026), reviewed by its exact bytes: only the
+ * schema_version CHECK of register_settings_snapshots widens to 1 or 2, and
+ * append_cashier_order_report(uuid) is replaced in place (CREATE OR REPLACE: same signature,
+ * invoker, owner and ACL, so the EXECUTE entries of this tool stay) to copy a line's discount_minor.
+ * No new function, trigger, relation or grant, so 032 needs exactly the 028 plan. Any other 032 is
+ * refused until it is reviewed here.
+ */
+export const POS_DISCOUNTS_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '032_edge_pos_discounts.sql',
+  checksum: '5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830',
+});
+/**
+ * 033 («Итоговое изъятие», owner 04.12.2026), reviewed by its exact bytes: one nullable column of
+ * local_cash_shifts with its CHECK. No function, trigger or relation (its one column grant comes
+ * from the upgrade step), so 033 needs exactly the 028 plan. Any other 033 is refused until it is
+ * reviewed here.
+ */
+export const CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '033_edge_cash_shift_final_withdrawal.sql',
+  checksum: '23ba0b51980ba9fbada91b2e9cf33c225ae0f322cfc32525c35f98946c7a005c',
+});
+/**
+ * 034 (Wolt, owner 05.12.2026), reviewed by its exact bytes: wider CHECKs, one disabled method row
+ * per branch, and pos_payment_method_seed(uuid) and pos_sale_assert_complete(uuid,uuid) replaced
+ * in place (CREATE OR REPLACE: same signature, invoker, owner and ACL, so the EXECUTE entries of
+ * this tool stay). No new function, trigger, relation or grant, so 034 needs exactly the 028 plan.
+ * Any other 034 is refused until it is reviewed here.
+ */
+export const WOLT_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '034_edge_wolt_channel.sql',
+  checksum: '76c88c2aeba155e67d8538dcea9ae3cbb101e8722655be442d43f07d9ce2c01d',
+});
+/**
+ * 035 (staff roster from the back office, owner 05.12.2026), reviewed by its exact bytes: five
+ * tables, two trigger functions that call built-ins only (trigger functions are not checked for
+ * EXECUTE when they fire) and one new owner-rights function staff_roster_apply(jsonb,text,text)
+ * with no PUBLIC EXECUTE; its one EXECUTE entry goes to the menu sync worker from the upgrade step
+ * (staff-roster-grants.mjs), never from this tool. No new or replaced invoker helper, so 035 needs
+ * exactly the 028 plan. Any other 035 is refused until it is reviewed here.
+ */
+export const STAFF_ROSTER_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '035_edge_staff_roster.sql',
+  checksum: 'da4bfb4db9ff5df2ecbca9019ca5c84aa416b5a2ea6d3fc499c8c451f3ce27fa',
+});
+/**
+ * 036 (attendance from the cash desk, owner 05.12.2026), reviewed by its exact bytes: two tables,
+ * two invoker trigger guards that call built-ins only (trigger functions are not checked for
+ * EXECUTE when they fire) and a wider pos_sale_outbox kind CHECK. No owner-rights function and no
+ * new or replaced invoker helper, so 036 needs exactly the 028 plan; the runtime's table rights come
+ * from personal-shifts-grants.mjs. Any other 036 is refused until it is reviewed here.
+ */
+export const PERSONAL_SHIFTS_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '036_edge_personal_shifts.sql',
+  checksum: 'a7e18d93be0bbce5ed99c62a096a0b641dce49b1c021f0ae03c2d86d808b06fb',
+});
+/**
+ * 037 (event journal, owner 05.12.2026), reviewed by its exact bytes: one invoker trigger function
+ * on local_audit (enqueue_local_audit_event) that reads detail rows and writes pos_sale_outbox with
+ * the caller's own rights (trigger functions are not checked for EXECUTE when they fire), its
+ * trigger and a wider pos_sale_outbox kind CHECK. No owner-rights function and no new or replaced
+ * invoker helper, so 037 needs exactly the 028 plan. Any other 037 is refused until it is reviewed
+ * here.
+ */
+export const EVENT_JOURNAL_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '037_edge_event_journal.sql',
+  checksum: '40ad0cfd0c9a6a0fb4760fe08e0c80515277d9b47a971a1cfcec490e618c0965',
+});
+/**
+ * 038 («Настройки точки», owner 05.12.2026), reviewed by its exact bytes: one wider CHECK of
+ * register_settings_snapshots (settings schema 4). No function at all, so 038 needs exactly the
+ * 028 plan. Any other 038 is refused until it is reviewed here.
+ */
+export const RECEIPT_TEXTS_SCHEMA_ROW = Object.freeze({
+  scope: 'edge',
+  version: '038_edge_receipt_texts.sql',
+  checksum: 'a9f05e72413e20ae3c5eff696f9664b8af3509fc17637101fdcef62049886cbe',
+});
+const REVIEWED_RANGE = 'Reviewed schema016 to schema038 required';
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 const identifier = (name) => {
   if (!NAME.test(name ?? '')) throw Error('Invalid identifier');
@@ -172,14 +256,22 @@ export async function cashierReportFunctionGrants(
     const ledger = (
       await client.query('SELECT scope,version,checksum FROM schema_migrations ORDER BY version')
     ).rows;
-    // Reviewed rows: 001..028 from the pinned file, then the reviewed Kaspi 029, pairing 030 and
-    // register settings 031 rows of this tool (rows the pinned file may carry in their place are
-    // not trusted).
+    // Reviewed rows: 001..028 from the pinned file, then the reviewed Kaspi 029, pairing 030,
+    // register settings 031, POS discounts 032, final withdrawal 033, Wolt 034, staff roster 035,
+    // personal shifts 036, event journal 037 and receipt texts 038 rows of this tool (rows the
+    // pinned file may carry in their place are not trusted).
     const reviewedRows = [
       ...pinned.slice(0, PINNED_MIN),
       KASPI_SCHEMA_ROW,
       POS_PAIRING_SCHEMA_ROW,
       REGISTER_SETTINGS_SCHEMA_ROW,
+      POS_DISCOUNTS_SCHEMA_ROW,
+      CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW,
+      WOLT_SCHEMA_ROW,
+      STAFF_ROSTER_SCHEMA_ROW,
+      PERSONAL_SHIFTS_SCHEMA_ROW,
+      EVENT_JOURNAL_SCHEMA_ROW,
+      RECEIPT_TEXTS_SCHEMA_ROW,
     ];
     const row = ({ scope, version, checksum }) => JSON.stringify({ scope, version, checksum });
     const reviewed =

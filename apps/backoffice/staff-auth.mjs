@@ -1,10 +1,24 @@
-import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHmac } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+  randomUUID,
+  scrypt,
+  timingSafeEqual,
+} from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 const derive = promisify(scrypt);
 const params = { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
+/**
+ * The password verifier of this file: scrypt of the password with the hex salt as a string, 32
+ * bytes. `accounts.mjs to-db` moves a verifier into the cloud database only while the API checks
+ * exactly the same (backoffice-core CABINET_SCRYPT).
+ */
+export const STAFF_SCRYPT = Object.freeze({ N: params.N, r: params.r, p: params.p, keylen: 32 });
 const cookieName = '__Host-pickchick_staff';
 // Marks a browser that signed in before; see knownDevice() in createStaffAccess.
 const deviceCookieName = '__Host-pickchick_staff_device';
@@ -25,6 +39,8 @@ export const STAFF_SESSION = {
 };
 const SESSION_COOKIE =
   /^v2\.([a-f0-9]{32})\.([0-9]{1,15})\.([0-9]{1,15})\.([01])\.([a-f0-9]{64})\.([a-z][a-z0-9._-]{1,31})$/;
+/** A session of a cabinet account (cloud 100): AES-256-GCM of {u,t,s,i,e,r}, see sessionDirectory. */
+const DIRECTORY_COOKIE = /^v3\.([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{40,600})\.([A-Za-z0-9_-]{22})$/;
 // Clock skew tolerated between issuing and checking a cookie (same process clock in practice).
 const SKEW_MS = 60 * 1000;
 /** Lower-case login names; 'ceo' stays valid so the original account migrates unchanged. */
@@ -36,7 +52,10 @@ const invalid = () => new Error('Invalid private staff configuration');
 export async function passwordHash(password, salt = randomBytes(16).toString('hex')) {
   if (typeof password !== 'string' || password.length < 16 || password.length > 256)
     throw new Error('Password must contain 16-256 characters');
-  return { salt, hash: (await derive(password, salt, 32, params)).toString('hex') };
+  return {
+    salt,
+    hash: (await derive(password, salt, STAFF_SCRYPT.keylen, params)).toString('hex'),
+  };
 }
 function account(entry) {
   if (
@@ -236,12 +255,55 @@ function verificationSlots(active = 2, waiting = 8) {
   };
 }
 /**
+ * «Администрирование», «Пользователи и роли» (cloud 100; docs/operations/backoffice-admin.md):
+ * logins kept in the cloud database next to the private file. With BACKOFFICE_USERS_ENABLED and
+ * BACKOFFICE_USERS_SERVICE_KEY (64 hex, the same secret as in the API) the cabinet server signs a
+ * login that is not in the file in through the internal API route POST
+ * /internal/v1/backoffice/sessions; the API answers with a session bearer (12 hours, or 30 days
+ * with «Не выходить») that this server keeps only inside an AES-256-GCM session cookie, under a key
+ * derived from the service key. The browser never sees the bearer. Null without the flag or key.
+ */
+export function sessionDirectory(
+  env = process.env,
+  { apiHost = '127.0.0.1', apiPort = 3100, timeoutMs = 15000 } = {},
+) {
+  const flag = env.BACKOFFICE_USERS_ENABLED ?? 'false';
+  if (!['true', 'false'].includes(flag)) throw new Error('Invalid BACKOFFICE_USERS_ENABLED');
+  if (flag !== 'true') return null;
+  const key = env.BACKOFFICE_USERS_SERVICE_KEY ?? '';
+  if (!/^[a-f0-9]{64}$/.test(key))
+    throw new Error('BACKOFFICE_USERS_ENABLED requires BACKOFFICE_USERS_SERVICE_KEY');
+  return {
+    cookieKey: createHmac('sha256', Buffer.from(key, 'hex'))
+      .update('pickchick-cabinet-cookie-v1')
+      .digest(),
+    /** One call of the internal route: {status, body} or a thrown network error. */
+    async call(body) {
+      const response = await fetch(`http://${apiHost}:${apiPort}/internal/v1/backoffice/sessions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const text = await response.text();
+      let parsed;
+      try {
+        parsed = text.length <= 4096 ? JSON.parse(text) : null;
+      } catch {
+        parsed = null;
+      }
+      return { status: response.status, body: parsed };
+    },
+  };
+}
+/**
  * One deployed instance; no financial state lives here. Sessions are signed cookies, so a
  * restart or release keeps people signed in. Each cookie is signed with a key derived from that
  * person's own API token and password hash: rotating either (rotate.py, a new password, a
  * removed account) ends all of that person's sessions at once. «Выйти» ends one session.
  */
-export function createStaffAccess(raw, { now = Date.now } = {}) {
+export function createStaffAccess(raw, { now = Date.now, directory = null } = {}) {
   const config = parseStaffConfig(raw);
   const accounts = new Map(config.accounts.map((a) => [a.username, a]));
   // An unknown login still runs one scrypt, so timing does not reveal which usernames exist.
@@ -276,8 +338,73 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
       : '';
     return `${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict${maxAge}`;
   };
+  // Cloud 100: a session of a cabinet account carries its bearer, encrypted (sessionDirectory).
+  const b64 = (buffer) => buffer.toString('base64url');
+  const directoryCookie = (username, token, sid, issued, remember) => {
+    const seen = now();
+    const limits = remember ? STAFF_SESSION.remembered : STAFF_SESSION.browser;
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', directory.cookieKey, iv);
+    const data = Buffer.concat([
+      cipher.update(
+        JSON.stringify({ u: username, t: token, s: sid, i: issued, e: seen, r: remember ? 1 : 0 }),
+        'utf8',
+      ),
+      cipher.final(),
+    ]);
+    const value = `v3.${b64(iv)}.${b64(data)}.${b64(cipher.getAuthTag())}`;
+    const maxAge = remember
+      ? `; Max-Age=${Math.max(1, Math.floor((issued + limits.absoluteMs - seen) / 1000))}`
+      : '';
+    return `${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict${maxAge}`;
+  };
+  const readDirectorySession = (raw) => {
+    const match = DIRECTORY_COOKIE.exec(raw);
+    if (!match || !directory) return null;
+    let payload;
+    try {
+      const decipher = createDecipheriv(
+        'aes-256-gcm',
+        directory.cookieKey,
+        Buffer.from(match[1], 'base64url'),
+      );
+      decipher.setAuthTag(Buffer.from(match[3], 'base64url'));
+      payload = JSON.parse(
+        Buffer.concat([
+          decipher.update(Buffer.from(match[2], 'base64url')),
+          decipher.final(),
+        ]).toString('utf8'),
+      );
+    } catch {
+      return null;
+    }
+    const { u: username, t: token, s: sid, i: issued, e: seen, r } = payload ?? {};
+    if (
+      !STAFF_USERNAME.test(username ?? '') ||
+      accounts.has(username) ||
+      !/^[a-f0-9]{64}$/.test(token ?? '') ||
+      !/^[a-f0-9]{32}$/.test(sid ?? '') ||
+      !Number.isSafeInteger(issued) ||
+      !Number.isSafeInteger(seen) ||
+      ![0, 1].includes(r)
+    )
+      return null;
+    const remember = r === 1;
+    const limits = remember ? STAFF_SESSION.remembered : STAFF_SESSION.browser;
+    const t = now();
+    if (
+      seen < issued ||
+      seen > t + SKEW_MS ||
+      issued + limits.absoluteMs <= t ||
+      seen + limits.idleMs <= t ||
+      revoked.has(sid)
+    )
+      return null;
+    return { sid, issued, seen, remember, limits, username, token, directory: true };
+  };
   /** The verified session of this request's single session cookie, or null. */
   const readSession = (raw) => {
+    if (raw.startsWith('v3.')) return readDirectorySession(raw);
     const match = SESSION_COOKIE.exec(raw);
     if (!match) return null;
     const [, sid, issuedText, seenText, rememberText, mac, username] = match;
@@ -303,7 +430,12 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
   /** Slides the idle window: re-signs the cookie when the last signature is a few minutes old. */
   const touch = (res, s) => {
     if (now() - s.seen >= STAFF_SESSION.slideMs)
-      res.setHeader('Set-Cookie', sessionCookie(s.username, s.sid, s.issued, s.remember));
+      res.setHeader(
+        'Set-Cookie',
+        s.directory
+          ? directoryCookie(s.username, s.token, s.sid, s.issued, s.remember)
+          : sessionCookie(s.username, s.sid, s.issued, s.remember),
+      );
   };
   // Per client address and per login name; no global window that anonymous traffic can fill.
   const byAddress = backoff({ free: 5, baseMs: 30_000, maxMs: 15 * 60_000, size: 4096 }, now);
@@ -375,11 +507,19 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
     const session = readSession(raw);
     if (path === '/backoffice/auth/session' && req.method === 'GET') {
       if (session) touch(res, session);
-      send(200, { enabled: true, authenticated: !!session });
+      send(200, {
+        enabled: true,
+        authenticated: !!session,
+        // Cloud 100: the page may open an invite link (#invite=…).
+        ...(directory ? { invites: true } : {}),
+      });
       return false;
     }
     if (path === '/backoffice/auth/logout' && req.method === 'POST') {
       if (session) revoke(session);
+      // A cabinet account: the API revokes the bearer too (best effort; it expires anyway).
+      if (session?.directory)
+        await directory.call({ action: 'logout', token: session.token }).catch(() => undefined);
       res.setHeader('Set-Cookie', clearCookie);
       send(200, { ok: true });
       return false;
@@ -431,8 +571,26 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
       try {
         checked = await slots.run(async () => {
           const candidate = accounts.get(login);
+          // Cloud 100: a login that is not in the file is checked by the API (its own decoy).
+          if (!candidate && directory) {
+            const answer = await directory.call({
+              action: 'login',
+              username: login,
+              password: data.password,
+              remember: data.remember !== false,
+            });
+            if (answer.status === 401) return undefined;
+            if (
+              answer.status !== 200 ||
+              answer.body?.ok !== true ||
+              answer.body.username !== login ||
+              !/^[a-f0-9]{64}$/.test(answer.body.token ?? '')
+            )
+              throw new Error('Directory unavailable');
+            return { username: login, token: answer.body.token, directory: true };
+          }
           const target = candidate ?? decoy;
-          const derived = await derive(data.password, target.salt, 32, params);
+          const derived = await derive(data.password, target.salt, STAFF_SCRYPT.keylen, params);
           return timingSafeEqual(derived, Buffer.from(target.hash, 'hex')) ? candidate : undefined;
         });
       } finally {
@@ -440,6 +598,24 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
       }
       if (checked.busy) return limited(5);
       const user = checked.value;
+      if (user?.directory) {
+        byAddress.clear(address);
+        if (trusted) byDevice.clear(trusted);
+        else byLogin.clear(login);
+        if (session) revoke(session);
+        res.setHeader(
+          'Set-Cookie',
+          directoryCookie(
+            user.username,
+            user.token,
+            randomBytes(16).toString('hex'),
+            now(),
+            data.remember !== false,
+          ),
+        );
+        send(200, { ok: true });
+        return false;
+      }
       if (!user) {
         byAddress.fail(address);
         if (trusted) byDevice.fail(trusted);
@@ -464,6 +640,106 @@ export function createStaffAccess(raw, { now = Date.now } = {}) {
         ),
         deviceCookie(user),
       ]);
+      send(200, { ok: true });
+      return false;
+    }
+    // Cloud 100: the one-time invite link (#invite=… of the page): who it is for, then the person
+    // sets the password and is signed in. Only with the directory; failures count per address.
+    if (
+      directory &&
+      req.method === 'POST' &&
+      (path === '/backoffice/auth/invite' || path === '/backoffice/auth/accept')
+    ) {
+      const address = staffClientAddress(req);
+      const wait = byAddress.retryAfter(address);
+      if (wait) {
+        res.setHeader('Retry-After', String(wait));
+        send(429, { code: 'RATE_LIMITED' });
+        return false;
+      }
+      if (req.headers['content-type'] !== 'application/json') {
+        send(400, { code: 'INVALID_REQUEST' });
+        return false;
+      }
+      let data;
+      try {
+        let size = 0;
+        const chunks = [];
+        for await (const c of req) {
+          size += c.length;
+          if (size > 2048) {
+            send(413, { code: 'INVALID_REQUEST' });
+            return false;
+          }
+          chunks.push(c);
+        }
+        data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const accept = path === '/backoffice/auth/accept';
+        if (
+          !/^[a-f0-9]{64}$/.test(data?.invite ?? '') ||
+          (accept &&
+            (typeof data.password !== 'string' ||
+              data.password.length > 256 ||
+              typeof data.remember !== 'boolean'))
+        )
+          throw new Error();
+      } catch {
+        send(400, { code: 'INVALID_REQUEST' });
+        return false;
+      }
+      if (path === '/backoffice/auth/invite') {
+        const answer = await directory.call({ action: 'invite', invite: data.invite });
+        if (answer.status === 404) {
+          byAddress.fail(address);
+          send(404, { code: 'NOT_FOUND' });
+          return false;
+        }
+        if (answer.status !== 200 || !STAFF_USERNAME.test(answer.body?.username ?? ''))
+          throw new Error('Directory unavailable');
+        send(200, { username: answer.body.username, name: String(answer.body.name ?? '') });
+        return false;
+      }
+      if (data.password.length < 16) {
+        send(400, { code: 'INVALID_REQUEST' });
+        return false;
+      }
+      const checked = await slots.run(() =>
+        directory.call({
+          action: 'accept',
+          invite: data.invite,
+          password: data.password,
+          remember: data.remember,
+        }),
+      );
+      data.password = '';
+      if (checked.busy) {
+        res.setHeader('Retry-After', '5');
+        send(429, { code: 'RATE_LIMITED' });
+        return false;
+      }
+      const answer = checked.value;
+      if (answer.status === 404 || answer.status === 400) {
+        byAddress.fail(address);
+        send(answer.status, { code: answer.status === 404 ? 'NOT_FOUND' : 'INVALID_REQUEST' });
+        return false;
+      }
+      if (
+        answer.status !== 200 ||
+        !STAFF_USERNAME.test(answer.body?.username ?? '') ||
+        !/^[a-f0-9]{64}$/.test(answer.body?.token ?? '')
+      )
+        throw new Error('Directory unavailable');
+      if (session) revoke(session);
+      res.setHeader(
+        'Set-Cookie',
+        directoryCookie(
+          answer.body.username,
+          answer.body.token,
+          randomBytes(16).toString('hex'),
+          now(),
+          data.remember,
+        ),
+      );
       send(200, { ok: true });
       return false;
     }

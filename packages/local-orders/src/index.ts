@@ -30,3 +30,6 @@ export * from './terminal-payments.js';
 export * from '@pickchick/webkassa';
 export * from './webkassa-fiscal.js';
 export * from './register-settings.js';
+export * from './discounts.js';
+// «Явки с кассы» (edge schema036): personal shifts and attendance marks.
+export * from './personal-shifts.js';

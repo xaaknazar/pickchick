@@ -338,6 +338,17 @@ export function buildMenu(sheets, { current = null, edge = null, aggregatorPrice
   if (!AGGREGATOR_MODES.includes(aggregatorPrices))
     throw new ImportError('AGGREGATOR_MODE_INVALID', `«${aggregatorPrices}»`);
   const aggregators = aggregatorPrices !== 'off';
+  // Wolt (docs/operations/backoffice-wolt.md): the sheet has no Wolt column; the Wolt price of a
+  // slug set in «Внешнее меню» of the published catalog is kept, never dropped by an import.
+  const keptWolt = new Map(
+    aggregators
+      ? (current?.payload?.products ?? []).flatMap((product) =>
+          product.channel_prices_minor?.wolt === undefined
+            ? []
+            : [[product.id, product.channel_prices_minor.wolt]],
+        )
+      : [],
+  );
   const errors = [];
   const fail = (code, at, detail) => errors.push({ code, ...at, detail });
   const capture = (at, run) => {
@@ -395,6 +406,7 @@ export function buildMenu(sheets, { current = null, edge = null, aggregatorPrice
     const channelPrices = {
       ...(yandex === null ? {} : { yandex_eda: yandex }),
       ...(glovo === null ? {} : { glovo }),
+      ...(keptWolt.has(row.slug) ? { wolt: keptWolt.get(row.slug) } : {}),
     };
     const measure = (field) => {
       if (row[field] === '') return null;
@@ -760,6 +772,14 @@ export function buildMenu(sheets, { current = null, edge = null, aggregatorPrice
           glovo_from_hall: products.filter((product) => product.glovoFromHall).length,
         }
       : {}),
+    // Only when the published catalog has Wolt prices, so every earlier manifest keeps its bytes.
+    ...(keptWolt.size
+      ? {
+          wolt_kept: products.filter(
+            (product) => product.payload.channel_prices_minor?.wolt !== undefined,
+          ).length,
+        }
+      : {}),
     unconfirmed: unconfirmed.length,
     new_slugs: products.filter((product) => !kept.has(product.row.slug)).length,
     price_changes: currentPayload
@@ -824,6 +844,12 @@ function aggregatorReviewLines(model) {
           `- UNCONFIRMED: цена агрегатора = цена зала (полных прайсов нет, контракт 9 в.11): ` +
             `Яндекс Еда ${summary.yandex_from_hall}, Glovo ${summary.glovo_from_hall}. ` +
             'Позицию, которой нет у агрегатора, отметьте «-» в листе и соберите заново.',
+        ]
+      : []),
+    ...(summary.wolt_kept !== undefined
+      ? [
+          `- Цены Wolt в листе нет: у ${summary.wolt_kept} позиций остаётся цена Wolt из ` +
+            'опубликованного каталога («Внешнее меню»).',
         ]
       : []),
     '- Доплаты опций у агрегаторов - как в зале (контракт 9 в.10).',
@@ -1060,7 +1086,7 @@ export function reviewMarkdown(model, meta) {
           ['Позиция на кассе', 'Канал', 'Сейчас', 'Станет'],
           aggregatorChanges.map((c) => [
             c.name,
-            c.channel === 'yandex_eda' ? 'Яндекс Еда' : 'Glovo',
+            c.channel === 'yandex_eda' ? 'Яндекс Еда' : c.channel === 'wolt' ? 'Wolt' : 'Glovo',
             c.edge_minor === null ? 'не продаётся' : money(c.edge_minor),
             c.catalog_minor === null ? 'не продаётся' : money(c.catalog_minor),
           ]),
@@ -1530,11 +1556,15 @@ export async function runPublish({ loaded, branch, parity, api }) {
   return { ...receipt, receipt: await writeReceipt(loaded.dir, 'publish-receipt.json', receipt) };
 }
 
-/** Whether a catalog carries Yandex Eda / Glovo prices (cutover CC-3). */
+/** Whether a catalog carries Yandex Eda / Glovo / Wolt prices (cutover CC-3, Wolt). */
 const hasAggregatorPrices = (payload) =>
   payload.products.some((product) =>
-    ['yandex_eda', 'glovo'].some((key) => product.channel_prices_minor?.[key] !== undefined),
+    ['yandex_eda', 'glovo', 'wolt'].some(
+      (key) => product.channel_prices_minor?.[key] !== undefined,
+    ),
   );
+const hasWoltPrices = (payload) =>
+  payload.products.some((product) => product.channel_prices_minor?.wolt !== undefined);
 const productName = (product) => product.name?.ru ?? product.id;
 
 /** review.md of a restore: what the rollback publishes and what it changes. */
@@ -1548,6 +1578,7 @@ export function restoreMarkdown({
   expected,
 }) {
   const aggregators = hasAggregatorPrices(payload);
+  const wolt = hasWoltPrices(payload);
   const lines = [
     `# Откат меню: каталог версии ${source.version ?? 'без номера'}`,
     '',
@@ -1609,7 +1640,13 @@ export function restoreMarkdown({
     '## Позиции и цены отката',
     '',
     table(
-      ['Позиция', 'slug', 'Цена зала', ...(aggregators ? ['Яндекс Еда', 'Glovo'] : [])],
+      [
+        'Позиция',
+        'slug',
+        'Цена зала',
+        ...(aggregators ? ['Яндекс Еда', 'Glovo'] : []),
+        ...(wolt ? ['Wolt'] : []),
+      ],
       payload.products.map((p) => [
         productName(p),
         p.id,
@@ -1620,6 +1657,7 @@ export function restoreMarkdown({
               money(p.channel_prices_minor?.glovo ?? null),
             ]
           : []),
+        ...(wolt ? [money(p.channel_prices_minor?.wolt ?? null)] : []),
       ]),
     ),
   );

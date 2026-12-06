@@ -34,7 +34,16 @@ export class OrderError extends Error {
       | 'TERMINAL_ATTEMPT_INVALID'
       // Register settings (edge schema031); both are 409.
       | 'REASON_UNKNOWN'
-      | 'CASH_TYPE_UNKNOWN',
+      | 'CASH_TYPE_UNKNOWN'
+      // «Скидки на кассе» (edge schema032, PosDiscountErrorSchema); 409, the amount one 400.
+      | 'DISCOUNT_UNKNOWN'
+      | 'DISCOUNT_NOT_APPLICABLE'
+      | 'DISCOUNT_MIN_ORDER'
+      | 'DISCOUNT_AMOUNT_INVALID'
+      | 'DISCOUNT_NOT_COMBINABLE'
+      | 'DISCOUNT_WHOLE_ORDER'
+      // «Явки с кассы» (edge schema036): no open personal shift of that person to close; 409.
+      | 'PERSONAL_SHIFT_NOT_OPEN',
   ) {
     super(code);
   }
@@ -71,4 +80,11 @@ export const orderErrorStatus = {
   TERMINAL_ATTEMPT_INVALID: 409,
   REASON_UNKNOWN: 409,
   CASH_TYPE_UNKNOWN: 409,
+  DISCOUNT_UNKNOWN: 409,
+  DISCOUNT_NOT_APPLICABLE: 409,
+  DISCOUNT_MIN_ORDER: 409,
+  DISCOUNT_AMOUNT_INVALID: 400,
+  DISCOUNT_NOT_COMBINABLE: 409,
+  DISCOUNT_WHOLE_ORDER: 409,
+  PERSONAL_SHIFT_NOT_OPEN: 409,
 } as const;

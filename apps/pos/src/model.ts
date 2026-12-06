@@ -6,6 +6,8 @@ import type {
   LocalOrder,
   MenuSnapshot,
   PosConfig,
+  PosDiscount,
+  PosDiscountChoice,
   PosPaymentMethod,
   PosSale,
   Quote,
@@ -22,6 +24,8 @@ import type {
   Selection,
   EdgeCloudLink,
   TerminalPayment,
+  PersonalShift,
+  OpenPersonalShift,
 } from './types.js';
 import {
   ApiError,
@@ -78,7 +82,13 @@ export type SalePayment =
   | { method: 'marketing'; reason: string };
 /** Approval actions the cashier asks for (contracts section 2.1, P0 subset). */
 export type ApprovalAction =
-  'staff_meal' | 'marketing' | 'void' | 'refund' | 'fiscal_correct' | 'shift_close_pending_fiscal';
+  | 'staff_meal'
+  | 'marketing'
+  | 'void'
+  | 'refund'
+  | 'fiscal_correct'
+  | 'shift_close_pending_fiscal'
+  | 'discount';
 /**
  * What one approval is for (POST staff/approvals `subject`). Built only by the helpers below, so
  * the key order is fixed and two subjects compare by their JSON.
@@ -86,7 +96,8 @@ export type ApprovalAction =
 export type ApprovalSubject =
   | { quote_id: string; amount_minor: string }
   | { order_id: string; amount_minor: string }
-  | { shift_id: string; amount_minor: string };
+  | { shift_id: string; amount_minor: string }
+  | { discount_ids: string[]; amount_minor: string };
 /** staff_meal, marketing: the quote being sold and its total. */
 export const quoteSubject = (q: Pick<Quote, 'quote_id' | 'total_minor'>): ApprovalSubject => ({
   quote_id: q.quote_id,
@@ -103,6 +114,14 @@ export const refundSubject = (
 ): ApprovalSubject => ({
   order_id: orderId,
   amount_minor: tenders.reduce((sum, t) => sum + BigInt(t.amount_minor), 0n).toString(),
+});
+/**
+ * discount (edge 032): the chosen discounts (ids ascending, lower case) and the order subtotal
+ * before discounts that the manager saw. Spent by the edge when it prices the quote.
+ */
+export const discountSubject = (ids: readonly string[], subtotal: string): ApprovalSubject => ({
+  discount_ids: ids.map((id) => id.toLowerCase()).sort(),
+  amount_minor: subtotal,
 });
 /** fiscal_correct: the order of the receipt and the receipt amount. */
 export const fiscalSubject = (
@@ -142,6 +161,13 @@ export const blankSaleDraft = (): SaleDraft => ({
   externalOrderRef: '',
   reviewed: null,
 });
+/** The cashier's choices that priced a quote (an open amount with its amount). */
+export const discountChoicesOf = (q: Quote): PosDiscountChoice[] =>
+  (q.discounts ?? []).map((d) =>
+    d.kind === 'open_amount'
+      ? { discount_id: d.discount_id, amount_minor: d.amount_minor }
+      : { discount_id: d.discount_id },
+  );
 /** What the guest heard on the repeat screen: lines, quantities, prices, type and channel. */
 export const quoteSignature = (q: Quote) =>
   JSON.stringify([
@@ -205,6 +231,8 @@ const CLOSE_KEYS = [
   'reason',
   'terminal_reported_minor',
   'approval',
+  // «Итоговое изъятие» (edge 033): sent only by a sales shift close on an edge that takes it.
+  'final_withdrawal_minor',
 ];
 const approvalKey = (code: string) => code === 'APPROVAL_REQUIRED' || code === 'APPROVAL_INVALID';
 /** A paid-mode channel is offered when it and (for an aggregator) its method are switched on. */
@@ -451,7 +479,9 @@ export function saleContext(body: Record<string, unknown> | undefined): SaleErro
       ? { channel: 'yandex_eda' as const }
       : first === 'aggregator_glovo'
         ? { channel: 'glovo' as const }
-        : {}),
+        : first === 'aggregator_wolt'
+          ? { channel: 'wolt' as const }
+          : {}),
     ...(typeof first === 'string' ? { method: first } : {}),
   };
 }
@@ -527,6 +557,11 @@ export type State = {
   /** The paid order the done screen shows, until the next order starts. */
   sale: PosSale | null;
   saleDraft: SaleDraft;
+  /**
+   * «Скидки на кассе» (edge 032): the discounts the cashier chose for the quote on screen, in
+   * order. In memory only (never journaled): a new payment of the order starts without them.
+   */
+  discounts: PosDiscountChoice[];
   approval: HeldApproval | null;
   /** "Чеки Webkassa": the last pending list read (this shift, or every shift). */
   fiscal: FiscalPending | null;
@@ -558,7 +593,7 @@ export type BranchOrder = {
   order_id: string;
   number: string | null;
   created_at: string;
-  channel: 'pos' | 'mobile' | 'kiosk' | 'yandex_eda' | 'glovo';
+  channel: 'pos' | 'mobile' | 'kiosk' | 'yandex_eda' | 'glovo' | 'wolt';
   external_number: string | null;
   service_mode: 'takeaway' | 'dine_in';
   display_name: string | null;
@@ -575,7 +610,7 @@ export type BranchOrders = {
   orders: BranchOrder[];
 };
 const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
-const BRANCH_CHANNELS = ['pos', 'mobile', 'kiosk', 'yandex_eda', 'glovo'];
+const BRANCH_CHANNELS = ['pos', 'mobile', 'kiosk', 'yandex_eda', 'glovo', 'wolt'];
 /** GET pos/branch-orders, checked field by field: nothing unexpected reaches the screen. */
 export function parseBranchOrders(value: unknown, from: string, to: string): BranchOrders {
   const v = value as Record<string, unknown>;
@@ -643,6 +678,19 @@ const blankOperations = () => ({
 export const RECEIPT_READS = 10;
 /** How often the header asks the edge about its cloud link (with the operations refresh). */
 export const CLOUD_LINK_POLL_MS = 10000;
+/** «Явки с кассы» (edge 036): what the desk knows about personal shifts in this session. */
+export type PersonalState = {
+  shift: PersonalShift | null;
+  known: boolean;
+  missing: boolean;
+  open: OpenPersonalShift[] | null;
+};
+const blankPersonal = (): PersonalState => ({
+  shift: null,
+  known: false,
+  missing: false,
+  open: null,
+});
 /** An edge that predates GET edge/v1/cloud-link (404) is asked again only after this pause. */
 const CLOUD_LINK_MISSING_MS = 10 * 60000;
 /** Sale methods are read again with the operations refresh at most this often. */
@@ -727,6 +775,7 @@ export class PosController {
     posConfigMissing: false,
     sale: null,
     saleDraft: blankSaleDraft(),
+    discounts: [],
     approval: null,
     ...blankOperations(),
   };
@@ -746,9 +795,17 @@ export class PosController {
     private now: () => number = () => Date.now(),
   ) {}
   private cloudLinkAt = -Infinity;
+  /**
+   * «Явки с кассы» (edge 036): the personal shift of the signed-in person (not the cash shift).
+   * `known`: the edge answered; `missing`: the edge has no personal shifts (404, before 036), so
+   * nothing about them is shown. `open`: the open shifts of the branch the shift manager read.
+   */
+  personal: PersonalState = blankPersonal();
   private cloudLinkMissingUntil = -Infinity;
   private posConfigAt = -Infinity;
   private posConfigMissingUntil = -Infinity;
+  /** Edge clock minus this desk's clock at the last pos/config (its server_time). */
+  private serverOffsetMs = 0;
   /** When each entry of state.saleReceipts was last read (or its read last failed). */
   private receiptReadAt = new Map<string, number>();
   /** The edge runs the paid mode (`pos_sale`); otherwise every screen is today's cashier. */
@@ -938,6 +995,12 @@ export class PosController {
       parse.minor(body.counted_cash_minor);
       parse.text(body.reason);
       if (body.terminal_reported_minor !== undefined) parse.minor(body.terminal_reported_minor);
+      if (
+        body.final_withdrawal_minor !== undefined &&
+        BigInt(parse.minor(body.final_withdrawal_minor)) >
+          BigInt(parse.minor(body.counted_cash_minor))
+      )
+        throw new Error();
       if (body.approval !== undefined) parseProof(body.approval);
     } else if (p.kind === 'sale') {
       this.parseSaleBody(path, body);
@@ -1109,6 +1172,7 @@ export class PosController {
       throw new Error('STORAGE_UNAVAILABLE');
     }
     this.generation++;
+    this.personal = blankPersonal();
     this.credential = saved;
     this.journal = journal;
     this.state = {
@@ -1137,6 +1201,7 @@ export class PosController {
       posConfigMissing: false,
       sale: null,
       saleDraft: blankSaleDraft(),
+      discounts: [],
       approval: null,
       ...blankOperations(),
     };
@@ -1177,6 +1242,7 @@ export class PosController {
     }
     this.state.quote = hold.quote;
     this.state.saleDraft = hold.sale_draft;
+    this.state.discounts = discountChoicesOf(hold.quote);
     this.state.terminal = t;
     this.emit();
   }
@@ -1246,6 +1312,7 @@ export class PosController {
       return;
     }
     this.generation++;
+    this.personal = blankPersonal();
     this.credential = null;
     if (credential) void this.api('staff/logout', credential, { method: 'POST' }).catch(() => {});
     this.journal = null;
@@ -1278,6 +1345,7 @@ export class PosController {
       posConfigMissing: false,
       sale: null,
       saleDraft: blankSaleDraft(),
+      discounts: [],
       approval: null,
       ...blankOperations(),
     };
@@ -1471,6 +1539,8 @@ export class PosController {
     try {
       config = parse.posConfig(await this.api('pos/config', credential));
       missing = false;
+      // The edge's clock decides which discounts apply now; the desk lists them by it.
+      this.serverOffsetMs = Date.parse(config.server_time) - this.now();
     } catch (error) {
       if (epoch !== this.generation) return;
       if (error instanceof ApiError && error.status === 404) {
@@ -1493,6 +1563,7 @@ export class PosController {
       // Leaving the paid mode drops what only it shows; the cart itself stays.
       if (wasSale && !this.saleMode) {
         this.state.saleDraft = blankSaleDraft();
+        this.state.discounts = [];
         this.state.approval = null;
         Object.assign(this.state, blankOperations());
         this.receiptReadAt.clear();
@@ -1501,6 +1572,97 @@ export class PosController {
     }
     // Unfinished terminal operations are read with the config (only with a linked terminal).
     if (this.saleMode) await this.readOpenTerminalPayments().catch(() => {});
+  }
+  /**
+   * GET pos/personal-shift after a sign-in and when the shift tab is shown. A 404 is an edge
+   * without personal shifts (036): nothing is offered. Any other failure leaves it unknown.
+   */
+  async readPersonalShift() {
+    const epoch = this.generation;
+    try {
+      const shift = parse.personalShiftState(await this.request('pos/personal-shift'));
+      if (epoch !== this.generation) return;
+      this.personal = { ...this.personal, shift, known: true, missing: false };
+    } catch (error) {
+      if (epoch !== this.generation) return;
+      if (error instanceof ApiError && error.status === 404)
+        this.personal = { ...blankPersonal(), missing: true };
+      else if (error instanceof ApiError && error.code === 'UNAUTHORIZED') this.fail(error);
+    }
+    this.emit();
+  }
+  /** «Начать смену»: an open personal shift comes back as it is (the edge is idempotent). */
+  async startPersonalShift() {
+    const epoch = this.generation;
+    const shift = parse.personalShiftState(
+      await this.request('pos/personal-shift/open', {
+        method: 'POST',
+        body: {},
+        key: this.newKey(),
+      }),
+    );
+    if (epoch !== this.generation) return null;
+    this.personal = { ...this.personal, shift, known: true, missing: false };
+    this.emit();
+    return shift;
+  }
+  /** «Закончить смену»: the own open shift. Already closed elsewhere: it is simply gone. */
+  async endPersonalShift() {
+    const epoch = this.generation,
+      open = this.personal.shift;
+    if (!open) return null;
+    let closed: { personal_shift_id: string; closed_at: string } | null = null;
+    try {
+      closed = parse.personalShiftClosed(
+        await this.request('pos/personal-shift/close', {
+          method: 'POST',
+          body: { personal_shift_id: open.personal_shift_id },
+          key: this.newKey(),
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'PERSONAL_SHIFT_NOT_OPEN')) throw error;
+    }
+    if (epoch !== this.generation) return null;
+    this.personal = { ...this.personal, shift: null, known: true };
+    this.emit();
+    return closed;
+  }
+  /** «Открытые смены» of the shift manager. */
+  async readOpenPersonalShifts() {
+    const epoch = this.generation;
+    const open = parse.openPersonalShifts(await this.request('pos/personal-shifts'));
+    if (epoch !== this.generation) return;
+    const own = this.state.actor
+      ? (open.find((s) => s.staff_id === this.state.actor!.staff_id) ?? null)
+      : this.personal.shift;
+    this.personal = {
+      ...this.personal,
+      open,
+      shift: own
+        ? {
+            personal_shift_id: own.personal_shift_id,
+            staff_id: own.staff_id,
+            opened_at: own.opened_at,
+            terminal_id: own.terminal_id,
+          }
+        : null,
+      known: true,
+    };
+    this.emit();
+  }
+  /** «Закрыть» in «Открытые смены»: a shift manager closes someone's forgotten shift. */
+  async closeOtherPersonalShift(personalShiftId: string) {
+    try {
+      await this.request('pos/personal-shift/close-other', {
+        method: 'POST',
+        body: { personal_shift_id: personalShiftId },
+        key: this.newKey(),
+      });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'PERSONAL_SHIFT_NOT_OPEN')) throw error;
+    }
+    await this.readOpenPersonalShifts();
   }
   /** Asked at most every CLOUD_LINK_POLL_MS; never blocks the operations view or selling. */
   async refreshCloudLink() {
@@ -1725,6 +1887,7 @@ export class PosController {
       });
       this.state.quote = null;
       this.state.saleDraft = blankSaleDraft();
+      this.state.discounts = [];
       this.emit();
     } catch (error) {
       this.fail(error);
@@ -1740,6 +1903,7 @@ export class PosController {
       this.save({ ...this.journal, held, draft });
       this.state.quote = null;
       this.state.saleDraft = blankSaleDraft();
+      this.state.discounts = [];
       this.emit();
     } catch (error) {
       this.fail(error);
@@ -1749,6 +1913,8 @@ export class PosController {
     if (!this.editable()) return;
     await this.run(async () => {
       if (!this.journal?.draft?.items.length) throw new Error('INVALID_REQUEST');
+      // A new payment of the order starts without discounts (they are chosen on its pay screen).
+      this.state.discounts = [];
       // The paid mode checks its methods and channels again before every quote.
       if (this.saleMode) await this.refreshPosConfig(true);
       await this.refreshData();
@@ -1773,14 +1939,22 @@ export class PosController {
     // Every other quote request is the draft exactly as before.
     const channel = this.saleMode ? this.state.saleDraft.channel : 'hall';
     if (parse.isAggregator(channel)) draft.service_mode = 'takeaway';
+    // «Скидки на кассе» (edge 032): the chosen discounts and, when one needs the manager PIN, the
+    // held approval of exactly these discounts (the edge spends it on this quote). Without
+    // discounts the request is exactly as before.
+    const discounts = this.saleMode ? this.state.discounts : [];
+    const approval = discounts.length ? this.discountProof(discounts) : null;
     this.save({ ...this.journal, draft });
     this.state.quote = null;
-    const q = parse.quote(
-      await this.request('checkout/quotes', {
-        method: 'POST',
-        body: parse.isAggregator(channel) ? { ...draft, sales_channel: channel } : draft,
-      }),
-    );
+    const body: Record<string, unknown> = parse.isAggregator(channel)
+      ? { ...draft, sales_channel: channel }
+      : { ...draft };
+    if (discounts.length) body.discounts = discounts;
+    if (approval) body.approval = approval;
+    const q = parse.quote(await this.request('checkout/quotes', { method: 'POST', body }));
+    // The approval is spent once the edge priced the quote.
+    if (approval && this.state.approval?.approval_id === approval.approval_id)
+      this.state.approval = null;
     const actual = q.lines
       .map((l) => ({ key: parse.lineKey(l), quantity: l.quantity }))
       .sort((a, b) => a.key.localeCompare(b.key));
@@ -1797,7 +1971,94 @@ export class PosController {
       )
     )
       throw new Error('INVALID_RESPONSE');
+    // Exactly the discounts asked for, in their order (the edge applies all of them or none).
+    if (
+      !unchanged(
+        (q.discounts ?? []).map((d) => d.discount_id.toLowerCase()),
+        discounts.map((d) => d.discount_id.toLowerCase()),
+      )
+    )
+      throw new Error('INVALID_RESPONSE');
     this.state.quote = q;
+  }
+  /** The discounts the configuration of this desk lists (any time), or none. */
+  get discountsConfigured(): PosDiscount[] {
+    return (this.saleMode && this.state.posConfig?.register_settings?.discounts) || [];
+  }
+  /**
+   * «Скидка» on the pay screen: the discounts that apply now (edge clock, Almaty time) for the
+   * order's channel. The edge checks them again with the rest of its rules.
+   */
+  discountsOffered(): PosDiscount[] {
+    const at = new Date(this.now() + this.serverOffsetMs),
+      channel = this.state.saleDraft.channel;
+    return this.discountsConfigured.filter(
+      (d) => d.channels.includes(channel) && parse.discountActiveAt(d.schedule, at),
+    );
+  }
+  /** Some of these discounts need the shift manager PIN (action 'discount'). */
+  discountPinNeeded(choices: readonly PosDiscountChoice[]) {
+    const byId = new Map(this.discountsConfigured.map((d) => [d.id.toLowerCase(), d]));
+    return choices.some((c) => byId.get(c.discount_id.toLowerCase())?.requires_manager_pin);
+  }
+  /** The approval subject of these discounts on the quote on screen, or null without a quote. */
+  discountSubjectFor(choices: readonly PosDiscountChoice[]) {
+    const q = this.state.quote;
+    return q
+      ? discountSubject(
+          choices.map((c) => c.discount_id),
+          q.subtotal_minor,
+        )
+      : null;
+  }
+  /** The held 'discount' approval proof for these discounts, null when none is needed. */
+  private discountProof(choices: readonly PosDiscountChoice[]) {
+    if (!this.discountPinNeeded(choices)) return null;
+    const held = this.state.approval;
+    // The edge checks the subtotal the manager saw; the desk checks the discounts and the TTL.
+    const subtotal =
+      held?.action === 'discount' && 'discount_ids' in held.subject
+        ? held.subject.amount_minor
+        : '0';
+    return approvalProof(
+      held,
+      'discount',
+      discountSubject(
+        choices.map((c) => c.discount_id),
+        subtotal,
+      ),
+      this.now(),
+      this.state.posConfig?.approval_ttl_seconds ?? 0,
+    );
+  }
+  /**
+   * Chooses the discounts of the order on screen (all of them, in order; an empty list removes
+   * them) and prices it again. A refusal keeps the previous quote and discounts on screen.
+   */
+  async applyDiscounts(choices: readonly PosDiscountChoice[]) {
+    if (!this.editable()) return;
+    await this.run(async () => {
+      const previous = this.state.quote;
+      if (!this.saleMode || !previous || this.state.order) throw new Error('ORDER_REVIEW_REQUIRED');
+      if (this.terminalHold) throw new Error('TERMINAL_IN_PROGRESS');
+      const known = new Set(this.discountsConfigured.map((d) => d.id.toLowerCase()));
+      if (
+        choices.length > parse.DISCOUNTS_PER_ORDER ||
+        new Set(choices.map((c) => c.discount_id.toLowerCase())).size !== choices.length ||
+        choices.some((c) => !known.has(c.discount_id.toLowerCase()))
+      )
+        throw new Error('DISCOUNT_UNKNOWN');
+      const before = this.state.discounts;
+      this.state.discounts = choices.map((c) => ({ ...c }));
+      try {
+        await this.quoteWithRetry();
+      } catch (error) {
+        // The previous quote is still valid on the edge: the cart and its sum stay as they were.
+        this.state.discounts = before;
+        this.state.quote = previous;
+        throw error;
+      }
+    });
   }
   private async begin(
     kind: Pending['kind'],
@@ -1976,6 +2237,7 @@ export class PosController {
       this.state.quote = null;
       this.state.approval = null;
       this.state.saleDraft = blankSaleDraft();
+      this.state.discounts = [];
       this.state.terminal = null;
       // The POST replays its historical result; GET is the authoritative current sale.
       await this.refreshSale(id);
@@ -2193,6 +2455,7 @@ export class PosController {
       this.state.sale = null;
       this.state.approval = null;
       this.state.saleDraft = blankSaleDraft();
+      this.state.discounts = [];
       this.emit();
     } catch (error) {
       this.fail(error);
@@ -2216,6 +2479,8 @@ export class PosController {
         externalOrderRef: previous.channel === channel ? previous.externalOrderRef : '',
         reviewed: null,
       };
+      // Discounts are chosen for a channel: another channel starts without them.
+      this.state.discounts = [];
       this.state.quote = null;
       this.state.approval = null;
       this.state.error = null;
@@ -3019,10 +3284,17 @@ export class PosController {
    * Closes a sales shift (contracts section 5.1): today's body plus the Kaspi terminal total
    * and, while receipts are pending, a shift_close_pending_fiscal approval for {shift, pending
    * total}. The pending list is read again right before, so the approval matches what is left.
+   * final_withdrawal_minor («Итоговое изъятие», edge 033): the cash taken out at the close,
+   * 0..counted; sent only when given, and given only when pos/config offers the step.
    */
   async closeSaleShift(
     shiftId: string,
-    input: { counted_cash_minor: string; terminal_reported_minor?: string; reason: string },
+    input: {
+      counted_cash_minor: string;
+      terminal_reported_minor?: string;
+      final_withdrawal_minor?: string;
+      reason: string;
+    },
   ) {
     await this.run(async () => {
       if (!this.saleMode) throw new Error('SERVICE_MODE_DISABLED');
@@ -3031,6 +3303,11 @@ export class PosController {
         throw new Error('CONFLICT');
       parse.minor(input.counted_cash_minor);
       if (input.terminal_reported_minor !== undefined) parse.minor(input.terminal_reported_minor);
+      if (input.final_withdrawal_minor !== undefined) {
+        parse.minor(input.final_withdrawal_minor);
+        if (BigInt(input.final_withdrawal_minor) > BigInt(input.counted_cash_minor))
+          throw new Error('INVALID_REQUEST');
+      }
       const reason = input.reason.trim();
       if (!reason || reason.length > 300) throw new Error('INVALID_REQUEST');
       const pending = parse.fiscalPending(
@@ -3056,6 +3333,9 @@ export class PosController {
           ? {}
           : { terminal_reported_minor: input.terminal_reported_minor }),
         ...(approval ? { approval } : {}),
+        ...(input.final_withdrawal_minor === undefined
+          ? {}
+          : { final_withdrawal_minor: input.final_withdrawal_minor }),
       });
     });
   }

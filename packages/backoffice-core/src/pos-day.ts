@@ -3,6 +3,7 @@ import type { DatabaseClient } from '@pickchick/database';
 import { parse, periodWindow } from './model.js';
 import { NO_REVENUE_METHODS, SALES_REPORT_METHODS, averageMinor } from './sales-report.js';
 import { edgeStaffNames, type EdgeStaffName } from './edge-staff.js';
+import { readable } from './stops.js';
 
 /**
  * «Касса» of the back office (lane bo-ui, design-bo-ui.md 5.1; iiko-gap P0-1, P0-2, P0-3, P0-5).
@@ -48,7 +49,13 @@ export const POS_DAY_TABLES = Object.freeze([
 /** Receipts of the day, and earlier receipts refunded within it (owner question 4: 2000). */
 export const POS_DAY_LIMITS = Object.freeze({ sales: 2000, earlier_sales: 200 });
 /** Cashier channels as the sales report names them (hall split by the cashier's service mode). */
-export const POS_DAY_CHANNELS = ['hall_dine_in', 'hall_takeaway', 'yandex_eda', 'glovo'] as const;
+export const POS_DAY_CHANNELS = [
+  'hall_dine_in',
+  'hall_takeaway',
+  'yandex_eda',
+  'glovo',
+  'wolt',
+] as const;
 
 const calendarDay = z.iso.date().refine((value) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -142,7 +149,13 @@ export async function posTerminals(
   }));
 }
 
-type Line = { name: string; quantity: number; unit_price_minor: string; total_minor: string };
+type Line = {
+  name: string;
+  quantity: number;
+  unit_price_minor: string;
+  total_minor: string;
+  discount_minor: string;
+};
 /** QuoteLine[] of the sale, with Russian names only (the receipt card). */
 function compactLines(value: unknown) {
   const lines = Array.isArray(value) ? (value as Row[]) : [];
@@ -154,6 +167,8 @@ function compactLines(value: unknown) {
       quantity: Number(l['quantity'] ?? 1),
       unit_price_minor: String(l['unit_price_minor'] ?? '0'),
       total_minor: String(l['total_minor'] ?? '0'),
+      // «Скидки на кассе» (edge 032): this line's part of the discounts ('0' without).
+      discount_minor: String(l['discount_minor'] ?? '0'),
       modifiers: modifiers.map((m) => ({
         group: String(
           (m['group_name'] && typeof m['group_name'] === 'object'
@@ -218,6 +233,18 @@ export async function posSaleCards(
       [branch, orderIds],
     )
   ).rows;
+  // «Скидки на кассе» (cloud 094): the discounts of each sale, in the cashier's order; none
+  // without 094 or its grants (the sale still shows discount_minor).
+  const discountRows = (await readable(db, 'cloud_pos_sale_discounts'))
+    ? (
+        await db.query<Row>(
+          `SELECT sale_id::text AS order_id,discount_id::text AS discount_id,revision,name,receipt_name,
+            kind,amount_minor::text AS amount_minor FROM cloud_pos_sale_discounts
+           WHERE branch_id=$1 AND sale_id=ANY($2::uuid[]) ORDER BY sale_id,position`,
+          [branch, orderIds],
+        )
+      ).rows
+    : [];
   const fiscal = (
     await db.query<Row>(
       `SELECT receipt_id::text AS receipt_id,order_id::text AS order_id,kind,refund_id::text AS refund_id,state,
@@ -236,6 +263,7 @@ export async function posSaleCards(
     return map;
   };
   const tenderMap = by(tenders),
+    discountMap = by(discountRows),
     refundMap = by(refunds),
     fiscalMap = by(fiscal);
   const order = new Map(orderIds.map((id, i) => [id.toLowerCase(), i]));
@@ -277,6 +305,14 @@ export async function posSaleCards(
         external_order_ref: s['external_order_ref'] ?? null,
         subtotal_minor: s['subtotal_minor'],
         discount_minor: s['discount_minor'],
+        discounts: (discountMap.get(id) ?? []).map((d) => ({
+          discount_id: String(d['discount_id']),
+          revision: Number(d['revision']),
+          name: String(d['name']),
+          receipt_name: (d['receipt_name'] as string | null) ?? null,
+          kind: String(d['kind']),
+          amount_minor: String(d['amount_minor']),
+        })),
         total_minor: s['total_minor'],
         cash_tendered_minor: s['cash_tendered_minor'] ?? null,
         change_minor: s['change_minor'] ?? null,
@@ -502,12 +538,22 @@ export async function readPosDay(db: Db, branch: string, input: unknown, now: Da
   const shiftTerminal = new Map<string, string>();
   const channels = new Map<
     string,
-    { checks: number; checks_minor: bigint; sales: bigint; voids: bigint; refunds: bigint }
+    {
+      checks: number;
+      checks_minor: bigint;
+      sales: bigint;
+      voids: bigint;
+      refunds: bigint;
+      discount: bigint;
+    }
   >();
   const channelOf = (code: string) => {
     let v = channels.get(code);
     if (!v)
-      channels.set(code, (v = { checks: 0, checks_minor: 0n, sales: 0n, voids: 0n, refunds: 0n }));
+      channels.set(
+        code,
+        (v = { checks: 0, checks_minor: 0n, sales: 0n, voids: 0n, refunds: 0n, discount: 0n }),
+      );
     return v;
   };
   const noRevenue = new Map<
@@ -548,9 +594,11 @@ export async function readPosDay(db: Db, branch: string, input: unknown, now: Da
       voided_in_day: boolean;
       n: number;
       total: string;
+      discount: string;
     }>(
       `SELECT s.shift_id::text AS shift_id,s.terminal_id::text AS terminal_id,${channelExpression('s')} AS channel,
-         s.revenue_kind,v.voided_in_day,count(*)::int AS n,sum(s.total_minor)::text AS total
+         s.revenue_kind,v.voided_in_day,count(*)::int AS n,sum(s.total_minor)::text AS total,
+         sum(s.discount_minor)::text AS discount
        FROM cloud_pos_sales s CROSS JOIN LATERAL (SELECT EXISTS(SELECT 1 FROM cloud_pos_refunds r
          WHERE r.order_id=s.order_id AND r.branch_id=s.branch_id AND r.kind='void' AND ${dayRefund('r', 's')}) AS voided_in_day) v
        WHERE ${daySale('s')} GROUP BY 1,2,3,4,5`,
@@ -567,6 +615,7 @@ export async function readPosDay(db: Db, branch: string, input: unknown, now: Da
       if (r.revenue_kind === 'revenue') {
         const c = channelOf(r.channel);
         c.sales += total;
+        c.discount += big(r.discount);
         if (!r.voided_in_day) {
           c.checks += r.n;
           c.checks_minor += total;
@@ -868,9 +917,11 @@ export async function readPosDay(db: Db, branch: string, input: unknown, now: Da
       refunds_minor: v.refunds.toString(),
       revenue_minor: (v.sales - v.voids - v.refunds).toString(),
       average_check_minor: averageMinor(v.checks_minor, v.checks),
+      // «Скидки на кассе»: the discounts of the channel's revenue sales of the day.
+      discount_minor: v.discount.toString(),
     };
   });
-  const sum = (key: 'sales' | 'voids' | 'refunds' | 'checks_minor') =>
+  const sum = (key: 'sales' | 'voids' | 'refunds' | 'checks_minor' | 'discount') =>
     POS_DAY_CHANNELS.reduce((a, code) => a + channelOf(code)[key], 0n);
   const checks = POS_DAY_CHANNELS.reduce((a, code) => a + channelOf(code).checks, 0);
   const kinds = NO_REVENUE_METHODS.map((kind) => {
@@ -909,6 +960,7 @@ export async function readPosDay(db: Db, branch: string, input: unknown, now: Da
           refunds_minor: sum('refunds').toString(),
           revenue_minor: (sum('sales') - sum('voids') - sum('refunds')).toString(),
           average_check_minor: averageMinor(sum('checks_minor'), checks),
+          discount_minor: sum('discount').toString(),
           no_revenue: {
             checks: kinds.reduce((a, k) => a + k.checks, 0),
             total_minor: kinds.reduce((a, k) => a + big(k.total_minor), 0n).toString(),

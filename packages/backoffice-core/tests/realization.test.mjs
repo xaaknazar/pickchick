@@ -143,6 +143,8 @@ test('акт реализации: the day of sales by the cards of the dishes, 
       number: 2,
       channel: 'glovo',
       lines: [['burger', 1]],
+      // «Скидки на кассе» (cloud 094): 200 ₸ off the Glovo burger.
+      discount: { line: 0, amount_minor: '20000' },
     });
     // Voided before the kitchen started: nothing; voided after: the fries were made.
     await posSale(c, release, {
@@ -228,6 +230,20 @@ test('акт реализации: the day of sales by the cards of the dishes, 
     );
     assert.equal(act.totals.complete, false);
     assert.equal(act.warnings.length, 0);
+    // The sum of a dish as iiko's act shows it: its lines minus their discounts; options are in
+    // their product's line, a dish removal (the fries) and the app order without money add none.
+    assert.deepEqual(
+      act.positions.map((p) => [p.channel, p.catalog_key, p.sales_minor, p.discount_minor]),
+      [
+        ['hall', 'nuggets', '100000', '0'],
+        ['hall', 'burger', '200000', '0'],
+        ['hall', 'burger:extra:sauce', '0', '0'],
+        ['hall', 'burger:extra:cheese', '0', '0'],
+        ['hall', 'fries', '0', '0'],
+        ['glovo', 'burger', '80000', '20000'],
+      ],
+    );
+    assert.deepEqual([act.totals.sales_minor, act.totals.discount_minor], ['380000', '20000']);
 
     // 10.11: the older card of the marinated fillet; the Glovo wrapper has no card yet.
     await posSale(c, release, {

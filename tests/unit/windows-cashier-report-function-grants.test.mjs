@@ -13,6 +13,13 @@ import {
   KASPI_SCHEMA_ROW,
   POS_PAIRING_SCHEMA_ROW,
   REGISTER_SETTINGS_SCHEMA_ROW,
+  POS_DISCOUNTS_SCHEMA_ROW,
+  CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW,
+  WOLT_SCHEMA_ROW,
+  STAFF_ROSTER_SCHEMA_ROW,
+  PERSONAL_SHIFTS_SCHEMA_ROW,
+  EVENT_JOURNAL_SCHEMA_ROW,
+  RECEIPT_TEXTS_SCHEMA_ROW,
   OWNER_FUNCTIONS,
   PINNED_MIN,
   REPORT_FUNCTIONS,
@@ -28,8 +35,8 @@ const migrations = new URL('../../db/edge/migrations/', import.meta.url);
 const migration = (name) => readFile(new URL(name, migrations), 'utf8');
 
 test('functionGrantPlan: report helpers from schema016, sales helpers from schema026, worker gets the order report only', () => {
-  for (const length of [15, 32, 16.5, '28', undefined])
-    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema031 required/);
+  for (const length of [15, 39, 16.5, '28', undefined])
+    assert.throws(() => functionGrantPlan(length), /Reviewed schema016 to schema038 required/);
   const runtime = (fns) => fns.map((fn) => ({ role: RUNTIME_ROLE, fn }));
   assert.deepEqual(functionGrantPlan(16), runtime(REPORT_FUNCTIONS));
   assert.deepEqual(functionGrantPlan(25), runtime(REPORT_FUNCTIONS));
@@ -52,6 +59,16 @@ test('functionGrantPlan: report helpers from schema016, sales helpers from schem
   // The reviewed register settings 031 adds trigger functions only: the 028 plan again.
   assert.deepEqual(
     functionGrantPlan(31, { workerRoles: [...WORKER_ROLES] }),
+    functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
+  );
+  // The reviewed POS discounts 032 only widens a CHECK: the 028 plan again.
+  assert.deepEqual(
+    functionGrantPlan(32, { workerRoles: [...WORKER_ROLES] }),
+    functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
+  );
+  // The reviewed cash shift withdrawal 033 adds a column and a CHECK only: the 028 plan again.
+  assert.deepEqual(
+    functionGrantPlan(33, { workerRoles: [...WORKER_ROLES] }),
     functionGrantPlan(28, { workerRoles: [...WORKER_ROLES] }),
   );
   assert.deepEqual(WORKER_FUNCTIONS, ['append_cashier_order_report(uuid)']);
@@ -219,6 +236,46 @@ test('031 is accepted only as the reviewed register settings file: trigger funct
   for (const fn of helpers) assert.doesNotMatch(text, new RegExp(`\\b${fn}\\s*\\(`), fn);
 });
 
+test('032 is accepted only as the reviewed POS discounts file: one widened CHECK, the order report replaced in place, no grant', async () => {
+  assert.deepEqual(Object.keys(POS_DISCOUNTS_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(POS_DISCOUNTS_SCHEMA_ROW.version, '032_edge_pos_discounts.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('032_')),
+    [POS_DISCOUNTS_SCHEMA_ROW.version],
+  );
+  const text = await migration(POS_DISCOUNTS_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), POS_DISCOUNTS_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 3];
+  assert.deepEqual({ scope, version, checksum }, POS_DISCOUNTS_SCHEMA_ROW);
+  // The only function: append_cashier_order_report(uuid) replaced with the same signature (so
+  // its owner and the EXECUTE entries of this tool stay), invoker, no new helper it would call.
+  assert.deepEqual(
+    [...text.matchAll(/CREATE (OR REPLACE )?FUNCTION ([\w(). ]+?) RETURNS/g)].map((m) => [
+      m[1],
+      m[2],
+    ]),
+    [['OR REPLACE ', 'append_cashier_order_report(target uuid)']],
+  );
+  assert.doesNotMatch(text, /TRIGGER|SECURITY DEFINER|GRANT |REVOKE |SET search_path/);
+  const tables = [...text.matchAll(/(?:ALTER TABLE|conrelid = ')(\w+)/g)].map(([, t]) => t);
+  assert.deepEqual([...new Set(tables)], ['register_settings_snapshots']);
+  // The function body calls no function other than built-ins.
+  const body = text.slice(text.indexOf('CREATE OR REPLACE FUNCTION'));
+  assert.deepEqual(
+    [...new Set([...body.matchAll(/\b([a-z_]+)\(/g)].map(([, name]) => name))].sort(),
+    [
+      'append_cashier_order_report',
+      'cashier_report_outbox',
+      'jsonb_agg',
+      'jsonb_array_elements',
+      'jsonb_build_object',
+    ],
+  );
+});
+
 test('the tool grants or revokes EXECUTE on functions only and never prints driver text', async () => {
   const tool = (await readFile(new URL('cashier-report-function-grants.mjs', windows), 'utf8'))
     .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -267,4 +324,158 @@ test('the tool grants or revokes EXECUTE on functions only and never prints driv
         return true;
       },
     );
+});
+
+test('033 is accepted only as the reviewed cash shift withdrawal file: one column and one CHECK, no function, no grant', async () => {
+  assert.deepEqual(Object.keys(CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(
+    CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.version,
+    '033_edge_cash_shift_final_withdrawal.sql',
+  );
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('033_')),
+    [CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.version],
+  );
+  const text = await migration(CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.version);
+  assert.equal(
+    createHash('sha256').update(text).digest('hex'),
+    CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW.checksum,
+  );
+  const { version, checksum, scope } = ledger[PINNED_MIN + 4];
+  assert.deepEqual({ scope, version, checksum }, CASH_SHIFT_WITHDRAWAL_SCHEMA_ROW);
+  assert.doesNotMatch(text, /FUNCTION|TRIGGER|SECURITY DEFINER|GRANT |REVOKE /);
+  const tables = [...text.matchAll(/ALTER TABLE (\w+)/g)].map(([, t]) => t);
+  assert.deepEqual(tables, ['local_cash_shifts', 'local_cash_shifts']);
+});
+
+test('034 is accepted only as the reviewed Wolt file: CHECKs, one method row, two functions replaced in place, no grant', async () => {
+  assert.deepEqual(Object.keys(WOLT_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(WOLT_SCHEMA_ROW.version, '034_edge_wolt_channel.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('034_')),
+    [WOLT_SCHEMA_ROW.version],
+  );
+  const text = await migration(WOLT_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), WOLT_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 5];
+  assert.deepEqual({ scope, version, checksum }, WOLT_SCHEMA_ROW);
+  assert.doesNotMatch(text, /TRIGGER|SECURITY DEFINER|GRANT |REVOKE |CREATE FUNCTION|CREATE TABLE/);
+  // Only existing functions, replaced in place (same signature: owner and ACL stay).
+  assert.deepEqual(
+    [...text.matchAll(/CREATE OR REPLACE FUNCTION (\w+\([^)]*\))/g)].map(([, f]) => f),
+    [
+      'pos_payment_method_seed(p_branch uuid)',
+      'pos_sale_assert_complete(p_order uuid, p_branch uuid)',
+    ],
+  );
+  assert.ok(SALES_FUNCTIONS.includes('pos_sale_assert_complete(uuid,uuid)'));
+});
+
+test('035 is accepted only as the reviewed staff roster file: new tables, two trigger guards and one owner-rights apply function without PUBLIC EXECUTE, no helper replaced', async () => {
+  assert.deepEqual(Object.keys(STAFF_ROSTER_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(STAFF_ROSTER_SCHEMA_ROW.version, '035_edge_staff_roster.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('035_')),
+    [STAFF_ROSTER_SCHEMA_ROW.version],
+  );
+  const text = await migration(STAFF_ROSTER_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), STAFF_ROSTER_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 6];
+  assert.deepEqual({ scope, version, checksum }, STAFF_ROSTER_SCHEMA_ROW);
+  assert.doesNotMatch(text, /CREATE OR REPLACE|GRANT /);
+  assert.deepEqual(
+    [...text.matchAll(/^CREATE FUNCTION (\w+)\(/gm)].map(([, f]) => f),
+    ['guard_staff_roster_active', 'guard_staff_roster_receipt', 'staff_roster_apply'],
+  );
+  // The only owner-rights function: the apply step, callable by nobody until a grant tool runs.
+  assert.equal(text.match(/^LANGUAGE plpgsql SECURITY DEFINER/gm)?.length, 1);
+  assert.deepEqual(
+    [...text.matchAll(/^REVOKE [^;]+;/gm)].map(([r]) => r),
+    ['REVOKE ALL ON FUNCTION staff_roster_apply(jsonb, text, text) FROM PUBLIC;'],
+  );
+  for (const fn of [...REPORT_FUNCTIONS, ...SALES_FUNCTIONS, ...OWNER_FUNCTIONS])
+    assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
+});
+
+test('036 is accepted only as the reviewed personal shifts file: two tables, two invoker trigger guards and a wider kind CHECK, no owner-rights function, no helper replaced', async () => {
+  assert.deepEqual(Object.keys(PERSONAL_SHIFTS_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(PERSONAL_SHIFTS_SCHEMA_ROW.version, '036_edge_personal_shifts.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('036_')),
+    [PERSONAL_SHIFTS_SCHEMA_ROW.version],
+  );
+  const text = await migration(PERSONAL_SHIFTS_SCHEMA_ROW.version);
+  assert.equal(
+    createHash('sha256').update(text).digest('hex'),
+    PERSONAL_SHIFTS_SCHEMA_ROW.checksum,
+  );
+  const { version, checksum, scope } = ledger[PINNED_MIN + 7];
+  assert.deepEqual({ scope, version, checksum }, PERSONAL_SHIFTS_SCHEMA_ROW);
+  assert.doesNotMatch(text, /CREATE OR REPLACE|GRANT |REVOKE |SECURITY DEFINER/);
+  assert.deepEqual(
+    [...text.matchAll(/^CREATE FUNCTION (\w+)\(/gm)].map(([, f]) => f),
+    ['guard_local_personal_shift', 'guard_local_attendance_mark'],
+  );
+  for (const fn of [...REPORT_FUNCTIONS, ...SALES_FUNCTIONS, ...OWNER_FUNCTIONS])
+    assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
+  // The same plan as 028: no helper is added or replaced.
+  assert.deepEqual(functionGrantPlan(36), functionGrantPlan(28));
+});
+
+test('037 is accepted only as the reviewed event journal file: one invoker trigger function, its trigger and a wider kind CHECK, no owner-rights function, no helper replaced', async () => {
+  assert.deepEqual(Object.keys(EVENT_JOURNAL_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(EVENT_JOURNAL_SCHEMA_ROW.version, '037_edge_event_journal.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('037_')),
+    [EVENT_JOURNAL_SCHEMA_ROW.version],
+  );
+  const text = await migration(EVENT_JOURNAL_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), EVENT_JOURNAL_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 8];
+  assert.deepEqual({ scope, version, checksum }, EVENT_JOURNAL_SCHEMA_ROW);
+  assert.doesNotMatch(text, /CREATE OR REPLACE|GRANT |REVOKE |SECURITY DEFINER/);
+  assert.deepEqual(
+    [...text.matchAll(/^CREATE FUNCTION (\w+)\(/gm)].map(([, f]) => f),
+    ['enqueue_local_audit_event'],
+  );
+  for (const fn of [...REPORT_FUNCTIONS, ...SALES_FUNCTIONS, ...OWNER_FUNCTIONS])
+    assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
+  // The same plan as 028: no helper is added or replaced.
+  assert.deepEqual(functionGrantPlan(37), functionGrantPlan(28));
+});
+
+test('038 is accepted only as the reviewed receipt texts file: one wider snapshots CHECK, no function, no right', async () => {
+  assert.deepEqual(Object.keys(RECEIPT_TEXTS_SCHEMA_ROW), ['scope', 'version', 'checksum']);
+  assert.equal(RECEIPT_TEXTS_SCHEMA_ROW.version, '038_edge_receipt_texts.sql');
+  const ledger = JSON.parse(
+    await readFile(new URL('native-edge-backup-ledger.json', windows), 'utf8'),
+  );
+  assert.deepEqual(
+    (await readdir(migrations)).filter((name) => name.startsWith('038_')),
+    [RECEIPT_TEXTS_SCHEMA_ROW.version],
+  );
+  const text = await migration(RECEIPT_TEXTS_SCHEMA_ROW.version);
+  assert.equal(createHash('sha256').update(text).digest('hex'), RECEIPT_TEXTS_SCHEMA_ROW.checksum);
+  const { version, checksum, scope } = ledger[PINNED_MIN + 9];
+  assert.deepEqual({ scope, version, checksum }, RECEIPT_TEXTS_SCHEMA_ROW);
+  assert.doesNotMatch(text, /CREATE OR REPLACE|CREATE FUNCTION|GRANT |REVOKE |SECURITY DEFINER/);
+  for (const fn of [...REPORT_FUNCTIONS, ...SALES_FUNCTIONS, ...OWNER_FUNCTIONS])
+    assert.ok(!text.includes(fn.split('(')[0] + '('), fn);
+  // The same plan as 028: no helper is added or replaced.
+  assert.deepEqual(functionGrantPlan(38), functionGrantPlan(28));
 });

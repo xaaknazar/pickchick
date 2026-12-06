@@ -65,6 +65,10 @@ import {
   RegisterSettingsPullResponseSchema,
   RegisterSettingsReceiptSchema,
   RegisterSettingsReceiptResultSchema,
+  StaffRosterPullRequestSchema,
+  StaffRosterPullResponseSchema,
+  StaffRosterReceiptSchema,
+  StaffRosterReceiptResultSchema,
   jsonSchema,
 } from '@pickchick/contracts';
 import {
@@ -617,6 +621,76 @@ const openapi = {
             requestBody: body(c.PosCashShiftCloseSchema),
             description:
               "terminal_reported_minor and approval only for a sales shift. With receipts of its sales and refunds pending, the approval 'shift_close_pending_fiscal' for {shift_id, amount_minor: their sum}, typed on the shift's own desk, is required (409 FISCAL_PENDING without it; until ErrorSchema lists the POS codes the body says CONFLICT). The shift closes, then its Z report is frozen.",
+          },
+        },
+        // «Явки с кассы» (edge schema036, packages/contracts/src/pos-attendance.ts): the personal
+        // shift of the signed-in person; not the cash shift. 404 on an edge without 036.
+        '/edge/v1/pos/personal-shift': {
+          get: {
+            operationId: 'readPersonalShift',
+            security: staff,
+            responses: { 200: ok(c.PosPersonalShiftStateSchema), ...errors },
+            description:
+              'The open personal shift of the signed-in person, or null. 404 on an edge without schema036: the cash desk shows no personal shift.',
+          },
+        },
+        '/edge/v1/pos/personal-shift/open': {
+          post: {
+            operationId: 'openPersonalShift',
+            security: staff,
+            parameters: [uuidParameter('Idempotency-Key', 'header')],
+            requestBody: {
+              required: false,
+              content: {
+                'application/json': {
+                  schema: { type: 'object', additionalProperties: false, maxProperties: 0 },
+                },
+              },
+            },
+            responses: {
+              200: ok(c.PosPersonalShiftStateSchema, 'The open personal shift'),
+              ...errors,
+            },
+            description:
+              "«Начать смену». One transaction: the shift, its 'in' attendance mark and the posSales event of kind 'attendance'. While a shift of this person is open it is returned as it is, with no second mark. Selling never needs a personal shift.",
+          },
+        },
+        '/edge/v1/pos/personal-shift/close': {
+          post: {
+            operationId: 'closePersonalShift',
+            security: staff,
+            parameters: [uuidParameter('Idempotency-Key', 'header')],
+            requestBody: body(c.PosPersonalShiftCloseSchema),
+            responses: {
+              200: ok(c.PosPersonalShiftCloseResultSchema, 'The closed personal shift'),
+              ...errors,
+              409: response('Error', 'PERSONAL_SHIFT_NOT_OPEN, or CONFLICT (idempotency)'),
+            },
+            description:
+              "«Закончить смену»: the person's own open shift, named by its id, with its 'out' attendance mark and posSales event.",
+          },
+        },
+        '/edge/v1/pos/personal-shifts': {
+          get: {
+            operationId: 'listOpenPersonalShifts',
+            security: staff,
+            responses: { 200: ok(c.PosPersonalShiftListSchema), ...errors },
+            description: 'Open personal shifts of the branch with names; shift manager only (403).',
+          },
+        },
+        '/edge/v1/pos/personal-shift/close-other': {
+          post: {
+            operationId: 'closeOtherPersonalShift',
+            security: staff,
+            parameters: [uuidParameter('Idempotency-Key', 'header')],
+            requestBody: body(c.PosPersonalShiftCloseSchema),
+            responses: {
+              200: ok(c.PosPersonalShiftCloseResultSchema, 'The closed personal shift'),
+              ...errors,
+              409: response('Error', 'PERSONAL_SHIFT_NOT_OPEN, or CONFLICT (idempotency)'),
+            },
+            description:
+              "A shift manager closes someone's forgotten open shift; its 'out' attendance mark names closed_by_staff_id (403 for any other role).",
           },
         },
       };
@@ -1592,6 +1666,53 @@ for (const [path, operationId, input, result, description] of [
     },
   };
 
+// «Сотрудники и ПИН из кабинета» for the cashier edge (cloud 097, edge 035,
+// docs/operations/backoffice-staff.md).
+Object.assign(openapi.components.schemas, {
+  StaffRosterPullRequest: jsonSchema(StaffRosterPullRequestSchema),
+  StaffRosterPullResponse: jsonSchema(StaffRosterPullResponseSchema),
+  StaffRosterReceipt: jsonSchema(StaffRosterReceiptSchema),
+  StaffRosterReceiptResult: jsonSchema(StaffRosterReceiptResultSchema),
+});
+for (const [path, operationId, input, result, description] of [
+  [
+    'pull',
+    'pullStaffRoster',
+    'StaffRosterPullRequest',
+    'StaffRosterPullResponse',
+    'Records the staff roster version the authenticated edge serves, then returns the newest roster version of its branch when it is newer than that one and was not rejected (null otherwise). Repeated delivery is expected. The roster carries PIN lookup logins and scrypt verifiers, never a PIN.',
+  ],
+  [
+    'receipt',
+    'recordStaffRosterReceipt',
+    'StaffRosterReceipt',
+    'StaffRosterReceiptResult',
+    'Edge verdict after its durable local commit: applied, or rejected with a reason while the previous roster stays active. Version and checksum must match; an identical repeat returns the same answer, a different verdict for the same version conflicts.',
+  ],
+])
+  openapi.paths['/internal/v1/edge/staff-roster/' + path] = {
+    post: {
+      operationId,
+      description:
+        description +
+        ' Disabled by default (BACKOFFICE_STAFF_ROSTER_ENABLED with BACKOFFICE_STAFF_POSITIONS_ENABLED), private transport only; not routed by the public gateway.',
+      security: [{ deviceBearer: [], deviceId: [] }],
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/' + input } } },
+      },
+      responses: {
+        200: response(result),
+        400: response('Error', 'Invalid request'),
+        401: response('Error', 'Invalid, expired or revoked device'),
+        404: response('Error', 'Disabled, or version outside the device branch'),
+        409: response('Error', 'Version, checksum or verdict conflict'),
+        413: response('Error', 'Request body exceeds HTTP limit'),
+        500: response('Error', 'Internal error'),
+      },
+    },
+  };
+
 // Branch-scoped operational API. Record payloads are validated by the command discriminator.
 openapi.components.schemas.BackofficeRequest = jsonSchema(BackofficeRequest);
 for (const [kind, schema] of Object.entries(BackofficeRecords))
@@ -1686,7 +1807,7 @@ openapi.paths['/v1/admin/backoffice/branches/{branchId}/ops/sales'] = { get: boS
 // section 2, CR bo-ui-9 section 3; added by integration). Each answers only while its flag is on
 // (pos-day and orders: BACKOFFICE_POS_DAY_ENABLED; menu-links: stock v2 on cloud075 with the P1
 // grants; consumption: BACKOFFICE_STOCK_AUTOCONSUME_ENABLED; manager-shifts, staff-roster,
-// discounts: their own flags), otherwise 404 like an unknown view. The query keys of each view are
+// discounts: their own flags; cash-shifts: with pos-day), otherwise 404 like an unknown view. The query keys of each view are
 // exactly the allowlist of the cabinet proxy (apps/backoffice/server.mjs) and the gateway
 // (infra/public-staging/gateway.Caddyfile); ops/stock and ops/sales keep their own paths above.
 const boP1View = boOperation('readBackofficeOperationsView', 'BackofficeResult');
@@ -1706,6 +1827,7 @@ boP1View.parameters.push({
       'manager-shifts',
       'staff-roster',
       'discounts',
+      'cash-shifts',
     ],
   },
 });

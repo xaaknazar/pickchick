@@ -446,15 +446,18 @@ test('bootstrap: local v2 with an empty cursor reports v2 on pull, then applies 
         state: 'idle',
       });
       // No active menu yet: only the menu features this runtime applies (stage 2 combo_stops,
-      // cutover aggregator_prices).
-      assert.equal(fake.requests[0].query, '?menu_features=combo_stops%2Caggregator_prices');
+      // cutover aggregator_prices, and wolt_prices since the edge database is at 034).
+      assert.equal(
+        fake.requests[0].query,
+        '?menu_features=combo_stops%2Caggregator_prices%2Cwolt_prices',
+      );
       const local = menu(2);
       await seedLocalMenu(edge, local);
       await syncMenuOnce(edge.pool, branch, fake.url, identity);
       const { menu_features: features, ...reported } = Object.fromEntries(
         new URLSearchParams(fake.requests[1].query),
       );
-      assert.equal(features, 'combo_stops,aggregator_prices');
+      assert.equal(features, 'combo_stops,aggregator_prices,wolt_prices');
       assert.deepEqual(reported, { active_release_id: local.release_id, active_version: '2' });
       assert.deepEqual(EdgeMenuStateQuerySchema.parse(reported), {
         active_release_id: local.release_id,

@@ -15,6 +15,13 @@ def pin(page, digits):
         page.get_by_role('button', name=digit, exact=True).click()
 
 
+def personal_later(page):
+    """«Явки с кассы» (edge 036): after a PIN sign-in the desk offers «Начать смену»; not now."""
+    dialog = page.get_by_role('dialog', name='Личная смена')
+    dialog.get_by_role('button', name='Позже', exact=True).click()
+    expect(dialog).to_have_count(0)
+
+
 def publish(version):
     with urlopen(Request(f"{fixture['control']}/publish/{version}", method='POST', data=b'')) as response:
         assert response.status == 204, response.status
@@ -53,6 +60,7 @@ with sync_playwright() as pw:
     try:
         page.goto(url)
         pin(page, '2468')
+        personal_later(page)
         page.get_by_role('button', name='Открыть смену', exact=True).click()
         expect(page.get_by_text('КОМБО', exact=True)).to_be_visible()
 

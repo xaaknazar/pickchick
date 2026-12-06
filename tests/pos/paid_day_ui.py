@@ -38,6 +38,13 @@ def pin(page, digits):
         button(page, digit).click()
 
 
+def personal_later(page):
+    """«Явки с кассы» (edge 036): after a PIN sign-in the desk offers «Начать смену»; not now."""
+    dialog = page.get_by_role('dialog', name='Личная смена')
+    dialog.get_by_role('button', name='Позже', exact=True).click()
+    expect(dialog).to_have_count(0)
+
+
 def toast(page, text):
     expect(page.locator('.pos-toast')).to_have_text(text)
 
@@ -120,6 +127,7 @@ with sync_playwright() as pw:
         expect(page.locator('.pin-connection')).to_have_text(TEST_LOCK)
         assert page.evaluate(HINT) is None
         pin(page, '2468')
+        personal_later(page)
         subtitle = page.locator('.shift-open-subtitle')
         expect(subtitle).to_contain_text('Абая 62 · ')
         expect(subtitle).to_contain_text('открывает Синтетический начальник (Начальник смены)')
@@ -142,6 +150,7 @@ with sync_playwright() as pw:
         paid_lock(page)
         capture(page, 'paid-lock-1366.png')
         pin(page, '1357')
+        personal_later(page)
         expect(page.get_by_text('Кассир' + CHIP, exact=True).first).to_be_visible()
         first = sell(page, 'cash')
         page.get_by_test_id('sale-receipt').click()
@@ -212,6 +221,7 @@ with sync_playwright() as pw:
 
         # The shift manager closes the sales shift: one receipt is still to punch.
         pin(page, '2468')
+        personal_later(page)
         nav.get_by_role('button', name=re.compile('^СМЕНА')).click()
         no_test_text(page, 'shift tab')
         button(page, 'Закрыть смену').click()
@@ -221,7 +231,11 @@ with sync_playwright() as pw:
         keys(page, '.ops-close .sale-keys', '6980')
         expect(page.get_by_test_id('ops-close-diff')).to_have_text('Расхождения нет')
         page.get_by_test_id('ops-close-next').click()
-        expect(step).to_have_text('4 · Чеки Webkassa')
+        # «Итоговое изъятие» (edge 033): by default all the counted cash leaves the drawer.
+        expect(step).to_have_text('3 · Итоговое изъятие')
+        expect(page.get_by_test_id('ops-close-diff')).to_contain_text('Остаток в кассе')
+        page.get_by_test_id('ops-close-next').click()
+        expect(step).to_have_text('5 · Чеки Webkassa')
         expect(page.get_by_test_id('ops-close-note')).to_contain_text('Не оформлено: 1 на 3 490 ₸')
         page.get_by_test_id('ops-close-next').click()
         page.get_by_test_id('ops-close-next').click()
@@ -229,6 +243,7 @@ with sync_playwright() as pw:
         keys(page, '.sale-pin', '2468')
         expect(page.get_by_test_id('ops-report-title')).to_have_text('Z-отчёт PickChick (не фискальный)')
         expect(page.locator('.ops-report')).to_contain_text('Чеки Webkassa: оформлено 1, не оформлено 1, не нужен 1')
+        expect(page.locator('.ops-report')).to_contain_text('Итоговое изъятие')
         toast(page, 'Смена закрыта. Не забудьте закрыть смену в кабинете Webkassa.')
         no_test_text(page, 'Z report')
         page.get_by_role('button', name='Готово · закрыть кассу').click()

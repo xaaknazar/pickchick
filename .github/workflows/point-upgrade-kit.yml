@@ -1,0 +1,253 @@
+name: Point upgrade kit
+
+# «Обновить сервер точки» 031-037 -> 038 (docs/operations/point-server-upgrade-038.md, «Где взять
+# набор»): the kit is built here instead of by hand on a Mac and kept as one artifact,
+# pickchick-point-upgrade-kit-<kit sha>, with SHA256SUMS.txt beside the kit folder.
+#   plan     scripts/point-upgrade-kit-inputs.py: release commit and complete green Foundation CI
+#            proof of every step (checked by check_ci of the builder itself)
+#   runtime  one archive per step from a clean checkout of its commit, by the
+#            scripts/build-windows-edge-runtime.py of that commit (as the Mac did)
+#   kit      scripts/build-point-upgrade-kit.py of the kit commit, SHA256SUMS.txt, upload
+#   windows  the kit's own upgrade-point-server.ps1 reads the downloaded kit under Windows
+#            PowerShell 5.1 (inspection only; a runner has no point server, nothing is changed)
+# No secrets: the run's read-only token lists CI runs and moves artifacts between jobs. The kit
+# holds files of the repository, runtime archives built from it and the public run/jobs records.
+
+on:
+  push:
+    branches: ['codex/**']
+    paths:
+      - 'scripts/build-point-upgrade-kit.py'
+      - 'scripts/point-upgrade-kit-inputs.py'
+      - 'scripts/build-windows-edge-runtime.py'
+      - 'infra/windows/upgrade-point-server.ps1'
+      - 'infra/windows/upgrade-wizard.ps1'
+      - 'infra/windows/PickChick-Obnovlenie.cmd'
+      - 'infra/windows/upgrade-kit-readme.txt'
+      - 'infra/windows/update-runtime-head-03[2-8].ps1'
+      - 'infra/windows/install-native-foundation.ps1'
+      - 'infra/windows/update-native-service.ps1'
+      - 'infra/windows/update-native-unified-menu.ps1'
+      - 'infra/windows/install-edge-backup.ps1'
+      - 'infra/windows/edge-backup-*.mjs'
+      - 'infra/windows/native-edge-backup-ledger.json'
+      - 'tests/operations/test_point_upgrade_kit_workflow.py'
+      - '.github/workflows/point-upgrade-kit.yml'
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Kit commit, full SHA (empty = head of the branch the run starts on)'
+        required: false
+        default: ''
+      from_schema:
+        description: 'First step of the kit (32 serves any point at 031..037)'
+        type: choice
+        options: ['32', '33', '34', '35', '36', '37', '38']
+        default: '32'
+      pins:
+        description: 'Optional step commits, e.g. "037=<sha> 038=<sha>" (empty = newest green commit of each step)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: point-upgrade-kit-${{ github.ref }}-${{ inputs.source_sha || github.sha }}
+  cancel-in-progress: true
+
+env:
+  KIT_SHA: ${{ inputs.source_sha || github.sha }}
+
+defaults:
+  run:
+    # -eo pipefail: a failing builder is not hidden behind tee.
+    shell: bash
+
+jobs:
+  plan:
+    name: Release commit and CI proof of every step
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.choose.outputs.matrix }}
+    steps:
+      - name: The kit commit is a full SHA
+        run: |
+          if ! [[ "$KIT_SHA" =~ ^[a-f0-9]{40}$ ]]; then echo "::error::source_sha must be a full commit SHA"; exit 1; fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.KIT_SHA }}
+          # Every step commit is an ancestor of the kit commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Choose the step commits and save their CI proofs
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_SCHEMA: ${{ inputs.from_schema || '32' }}
+          PINS: ${{ inputs.pins }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$KIT_SHA"
+          python3 scripts/point-upgrade-kit-inputs.py --rev "$KIT_SHA" --from "$FROM_SCHEMA" --pins "$PINS" \
+            --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/inputs"
+          echo "matrix=$(cat "$RUNNER_TEMP/inputs/matrix.json")" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Point upgrade kit of \`$KIT_SHA\`"
+            echo
+            echo '| Step | Commit | Foundation CI |'
+            echo '| --- | --- | --- |'
+            jq -r '.[] | "| \(.step) | `\(.commit)` | \(.ciRunUrl) |"' "$RUNNER_TEMP/inputs/steps.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: point-upgrade-inputs
+          path: ${{ runner.temp }}/inputs/
+          if-no-files-found: error
+          retention-days: 3
+
+  runtime:
+    name: Runtime archive of step ${{ matrix.step }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install the package manager of that commit
+        run: |
+          manager="$(node -p "String(require('./package.json').packageManager || '').split('+')[0]")"
+          if ! [[ "$manager" =~ ^pnpm@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::no pinned pnpm in package.json"; exit 1; fi
+          npm install --global "$manager"
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build the Windows runtime archive of the step commit
+        env:
+          STEP: ${{ matrix.step }}
+          STEP_COMMIT: ${{ matrix.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$STEP_COMMIT"
+          mkdir -p "$RUNNER_TEMP/runtime"
+          python3 scripts/build-windows-edge-runtime.py --output "$RUNNER_TEMP/runtime/runtime-$STEP"
+          rm -rf "$RUNNER_TEMP/runtime/runtime-$STEP"
+          sha256sum "$RUNNER_TEMP/runtime/runtime-$STEP.zip"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: point-upgrade-runtime-${{ matrix.step }}
+          path: ${{ runner.temp }}/runtime/runtime-${{ matrix.step }}.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  kit:
+    name: Kit, SHA256SUMS and artifact
+    needs: [plan, runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      kit_id: ${{ steps.build.outputs.kit_id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.KIT_SHA }}
+          persist-credentials: false
+      - name: Fetch the step inputs and runtime archives of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -p 'point-upgrade-*' -D "$RUNNER_TEMP/in"
+      - name: Build the kit with scripts/build-point-upgrade-kit.py
+        id: build
+        run: |
+          test "$(git rev-parse HEAD)" = "$KIT_SHA"
+          in="$RUNNER_TEMP/in"
+          args=()
+          while read -r step commit; do
+            args+=(--step "$step" "$commit" "$in/point-upgrade-runtime-$step/runtime-$step.zip" "$in/point-upgrade-inputs/ci-proof-$step.json")
+          done < <(jq -r '.[] | "\(.step) \(.commit)"' "$in/point-upgrade-inputs/steps.json")
+          mkdir -p "$RUNNER_TEMP/kit"
+          python3 scripts/build-point-upgrade-kit.py --output "$RUNNER_TEMP/kit/PickChick-Obnovlenie" --kit-commit "$KIT_SHA" "${args[@]}" | tee "$RUNNER_TEMP/build.txt"
+          kit_id="$(awk '$1 == "KIT" { print $2 }' "$RUNNER_TEMP/build.txt")"
+          [[ "$kit_id" =~ ^[a-f0-9]{12}$ ]]
+          echo "kit_id=$kit_id" >> "$GITHUB_OUTPUT"
+      - name: No credentials in the kit
+        run: |
+          cd "$RUNNER_TEMP/kit"
+          # Runtime archives are built from the repository, which holds no secrets (AGENTS.md); the
+          # text files and CI records are scanned here.
+          if grep -rlE --exclude='*.zip' 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|postgres(ql)?://[^:/@[:space:]]+:[^@[:space:][$]+@' PickChick-Obnovlenie; then
+            echo "::error::credential-like text in the kit"; exit 1
+          fi
+      - name: SHA256SUMS.txt beside the kit folder
+        run: |
+          cd "$RUNNER_TEMP/kit"
+          find PickChick-Obnovlenie -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          sha256sum --check --strict --quiet SHA256SUMS.txt
+          {
+            echo
+            echo "Kit code \`${{ steps.build.outputs.kit_id }}\` (first 12 characters of SHA-256 of upgrade-kit.json)."
+            echo "Artifact: \`pickchick-point-upgrade-kit-$KIT_SHA\` ($(find PickChick-Obnovlenie -type f | wc -l) files, $(du -sh PickChick-Obnovlenie | cut -f1))."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pickchick-point-upgrade-kit-${{ env.KIT_SHA }}
+          path: |
+            ${{ runner.temp }}/kit/PickChick-Obnovlenie/
+            ${{ runner.temp }}/kit/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: The kit reads clean under Windows PowerShell 5.1
+    needs: kit
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the kit artifact
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY -n "pickchick-point-upgrade-kit-$env:KIT_SHA" -D "$env:RUNNER_TEMP\kit"
+      - name: SHA256SUMS.txt, parse and inspection by the kit's own orchestrator
+        shell: powershell
+        env:
+          KIT_ID: ${{ needs.kit.outputs.kit_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Windows PowerShell 5.1 required' }
+          Set-Location "$env:RUNNER_TEMP\kit"
+          if (-not (Test-Path -LiteralPath 'PickChick-Obnovlenie\upgrade-kit.json')) { throw 'the artifact has no PickChick-Obnovlenie folder' }
+          # The same check the runbook gives the owner («Где взять набор»).
+          $bad=0; Get-Content -LiteralPath .\SHA256SUMS.txt -Encoding UTF8 | ForEach-Object { $h,$p=$_ -split '  ',2; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $h){$bad++; "BAD $p"} }; if($bad){'NOT OK'}else{'OK'}
+          if ($bad) { throw 'SHA256SUMS.txt does not match' }
+          $code = (Get-FileHash -LiteralPath 'PickChick-Obnovlenie\upgrade-kit.json' -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 12)
+          if ($code -ne $env:KIT_ID) { throw "kit code $code differs from the build ($env:KIT_ID)" }
+          foreach ($script in @('PickChick-Obnovlenie\upgrade-wizard.ps1', 'PickChick-Obnovlenie\windows\upgrade-point-server.ps1')) {
+            $tokens = $null; $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { $errors | ForEach-Object { Write-Host $_.Message }; throw "$script does not parse" }
+          }
+          # Inspection without -Apply: the kit, every archive and CI proof pass; then it stops at the
+          # missing point server of the runner (INSPECT_FAILED), before anything could change.
+          $ErrorActionPreference = 'Continue'
+          $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kit\PickChick-Obnovlenie\windows\upgrade-point-server.ps1" 2>&1 | ForEach-Object { [string]$_ })
+          $ErrorActionPreference = 'Stop'
+          $out | ForEach-Object { Write-Host $_ }
+          $line = @($out | Where-Object { $_.StartsWith('RESULT ') })
+          if ($line.Count -ne 1) { throw 'no single RESULT line' }
+          $result = $line[0].Substring(7) | ConvertFrom-Json
+          if ($result.kit -ne $env:KIT_ID -or $result.code -ne 'INSPECT_FAILED' -or $result.phase -ne 'inspect' -or $result.detail -notmatch 'foundation-state') {
+            throw 'the orchestrator did not accept the kit (expected INSPECT_FAILED at the missing point server)'
+          }
+          exit 0
+
+# A green run proves the kit is complete and self-consistent for the commits it names. It does not
+# replace the first run on the test monoblock (runbook, «Сначала Claude на тестовом моноблоке»).

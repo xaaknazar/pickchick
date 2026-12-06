@@ -11,6 +11,33 @@ export class ApiError extends Error {
 export type Request = { method?: 'GET' | 'PUT' | 'POST'; body?: unknown };
 export type Transport = (path: string, token: string, options?: Request) => Promise<unknown>;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+/** Any UUID shape: the edge staff ids of the journal are derived (version 8) or random. */
+const ANY_UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/**
+ * «Журнал событий» (cloud 101): from/to (both or none), scope, type, source, person, receipt and
+ * text (a part of the reason, one line of at most 100 signs); each at most once. The server checks
+ * the 31 days and the rest again.
+ */
+function journalQuery(search: string | undefined) {
+  if (search === undefined) return true;
+  if (search.length > 1600) return false;
+  const q = new URLSearchParams(search);
+  const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt', 'text'];
+  const one = (k: string, re: RegExp) => q.get(k) === null || re.test(q.get(k) ?? '');
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  return (
+    [...q.keys()].every((k) => known.includes(k) && q.getAll(k).length === 1) &&
+    (q.get('from') === null) === (q.get('to') === null) &&
+    one('from', day) &&
+    one('to', day) &&
+    one('scope', /^(branch|all)$/) &&
+    one('type', /^[a-z_]{1,24}$/) &&
+    one('source', /^(pos|office)$/) &&
+    one('person', new RegExp(`^(employee|staff|manager):${ANY_UUID}$`)) &&
+    one('receipt', /^[1-9]\d{0,8}$/) &&
+    one('text', /^[^\p{Cc}]{1,100}$/u)
+  );
+}
 /** Lane bo-ui (audit F10): GET .../ops/orders, the order registry on the server. */
 function ordersQuery(q: URLSearchParams) {
   const keys = ['start_date', 'end_date', 'q', 'channel', 'terminal_id', 'sort', 'page'];
@@ -227,6 +254,25 @@ export function allowedPath(path: string): boolean {
       (terminal === null || new RegExp(`^${UUID}$`).test(terminal))
     );
   }
+  // «Кассовые смены» (stage 4, cloud 095): a window of Almaty days, optionally one cash desk and
+  // only the accepted shifts.
+  if (new RegExp(`^operations/branches/${UUID}/ops/cash-shifts$`).test(pathname)) {
+    const q = new URLSearchParams(search ?? '');
+    const terminal = q.get('terminal_id');
+    const accepted = q.get('accepted');
+    return (
+      (search?.length ?? 0) <= 200 &&
+      [...q.keys()].every((k) => ['from', 'to', 'terminal_id', 'accepted'].includes(k)) &&
+      q.getAll('from').length === 1 &&
+      q.getAll('to').length === 1 &&
+      q.getAll('terminal_id').length <= 1 &&
+      q.getAll('accepted').length <= 1 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') ?? '') &&
+      /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') ?? '') &&
+      (terminal === null || new RegExp(`^${UUID}$`).test(terminal)) &&
+      (accepted === null || accepted === 'only')
+    );
+  }
   // Lane bo-ui (audit F10): the order registry of a date window on the server.
   if (new RegExp(`^operations/branches/${UUID}/ops/orders$`).test(pathname))
     return (search?.length ?? 0) <= 300 && ordersQuery(new URLSearchParams(search ?? ''));
@@ -255,8 +301,9 @@ export function allowedPath(path: string): boolean {
       (q.get('date') === null || /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') ?? ''))
     );
   }
+  // «Состав кассы» (05.12.2026, cloud 097): delivery=status alone, the state for the cabinet.
   if (new RegExp(`^operations/branches/${UUID}/ops/staff-roster$`).test(pathname))
-    return search === undefined;
+    return search === undefined || search === 'delivery=status';
   // Бухгалтер-калькулятор (28.11): the costing card takes no query.
   if (new RegExp(`^operations/branches/${UUID}/ops/costing$`).test(pathname))
     return search === undefined;
@@ -267,8 +314,10 @@ export function allowedPath(path: string): boolean {
     const date = q.get('date');
     return (
       (search?.length ?? 0) <= 200 &&
-      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes.
-      (q.get('menu') === null || (q.get('menu') === 'dishes' && [...q.keys()].length === 1)) &&
+      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes; «Цены Wolt из
+      // iiko» (06.12): menu=wolt_prices alone.
+      (q.get('menu') === null ||
+        (['dishes', 'wolt_prices'].includes(q.get('menu') ?? '') && [...q.keys()].length === 1)) &&
       // «Акт реализации» (stage 3, 02.12): realization=<day> alone.
       (q.get('realization') === null ||
         (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
@@ -341,6 +390,16 @@ export function allowedPath(path: string): boolean {
   // a window (the server checks the 92 days), optionally of one employee or one station.
   if (new RegExp(`^operations/branches/${UUID}/ops/staff-assignments$`).test(pathname))
     return (search?.length ?? 0) <= 200 && assignmentQuery(new URLSearchParams(search ?? ''));
+  // «Администрирование» (cloud 100): the people and the roles, and their commands; «Настройки
+  // точки» (cloud 102), saved through the commands of the branch; no query.
+  if (
+    search === undefined &&
+    new RegExp(`^operations/branches/${UUID}/admin/(?:users|commands|settings)$`).test(pathname)
+  )
+    return true;
+  // «Журнал событий» (cloud 101): a period of Almaty days and the filters, each at most once.
+  if (new RegExp(`^operations/branches/${UUID}/admin/journal$`).test(pathname))
+    return journalQuery(search);
   if (new RegExp(`^operations/branches/${UUID}$`).test(pathname)) return reportQuery(search ?? '');
   return (
     search === undefined &&
@@ -365,7 +424,10 @@ function assignmentQuery(q: URLSearchParams) {
     (q.get('station_code') === null || /^[a-z][a-z0-9_]{1,39}$/.test(q.get('station_code') ?? ''))
   );
 }
-export async function staffAuth(action: 'session' | 'login' | 'logout', body?: unknown) {
+export async function staffAuth(
+  action: 'session' | 'login' | 'logout' | 'invite' | 'accept',
+  body?: unknown,
+) {
   const response = await fetch(`/backoffice/auth/${action}`, {
     method: action === 'session' ? 'GET' : 'POST',
     credentials: 'same-origin',
@@ -384,10 +446,23 @@ export async function staffAuth(action: 'session' | 'login' | 'logout', body?: u
         ? 'RATE_LIMITED'
         : response.status === 401
           ? 'LOGIN_FAILED'
-          : 'SERVICE_UNAVAILABLE',
+          : // Cloud 100, the invite link: unknown or used (404), a password the server refused.
+            response.status === 404 && (action === 'invite' || action === 'accept')
+            ? 'NOT_FOUND'
+            : response.status === 400 && action === 'accept'
+              ? 'INVALID_REQUEST'
+              : 'SERVICE_UNAVAILABLE',
       response.status,
     );
-  return (await response.json()) as { enabled?: boolean; authenticated?: boolean; ok?: boolean };
+  return (await response.json()) as {
+    enabled?: boolean;
+    authenticated?: boolean;
+    ok?: boolean;
+    /** Cloud 100: the server signs people in from the cabinet accounts too (invite links). */
+    invites?: boolean;
+    username?: string;
+    name?: string;
+  };
 }
 const errorCodes = [
   'INVALID_REQUEST',
@@ -802,6 +877,15 @@ const reasons: Record<string, string> = {
     'Встроенные причины удаления можно скрыть, но не удалить. Обновите страницу и повторите.',
   REGISTER_NO_ACTIVE_REASON:
     'Оставьте на кассе хотя бы одну причину удаления: иначе кассир не сможет оформить возврат.',
+  // «ПИН для кассы» (05.12.2026, cloud 097, staff_pin_set / staff_pin_clear).
+  STAFF_PIN_TAKEN:
+    'Этот ПИН уже у другого сотрудника точки. Придумайте другой: у каждого на кассе свой ПИН.',
+  STAFF_PIN_NO_ACCESS:
+    'ПИН для кассы задают только работающему сотруднику с доступом к кассе (кассир или начальник смены).',
+  STAFF_ROSTER_LIMIT:
+    'С доступом к кассе больше 200 сотрудников: столько касса не принимает. Уберите доступ у тех, кто не работает на кассе.',
+  STAFF_ROSTER_READ_ONLY:
+    'Состав кассы на сервере пока только для просмотра, поэтому изменение не сохранено. Сообщите владельцу.',
   KIOSK_BRANCH_VERSION: 'Настройку уже изменили. Список обновлён - проверьте и повторите.',
   // «Добавить кассу» (owner 02.12.2026): the point server does not know desk codes yet.
   EDGE_UPDATE_REQUIRED:

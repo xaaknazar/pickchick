@@ -161,6 +161,9 @@ export function navigationIcon(name: string) {
     nomenclature: 'M5 3h10l4 4v14H5zM15 3v4h4M8 11h8M8 15h8M8 19h5',
     // «Справочники кассы» (04.12): a cash desk with its list.
     register: 'M4 12h16v8H4zM7 12V4h10v8M10 7h4M10 9.5h4M8 16h2M14 16h2',
+    // «Администрирование» (cloud 100): a shield with a person.
+    admin:
+      'M12 3l8 3v6c0 4.5-3.4 7.8-8 9-4.6-1.2-8-4.5-8-9V6zM12 8.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4M8.5 16.5a3.5 3.5 0 0 1 7 0',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');

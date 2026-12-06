@@ -108,7 +108,7 @@ const PricedCatalog = z.object({
       kind: z.enum(['item', 'combo', 'set']).default('item'),
       price_minor: minor,
       channel_prices_minor: z
-        .object({ yandex_eda: minor.optional(), glovo: minor.optional() })
+        .object({ yandex_eda: minor.optional(), glovo: minor.optional(), wolt: minor.optional() })
         .partial()
         .optional(),
       modifier_groups: z
@@ -152,8 +152,8 @@ export function menuRows(payload: unknown): MenuRow[] {
       hall: true,
       glovo: ch.glovo !== undefined,
       yandex_eda: ch.yandex_eda !== undefined,
-      // No Wolt channel in the catalog yet (owner's iiko has Wolt dishes): link only.
-      wolt: false,
+      // Wolt (cloud 096): the catalog has the channel price, like Glovo.
+      wolt: ch.wolt !== undefined,
     };
     rows.push({
       catalog_key: p.id,
@@ -167,7 +167,7 @@ export function menuRows(payload: unknown): MenuRow[] {
         hall: p.price_minor,
         glovo: ch.glovo ?? null,
         yandex_eda: ch.yandex_eda ?? null,
-        wolt: null,
+        wolt: ch.wolt ?? null,
       },
     });
     for (const g of p.modifier_groups)
@@ -185,7 +185,7 @@ export function menuRows(payload: unknown): MenuRow[] {
             hall: o.price_delta_minor,
             glovo: sold.glovo ? o.price_delta_minor : null,
             yandex_eda: sold.yandex_eda ? o.price_delta_minor : null,
-            wolt: null,
+            wolt: sold.wolt ? o.price_delta_minor : null,
           },
         });
   }

@@ -153,5 +153,40 @@
     "version": "031_edge_register_settings.sql",
     "checksum": "966e7fb524a5b853fc657008a7289e4375e82013b4e8ad151367fd484e0102f6",
     "scope": "edge"
+  },
+  {
+    "version": "032_edge_pos_discounts.sql",
+    "checksum": "5f72d3d1c8dcc3ec8ea218e1164e808097cf4bbe51225c283f2f7b158b9db830",
+    "scope": "edge"
+  },
+  {
+    "version": "033_edge_cash_shift_final_withdrawal.sql",
+    "checksum": "23ba0b51980ba9fbada91b2e9cf33c225ae0f322cfc32525c35f98946c7a005c",
+    "scope": "edge"
+  },
+  {
+    "version": "034_edge_wolt_channel.sql",
+    "checksum": "76c88c2aeba155e67d8538dcea9ae3cbb101e8722655be442d43f07d9ce2c01d",
+    "scope": "edge"
+  },
+  {
+    "version": "035_edge_staff_roster.sql",
+    "checksum": "da4bfb4db9ff5df2ecbca9019ca5c84aa416b5a2ea6d3fc499c8c451f3ce27fa",
+    "scope": "edge"
+  },
+  {
+    "version": "036_edge_personal_shifts.sql",
+    "checksum": "a7e18d93be0bbce5ed99c62a096a0b641dce49b1c021f0ae03c2d86d808b06fb",
+    "scope": "edge"
+  },
+  {
+    "version": "037_edge_event_journal.sql",
+    "checksum": "40ad0cfd0c9a6a0fb4760fe08e0c80515277d9b47a971a1cfcec490e618c0965",
+    "scope": "edge"
+  },
+  {
+    "version": "038_edge_receipt_texts.sql",
+    "checksum": "a9f05e72413e20ae3c5eff696f9664b8af3509fc17637101fdcef62049886cbe",
+    "scope": "edge"
   }
 ]
