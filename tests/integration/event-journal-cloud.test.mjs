@@ -15,6 +15,7 @@ import {
   SYSTEM_ROLE_IDS,
   designateBackoffice,
   edgeStaffId,
+  foldSql,
   grantBackoffice,
   systemRolePermissions,
 } from '../../packages/backoffice-core/dist/index.js';
@@ -416,4 +417,76 @@ test('journal: cash desk and office in one list, named by the card, a void once,
     const all = await read(c.manager.token, { from: DAY, to: DAY, scope: 'all' });
     assert.ok(all.branches.some((b) => b.id === c.branch));
     assert.equal(all.events.length, day.events.length);
+  }));
+
+test('search by the reason: in SQL, any case, ё as е, %, _ and \\ mean themselves, any locale', () =>
+  setup(async (c) => {
+    const staff = edgeStaffId(c.cashier, 'cashier');
+    const minutesAgo = (n) => new Date(Date.now() - n * 60_000).toISOString();
+    const movement = (sequence, n, reason) =>
+      audit(c.branch, sequence, {
+        staff_id: staff,
+        action: 'cash_shift.movement',
+        occurred_at: minutesAgo(n),
+        details: { cash_shift_id: randomUUID(), direction: 'out', amount_minor: '500', reason },
+      });
+    const events = [
+      movement(1, 9, 'Инкассация 50% выручки'),
+      movement(2, 8, 'Инкассация 500 тенге'),
+      movement(3, 7, 'Ёлка_у_входа'),
+      movement(4, 6, 'Путь C:\\касса'),
+      audit(c.branch, 5, { staff_id: staff, occurred_at: minutesAgo(5) }),
+    ];
+    assert.deepEqual(await c.receive(events), {
+      receipts: events.map((e) => posSaleReceiptFor(e)),
+    });
+    const reasons = async (text, extra = {}) =>
+      (await c.journal.read(c.manager.token, c.branch, { text, ...extra })).events.map(
+        (e) => e.reason,
+      );
+    // Without the text: also the sign-in, the device and the access of the setup.
+    const all = await c.journal.read(c.manager.token, c.branch, {});
+    assert.equal(all.text, null);
+    assert.ok(all.events.length > 6, String(all.events.length));
+    assert.deepEqual(await reasons('ИНКАССАЦИЯ'), [
+      'Инкассация 500 тенге',
+      'Инкассация 50% выручки',
+    ]);
+    assert.deepEqual(await reasons('50%'), ['Инкассация 50% выручки']);
+    assert.deepEqual(await reasons('%'), ['Инкассация 50% выручки']);
+    assert.deepEqual(await reasons('5_0'), []);
+    assert.deepEqual(await reasons('_у_'), ['Ёлка_у_входа']);
+    assert.deepEqual(await reasons('елка'), ['Ёлка_у_входа']);
+    assert.deepEqual(await reasons('ЁЛКА'), ['Ёлка_у_входа']);
+    assert.deepEqual(await reasons('c:\\'), ['Путь C:\\касса']);
+    // The cabinet: the reason of the card the manager saved.
+    const office = await c.journal.read(c.manager.token, c.branch, { text: 'проверка ЖУРНАЛА' });
+    assert.deepEqual(
+      office.events.map((e) => [e.source, e.text]),
+      [['office', 'Карточка сотрудника сохранена']],
+    );
+    assert.equal(office.text, 'проверка ЖУРНАЛА');
+    // Together with the other filters, inside the window of at most 31 days.
+    assert.deepEqual(await reasons('инкассация', { type: 'login' }), []);
+    assert.deepEqual(await reasons('инкассация', { source: 'office' }), []);
+    assert.deepEqual(await reasons('инкассация', { person: `employee:${c.cashier}` }), [
+      'Инкассация 500 тенге',
+      'Инкассация 50% выручки',
+    ]);
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());
+    await assert.rejects(
+      c.journal.read(c.manager.token, c.branch, { text: 'размен', from: '2026-01-01', to: day }),
+      { code: 'INVALID_REQUEST' },
+    );
+    for (const text of ['', '   ', 'x'.repeat(101), 'a\u0000b'])
+      await assert.rejects(c.journal.read(c.manager.token, c.branch, { text }), {
+        code: 'INVALID_REQUEST',
+      });
+    // The folding needs no collation: the same answer under the C locale of a point database.
+    const [folded] = await c.q(
+      `SELECT ${foldSql('$1::text COLLATE "C"')} AS v, ${foldSql('$1::text COLLATE "C"')}
+         LIKE ${foldSql('$2::text COLLATE "C"')} ESCAPE '\\' AS hit`,
+      ['ЁЛКА Әже ҒҚҢӨҰҮҺІ Abc', '%ӘЖЕ%'],
+    );
+    assert.deepEqual(folded, { v: 'елка әже ғқңөұүһі abc', hit: true });
   }));

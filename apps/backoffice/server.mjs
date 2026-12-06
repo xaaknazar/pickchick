@@ -498,17 +498,18 @@ export const allowed = (method, path) => {
   if (method === 'GET' && new RegExp(`^/v1/admin/backoffice/branches/${UUID}$`, 'i').test(pathname))
     return reportQuery(search ?? '');
   // «Администрирование» -> «Журнал событий» (cloud 101): one read of a period with its filters,
-  // each at most once; the server checks the 31 days and the right audit.read again.
+  // each at most once; the server checks the 31 days and the right audit.read again. `text` is a
+  // part of the reason: one line of at most 100 signs (percent-encoded up to 6 bytes each).
   if (
     method === 'GET' &&
     new RegExp(`^/v1/admin/backoffice/branches/${UUID}/admin/journal$`, 'i').test(pathname)
   ) {
     if (search === undefined) return true;
     const q = new URLSearchParams(search);
-    const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt'];
+    const known = ['from', 'to', 'scope', 'type', 'source', 'person', 'receipt', 'text'];
     const one = (k, re) => q.get(k) === null || re.test(q.get(k) ?? '');
     return (
-      search.length <= 400 &&
+      search.length <= 1600 &&
       [...q.keys()].every((k) => known.includes(k) && q.getAll(k).length === 1) &&
       (q.get('from') === null) === (q.get('to') === null) &&
       one('from', /^\d{4}-\d{2}-\d{2}$/) &&
@@ -520,7 +521,8 @@ export const allowed = (method, path) => {
         'person',
         /^(employee|staff|manager):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
       ) &&
-      one('receipt', /^[1-9]\d{0,8}$/)
+      one('receipt', /^[1-9]\d{0,8}$/) &&
+      one('text', /^[^\p{Cc}]{1,100}$/u)
     );
   }
   // «Администрирование» -> «Пользователи» и «Роли» (cloud 100): one read, one command route;

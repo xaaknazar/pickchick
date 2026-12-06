@@ -227,3 +227,58 @@ test('CSV: BOM, «;», quoted cells, Almaty time, no formula from people', () =>
   );
   for (const cell of rows.flat()) assert.doesNotMatch(cell, /[—–]/);
 });
+
+test('search by the reason: one line of at most 100 signs, sent trimmed, shown and in the CSV name', () => {
+  const f = defaultFilters(new Date('2026-11-19T05:00:00Z'));
+  assert.equal(f.text, '');
+  assert.equal(filtersProblem({ ...f, text: '  размен 50% ' }), null);
+  assert.equal(
+    filtersProblem({ ...f, text: 'x'.repeat(101) }),
+    'Текст поиска - не больше 100 знаков.',
+  );
+  assert.equal(
+    filtersProblem({ ...f, text: 'a\tb' }),
+    'Текст поиска - одной строкой, без служебных символов.',
+  );
+  // Only a usable text leaves, trimmed and encoded; % and _ stay as they are.
+  const q = journalQuery({ ...f, text: '  размен 50%_ ' });
+  assert.equal(
+    q,
+    `from=2026-11-19&to=2026-11-19&text=${encodeURIComponent('размен 50%_').replaceAll('%20', '+')}`,
+  );
+  assert.equal(new URL(`http://x/?${q}`).searchParams.get('text'), 'размен 50%_');
+  assert.equal(journalQuery({ ...f, text: '   ' }), 'from=2026-11-19&to=2026-11-19');
+  assert.equal(journalQuery({ ...f, text: 'x'.repeat(101) }), 'from=2026-11-19&to=2026-11-19');
+  // The cabinet and its proxy pass the text once, one line, a full Cyrillic text of 100 signs too.
+  const path = (s) => `operations/branches/${B1}/admin/journal?${s}`;
+  const proxy = (s) => `/v1/admin/backoffice/branches/${B1}/admin/journal?${s}`;
+  const long = journalQuery({
+    ...f,
+    all: true,
+    type: 'void',
+    person: STAFF,
+    text: 'ж'.repeat(100),
+  });
+  for (const [s, ok] of [
+    [q, true],
+    [long, true],
+    [`${q}&text=x`, false],
+    ['from=2026-11-19&to=2026-11-19&text=', false],
+    [`from=2026-11-19&to=2026-11-19&text=${encodeURIComponent('a\nb')}`, false],
+    [`from=2026-11-19&to=2026-11-19&text=${'x'.repeat(101)}`, false],
+  ]) {
+    assert.equal(allowedPath(path(s)), ok, `cabinet ${s}`);
+    assert.equal(allowed('GET', proxy(s)), ok, `proxy ${s}`);
+  }
+  // The answer: no text from an older server, the text of the search otherwise.
+  assert.equal(parseJournal(answer([voided])).text, null);
+  const found = parseJournal(answer([voided], { text: 'ошибка' }));
+  assert.equal(found.text, 'ошибка');
+  assert.equal(csvName(found), 'pickchick-journal-2026-11-19-2026-11-19-search.csv');
+  assert.throws(() => parseJournal(answer([voided], { text: 'x'.repeat(101) })), {
+    message: 'INVALID_RESPONSE',
+  });
+  assert.throws(() => parseJournal(answer([voided], { text: 5 })), {
+    message: 'INVALID_RESPONSE',
+  });
+});

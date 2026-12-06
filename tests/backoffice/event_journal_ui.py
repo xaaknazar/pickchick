@@ -72,6 +72,24 @@ with sync_playwright() as p:
     assert '"12345,50"' in lines[1], lines[1]
     assert "\"'=SUM(A1) размен\"" in lines[1], lines[1]
 
+    # The search by the reason: any case; the CSV is what was found.
+    page.get_by_test_id("ej-type").select_option(value="")
+    page.get_by_test_id("ej-text").fill("РАЗМЕН")
+    page.get_by_test_id("ej-show").click()
+    expect(rows).to_have_count(1)
+    expect(rows.nth(0)).to_contain_text("Внесение")
+    expect(page.get_by_test_id("ej-summary")).to_contain_text("Причина содержит «РАЗМЕН».")
+    with page.expect_download() as info:
+        page.get_by_test_id("ej-csv").click()
+    assert info.value.suggested_filename.endswith("-search.csv"), info.value.suggested_filename
+    found = open(info.value.path(), "rb").read().decode("utf-8")[1:].split("\r\n")
+    assert len(found) == 2 and "размен" in found[1], found
+    page.get_by_test_id("ej-text").fill("нет такой причины")
+    page.get_by_test_id("ej-show").click()
+    expect(rows).to_have_count(0)
+    page.screenshot(path=f"{SHOTS}/journal-search-1280.png", full_page=True)
+    page.get_by_test_id("ej-text").fill("")
+
     # The employee filter: the names of the answer.
     page.get_by_test_id("ej-type").select_option(value="")
     page.get_by_test_id("ej-person").select_option(label="Синтетическая Алия")
