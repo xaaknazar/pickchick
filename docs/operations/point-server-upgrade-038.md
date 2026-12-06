@@ -12,7 +12,8 @@
 [036 -> 037](backoffice-admin.md#действующая-точка-036---037),
 [037 -> 038](backoffice-admin.md#действующая-точка-037---038)). Инструмент -
 `infra/windows/upgrade-point-server.ps1`, мастер для владельца - `infra/windows/upgrade-wizard.ps1`,
-сборка набора - `scripts/build-point-upgrade-kit.py`, проверки -
+сборка набора - `scripts/build-point-upgrade-kit.py` в GitHub Actions
+(`.github/workflows/point-upgrade-kit.yml`, раздел [«Где взять набор»](#где-взять-набор)), проверки -
 `tests/operations/test_windows_point_upgrade_038.py`. Ни на тестовом моноблоке, ни на точке ещё
 не запускался: первым его проверяет Claude на тестовом моноблоке (ниже), только потом флешка
 уходит владельцу.
@@ -152,7 +153,60 @@ lastBackup=<схема, время, папка>`, `DETAIL` (текст без а
 | `RUNTIME_VERIFY_REFUSED`, `RUNTIME_APPLY_FAILED`      | head отказал (его текст в журнале)                                       |
 | `START_FAILED`, `HEALTH_FAILED`                       | новый рантайм стоит, не всё поднялось                                    |
 
-## Сборка набора (Claude, на Mac)
+## Где взять набор
+
+Набор собирает GitHub Actions, вручную на Mac его больше не собирают. Workflow
+`.github/workflows/point-upgrade-kit.yml` («Point upgrade kit») запускается сам при push в
+`codex/**`, если изменились набор, его инструменты или сборщик, и вручную: Actions -> «Point upgrade
+kit» -> «Run workflow» (`source_sha` - коммит набора, пусто = голова ветки; `from_schema` 32
+подходит любой точке 031-037; `pins` - по желанию свои коммиты шагов, `037=<sha> 038=<sha>`).
+
+Что делает workflow (то, что раньше делалось на Mac руками, шаги 1-4 раздела ниже):
+
+1. `scripts/point-upgrade-kit-inputs.py`: для каждого шага NN выбирает самый новый коммит-предок
+   коммита набора, где в `db/edge/migrations` ровно первые NN миграций журнала коммита набора (имена
+   и SHA-256), сборщик рантайма кладёт инструмент шага, и есть успешный прогон Foundation CI, который
+   принимает `check_ci` сборщика набора (11 заданий `Assert-UnifiedCi`). Сохраняет `run`/`jobs`
+   этого прогона как `ci-proof-0NN.json` (только чтение API токеном прогона).
+2. Для каждого выбранного коммита - чистая копия, `pnpm install --frozen-lockfile` и
+   `scripts/build-windows-edge-runtime.py` **этого** коммита (ubuntu, как `point-server-install.yml`).
+3. `scripts/build-point-upgrade-kit.py` из коммита набора, затем `SHA256SUMS.txt` по всем файлам
+   набора и поиск похожего на ключи и пароли в текстовых файлах набора.
+4. На `windows-2022` под Windows PowerShell 5.1: сверка `SHA256SUMS.txt` той же командой, что ниже,
+   и проверка самим `windows\upgrade-point-server.ps1` без `-Apply` - набор, каждый архив и
+   CI-доказательство приняты, остановка на отсутствующем сервере точки (`INSPECT_FAILED`).
+
+Результат - один artifact прогона `pickchick-point-upgrade-kit-<sha набора>` (хранится 30 дней):
+папка `PickChick-Obnovlenie` и рядом `SHA256SUMS.txt`. Коммиты шагов и ссылки на их CI - в Summary
+прогона, там же код набора. Скачать: страница прогона -> Artifacts, или
+`gh run download <run> -R xaaknazar/pickchick -n pickchick-point-upgrade-kit-<sha>`.
+
+Проверка после скачивания и распаковки, в папке, где лежат `SHA256SUMS.txt` и `PickChick-Obnovlenie`:
+
+- Mac/Linux: `shasum -a 256 -c SHA256SUMS.txt` (или `sha256sum -c SHA256SUMS.txt`) - все строки `OK`;
+- Windows (PowerShell), должно напечатать `OK`:
+
+  ```powershell
+  $bad=0; Get-Content -LiteralPath .\SHA256SUMS.txt -Encoding UTF8 | ForEach-Object { $h,$p=$_ -split '  ',2; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $h){$bad++; "BAD $p"} }; if($bad){'NOT OK'}else{'OK'}
+  ```
+
+Код набора - первые 12 знаков SHA-256 `upgrade-kit.json` (строка `upgrade-kit.json` в
+`SHA256SUMS.txt`) - должен совпасть с кодом в Summary прогона и с тем, что печатает мастер. На
+флешку копируется только папка `PickChick-Obnovlenie`.
+
+Если для шага нет коммита с зелёной CI, прогон останавливается на `plan` с
+`INPUTS_INVALID: step 0NN: no commit ...`. На 06.12.2026 так со **схемой 037**: у всех девяти
+коммитов с ровно 37 миграциями нет успешного прогона Foundation CI (единственный, PR-прогон
+47573299525 коммита `787d953`, упал). Нужен один шаг человека, у которого есть право push:
+поставить ветку на самый новый из них и вручную запустить на ней Foundation CI (так получен
+прогон шага 032), например
+`git push origin f29a71641d34f7c6dd5a0dd680ad66b216ba7eb7:refs/heads/kit-step-037` и
+`gh workflow run ci.yml -R xaaknazar/pickchick --ref kit-step-037` (ветка не `codex/**`, чтобы не
+запускать остальные workflow), дождаться зелёной CI и перезапустить «Point upgrade kit». Если
+CI этого коммита красная, нужен другой коммит 037 или исправление - workflow такой шаг не возьмёт,
+как не взял бы его head-037.
+
+## Сборка набора вручную (запасной путь, Claude на Mac)
 
 Предусловия выпуска - как у каждого шага: облако каждой ступени уже стоит (096 до 034, 098 до 036,
 101 до 037, 102 до 038 и т.д., разделы «Порядок выпуска» шагов). Набор собирается только после
@@ -161,7 +215,8 @@ lastBackup=<схема, время, папка>`, `DETAIL` (текст без а
 1. Для каждого шага NN от схемы точки +1 до 038 выбрать релизный коммит шага: ровно NN файлов в
    `db/edge/migrations` и полная зелёная Foundation CI (11 заданий, как требует `Assert-UnifiedCi`).
 2. Для каждого такого коммита - чистая копия, `pnpm install --frozen-lockfile`,
-   `python3 scripts/build-windows-edge-runtime.py --source <копия> --output <runtime-NN.zip>`.
+   `python3 scripts/build-windows-edge-runtime.py --source <копия> --output <runtime-NN>` (архив -
+   `<runtime-NN>.zip` рядом с папкой).
 3. CI-доказательство: `gh api repos/xaaknazar/pickchick/actions/runs/<run>` и
    `gh api 'repos/xaaknazar/pickchick/actions/runs/<run>/jobs?per_page=100'`, вместе
    `{"run": …, "jobs": …}` в `ci-proof-NN.json`.
@@ -226,6 +281,13 @@ ASCII и LF инструмента, закрепления помощников,
 служб = heads, русские тексты мастера для каждого кода, BOM мастера, сборщик набора на
 подставных архивах (верный набор, чужой коммит, не то число миграций, байты миграции, нет
 инструмента, неполная CI, разрыв шагов, непустая папка).
+
+`tests/operations/test_point_upgrade_kit_workflow.py` (без сети): workflow на месте, только чтение
+токеном, без секретов, действия закреплены по SHA, вызывает этот сборщик и выбор шагов, выгружает
+набор с `SHA256SUMS.txt`, команда проверки для владельца та же, что в CI; выбор шагов на
+подставной истории git и подставном API (самый новый подходящий коммит, отказ на изменённых байтах
+миграции, без инструмента шага, с неполной CI, закрепления) и полная цепочка выбор -> сборщик набора
+-> `SHA256SUMS.txt`.
 
 Не проверено: настоящий Windows (службы, ACL, задача копий, heads подряд) - это шаг 2-5
 раздела выше на тестовом моноблоке.
