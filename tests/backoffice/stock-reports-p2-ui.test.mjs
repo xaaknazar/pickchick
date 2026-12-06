@@ -13,10 +13,12 @@ import {
   balanceRows,
   balanceState,
   balancesCsv,
+  balancesPrintModel,
   daysLeftText,
   defaultSelection,
   perDayText,
   reorderCsv,
+  reorderPrintModel,
   reorderRequest,
   reorderRuleText,
   rowReconciles,
@@ -27,6 +29,7 @@ import {
   stockReportsAvailable,
   turnoverCsv,
   turnoverOf,
+  turnoverPrintModel,
 } from '../../apps/backoffice/dist/stock-reports-model.js';
 import { requestPayload } from '../../apps/backoffice/dist/supply-model.js';
 import {
@@ -486,4 +489,77 @@ test('«Создать заявку»: below-target rows first, one kind, the hi
     '2026-11-25',
   );
   assert.deepEqual(big.form.lines, [{ ingredient_id: ids.fillet, quantity: '12,5', unit: 'kg' }]);
+});
+
+test('balancesPrintModel, turnoverPrintModel and reorderPrintModel build A4 sheets without dashes', () => {
+  const bView = stockBalancesView(balances(), branch);
+  const active = balanceRows(bView, '', 'active');
+  const bSheet = balancesPrintModel(active, bView.as_of, bView.consumption);
+  assert.equal(bSheet.title, 'Ведомость остатков склада');
+  assert.equal(bSheet.rows.length, 2);
+  assert.equal(bSheet.rows[0][2], '4,4 кг');
+  assert.equal(bSheet.rows[1][6], 'нет закупки');
+  assert.equal(bSheet.footer[5], '9 900 ₸');
+  assert.equal(bSheet.footer[6], '10 120 ₸');
+
+  const tRow = turnoverRow();
+  const tObj = {
+    rows: [tRow],
+    totals: Object.fromEntries(
+      ['opening', ...TURNOVER_KINDS, 'in', 'out', 'closing'].map((k) => [
+        k,
+        { value_minor: tRow[k].value_minor },
+      ]),
+    ),
+    mismatches: [],
+    truncated: { rows: false },
+  };
+  const m = movement(tObj);
+  const tSheet = turnoverPrintModel(tObj, m, off, m.as_of);
+  assert.equal(tSheet.title, 'Движение по позициям за 10.11.2026 - 17.11.2026');
+  assert.equal(tSheet.rows.length, 1);
+  assert.equal(tSheet.rows[0][2], '6 кг');
+  assert.equal(tSheet.rows[0][5], '4,4 кг');
+  assert.equal(tSheet.footer[6], '9 020 ₸');
+
+  const rView = stockReorderView(
+    reorder([
+      reorderRow(),
+      reorderRow({
+        ingredient_id: ids.bun,
+        name: 'Синтетическая булка',
+        unit: 'pcs',
+        meat: false,
+        supply_kind: 'bakery',
+        balance: '12',
+        minimum: '10',
+        target: '10',
+        target_rule: 'minimum',
+        hint: '0',
+        state: 'near',
+        hint_value_minor: null,
+      }),
+    ]),
+    branch,
+  );
+  const rSheet = reorderPrintModel(rView);
+  assert.equal(rSheet.title, 'Ведомость к заказу на 25.11.2026');
+  assert.equal(rSheet.rows.length, 2);
+  assert.equal(rSheet.rows[0][1], 'Синтетическое филе (мясо)');
+  assert.equal(rSheet.rows[0][2], 'Поставщик');
+  assert.equal(rSheet.rows[1][2], 'Пекарня');
+  assert.equal(rSheet.rows[1][7], 'нет цены');
+  assert.equal(rSheet.footer[7], '1 572 ₸');
+
+  for (const sheet of [bSheet, tSheet, rSheet]) {
+    const texts = [
+      sheet.title,
+      ...sheet.meta,
+      ...sheet.headers,
+      ...sheet.rows.flat(),
+      ...sheet.footer,
+      ...sheet.signatures,
+    ];
+    for (const t of texts) assert.doesNotMatch(t, LONG_DASH);
+  }
 });
