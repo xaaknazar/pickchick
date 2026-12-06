@@ -11,6 +11,7 @@ import {
   channelTotals,
   positionName,
   realizationCsv,
+  realizationPrintModel,
   type ActPosition,
   type RealizationAct,
 } from './realization-model.js';
@@ -66,6 +67,82 @@ function download(name: string, rows: string[][]) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function printTable(headers: string[], rows: string[][], footer?: string[]) {
+  const t = el('table', 'costing-sheet');
+  const head = el('thead');
+  const htr = el('tr');
+  for (const h of headers) htr.append(el('th', '', h));
+  head.append(htr);
+  const body = el('tbody');
+  for (const row of rows) {
+    const tr = el('tr');
+    for (const c of row) tr.append(el('td', '', c));
+    body.append(tr);
+  }
+  if (footer) {
+    const tr = el('tr');
+    for (const c of footer) {
+      const td = el('td');
+      td.append(el('strong', '', c));
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+  t.append(head, body);
+  return t;
+}
+/** A4 print sheet for «Акт реализации» (printed alone via workforce.css @media print). */
+function printRealization(act: RealizationAct) {
+  const sheet = realizationPrintModel(act);
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'sp-print-root';
+  root.append(el('h1', '', sheet.title));
+  for (const line of sheet.meta) root.append(el('p', '', line));
+  if (sheet.unlinked.length) {
+    root.append(
+      el('h2', '', `Не будет списано (${sheet.unlinked.length})`),
+      printTable(['Позиция меню', 'Канал', 'Продано', 'Причина'], sheet.unlinked),
+    );
+  }
+  if (sheet.warnings.length) {
+    const ul = el('ul');
+    for (const w of sheet.warnings) ul.append(el('li', '', w));
+    root.append(ul);
+  }
+  root.append(el('h2', '', `Списание товаров (${sheet.goods.length})`));
+  if (sheet.goods.length) {
+    root.append(
+      printTable(
+        ['№', 'Артикул', 'Название', 'Вид', 'Количество', 'Себестоимость ед.', 'Сумма'],
+        sheet.goods,
+        ['', '', 'Итого', '', '', '', sheet.goodsTotal],
+      ),
+    );
+  } else {
+    root.append(el('p', '', 'За этот день списывать нечего.'));
+  }
+  root.append(el('h2', '', `Проданные позиции (${sheet.positions.length})`));
+  if (sheet.positions.length) {
+    root.append(
+      printTable(['Канал', 'Позиция меню', 'Продано', 'Блюдо', 'Себестоимость'], sheet.positions),
+    );
+  } else {
+    root.append(el('p', '', 'За этот день продаж нет.'));
+  }
+  root.append(el('p', '', sheet.signatures.map((s) => `${s}: ____________________`).join('     ')));
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 500);
 }
 
 export class RealizationPage {
@@ -187,6 +264,7 @@ export class RealizationPage {
         'button',
         'realization-csv',
       ),
+      button('Печать', () => printRealization(act), 'button', 'realization-print'),
     );
     body.append(actions);
 

@@ -9,6 +9,7 @@ import {
   explain,
   monthName,
   parseAmount,
+  pnlPrintModel,
   tenge,
   type Analytics,
   type Category,
@@ -16,6 +17,7 @@ import {
   type ExpensesModel,
   type Place,
   type Pnl,
+  type PnlPrintSheet,
   type Tab,
 } from './expenses-model.js';
 
@@ -79,6 +81,62 @@ function download(name: string, rows: (string | number)[][]) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+/** A4 print sheet for «ОПУ» (printed alone via workforce.css @media print). */
+function printPnl(sheet: PnlPrintSheet) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'sp-print-root';
+  root.append(el('h1', '', sheet.title));
+  for (const line of sheet.meta) root.append(el('p', '', line));
+  const t = el('table', 'costing-sheet');
+  const head = el('thead');
+  const htr = el('tr');
+  for (const h of sheet.headers) htr.append(el('th', '', h));
+  head.append(htr);
+  const body = el('tbody');
+  for (const row of sheet.rows) {
+    const tr = el('tr');
+    const bold = row.kind === 'total' || row.kind === 'header';
+    row.cells.forEach((cell) => {
+      const td = el('td');
+      if (bold) td.append(el('strong', '', cell));
+      else td.textContent = cell;
+      tr.append(td);
+    });
+    body.append(tr);
+  }
+  t.append(head, body);
+  root.append(t);
+  if (sheet.dishes.length) {
+    root.append(el('h2', '', 'Фудкост по блюдам'));
+    const dt = el('table', 'costing-sheet');
+    const dh = el('thead');
+    const dhtr = el('tr');
+    for (const h of ['Блюдо', 'Выручка', 'Себестоимость по ТТК', 'Фудкост'])
+      dhtr.append(el('th', '', h));
+    dh.append(dhtr);
+    const db = el('tbody');
+    for (const row of sheet.dishes) {
+      const tr = el('tr');
+      for (const c of row) tr.append(el('td', '', c));
+      db.append(tr);
+    }
+    dt.append(dh, db);
+    root.append(dt);
+  }
+  root.append(el('p', '', sheet.signatures.map((s) => `${s}: ____________________`).join('     ')));
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 500);
 }
 function input(value: string, attrs: Record<string, string> = {}) {
   const i = el('input');
@@ -1474,7 +1532,8 @@ export class ExpensesView {
     }
     scroll.append(t);
     area.append(scroll);
-    area.append(
+    const pnlActions = el('div', 'expenses-toolbar');
+    pnlActions.append(
       button(
         'Выгрузить ОПУ в Excel',
         () => {
@@ -1492,7 +1551,25 @@ export class ExpensesView {
         },
         'button small',
       ),
+      button(
+        'Печать ОПУ',
+        () =>
+          printPnl(
+            pnlPrintModel(r, {
+              from: f.from,
+              to: f.to,
+              columns: f.columns,
+              cogs: f.cogs,
+              allocate: f.allocate,
+              percent: f.percent,
+              columnName: colName,
+            }),
+          ),
+        'button small',
+        'expenses-pnl-print',
+      ),
     );
+    area.append(pnlActions);
     area.append(el('h3', '', 'Фудкост по блюдам'));
     if (!r.dishes.length)
       area.append(

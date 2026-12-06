@@ -372,3 +372,83 @@ export const excelAmount = (minor: string | null | undefined) => {
   const cents = abs % 100n;
   return `${neg ? '-' : ''}${abs / 100n}${cents ? ',' + cents.toString().padStart(2, '0') : ''}`;
 };
+
+export type PnlPrintSheet = {
+  title: string;
+  meta: string[];
+  headers: string[];
+  rows: { kind: PnlLine['kind']; cells: string[] }[];
+  dishes: string[][];
+  signatures: string[];
+};
+
+const shareOf = (value: string, base: string) => {
+  const x = BigInt(value || '0');
+  const y = BigInt(base || '0');
+  if (y === 0n) return '';
+  const q = (x * 2000n + (y > 0n ? y : -y)) / (2n * y);
+  return `${q / 10n},${(q < 0n ? -q : q) % 10n}%`;
+};
+
+/** Printable A4 sheet data for «ОПУ (Отчёт о прибылях и убытках)» (pure, no DOM). */
+export function pnlPrintModel(
+  pnl: Pnl,
+  options: {
+    from: string;
+    to: string;
+    columns: 'locations' | 'months';
+    cogs: 'ttk' | 'payments';
+    allocate: boolean;
+    percent: boolean;
+    columnName: (code: string) => string;
+  },
+): PnlPrintSheet {
+  const period =
+    options.from === options.to
+      ? monthName(options.from)
+      : `${monthName(options.from)} - ${monthName(options.to)}`;
+  const revenue = pnl.lines.find((l) => l.key === 'revenue');
+  const pc = (v: string | undefined) => (v ? `${v.replace('.', ',')}%` : '-');
+  const meta = [
+    `Период: ${period}`,
+    `Разрез: ${options.columns === 'months' ? 'по месяцам' : 'по точкам'}; себестоимость: ${options.cogs === 'ttk' ? 'по техкартам' : 'по оплатам'}` +
+      (options.allocate ? '; общие расходы распределены' : ''),
+    `Выручка: ${tenge(pnl.tiles['revenue_minor'])} · Себестоимость и расходы: ${tenge(pnl.tiles['expenses_minor'])} · EBITDA: ${tenge(pnl.tiles['ebitda_minor'])} · Рентабельность: ${pc(pnl.tiles['margin_percent'])}`,
+    ...(pnl.unallocated_months.length
+      ? [
+          `Нет выручки, общие расходы не разнесены: ${pnl.unallocated_months.map(monthName).join(', ')}.`,
+        ]
+      : []),
+  ];
+  const headers = ['Статья', ...pnl.columns.map(options.columnName)];
+  const rows = pnl.lines.map((line) => ({
+    kind: line.kind,
+    cells: [
+      line.label,
+      ...pnl.columns.map((c) => {
+        const v = line.values[c] ?? '0';
+        if (line.kind === 'percent') return v ? `${v.replace('.', ',')}%` : '-';
+        const main = v === '0' ? '-' : amountText(v);
+        if (options.percent && revenue && line.kind !== 'reference' && line.key !== 'revenue') {
+          const share = shareOf(v, revenue.values[c] ?? '0');
+          if (share) return `${main} (${share})`;
+        }
+        return main;
+      }),
+    ],
+  }));
+  const dishes = pnl.dishes.map((d) => [
+    d.name,
+    amountText(d.revenue_minor),
+    amountText(d.cogs_minor),
+    d.foodcost_percent ? `${d.foodcost_percent.replace('.', ',')}%` : '-',
+  ]);
+  return {
+    title: `Отчёт о прибылях и убытках (ОПУ): ${period}`,
+    meta,
+    headers,
+    rows,
+    dishes,
+    signatures: ['Руководитель', 'Финансист'],
+  };
+}

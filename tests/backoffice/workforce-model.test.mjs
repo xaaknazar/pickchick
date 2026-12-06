@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { WorkforceModel } from '../../apps/backoffice/dist/workforce-model.js';
+import { WorkforceModel, payrollPrintModel } from '../../apps/backoffice/dist/workforce-model.js';
 import { ApiError } from '../../apps/backoffice/dist/api.js';
 const storage = () => {
   const values = new Map();
@@ -136,4 +136,57 @@ test('employee edit uses existing employee command with stable receipt', async (
   assert.equal(calls[0].path, `branches/${branch}/commands`);
   assert.equal(calls[0].body.command.type, 'save');
   assert.equal(calls[0].body.command.kind, 'employee');
+});
+
+test('payrollPrintModel: A4 payout sheet computes exact BigInt totals and keeps signature column', () => {
+  const sheet = payrollPrintModel({
+    month: '2026-11-01',
+    closed: true,
+    rows: [
+      {
+        employee: 'Алибек',
+        base_minor: '15000000',
+        bonus_minor: '1500000',
+        additions_minor: '500000',
+        deductions_minor: '2000000',
+        total_minor: '15000000',
+        status: 'confirmed',
+      },
+      {
+        employee: 'Дана',
+        base_minor: '12000050',
+        bonus_minor: '0',
+        additions_minor: '0',
+        deductions_minor: '500000',
+        total_minor: '11500050',
+        status: 'paid',
+      },
+    ],
+  });
+  assert.equal(sheet.title, 'Платёжная ведомость за 2026-11');
+  assert.ok(sheet.meta[0].includes('период закрыт'));
+  assert.ok(sheet.meta[1].includes('265 000,50 ₸'));
+  assert.equal(sheet.headers.at(-1), 'Подпись');
+  assert.deepEqual(sheet.rows[0], [
+    '1',
+    'Алибек',
+    '150 000 ₸',
+    '20 000 ₸',
+    '20 000 ₸',
+    '150 000 ₸',
+    'Подтверждено',
+    '',
+  ]);
+  assert.deepEqual(sheet.totals, [
+    '',
+    'Итого',
+    '270 000,50 ₸',
+    '20 000 ₸',
+    '25 000 ₸',
+    '265 000,50 ₸',
+    '',
+    '',
+  ]);
+  assert.deepEqual(sheet.signatures, ['Управляющий', 'Бухгалтер']);
+  for (const s of [sheet.title, ...sheet.meta, ...sheet.signatures]) assert.doesNotMatch(s, /[—–]/);
 });

@@ -22,6 +22,7 @@ import {
   WorkforceModel,
   type WorkRecord,
   type EmployeeRecord,
+  type PayrollPrintSheet,
   today,
   money,
   minor,
@@ -29,6 +30,7 @@ import {
   hours,
   localDateTime,
   intervalSeconds,
+  payrollPrintModel,
 } from './workforce-model.js';
 
 type Data = Record<string, unknown>;
@@ -1192,8 +1194,71 @@ export class WorkforceView {
           ]),
         ]),
       ),
+      button(
+        'Печать ведомости',
+        () =>
+          this.printPayroll(
+            payrollPrintModel({
+              month: this.model.month,
+              closed: data.period.closed,
+              rows: payroll.map((p) => ({
+                employee: this.name(p.employee_id),
+                base_minor: p.base_minor,
+                bonus_minor: p.bonus_minor,
+                additions_minor: p.additions_minor,
+                deductions_minor: p.deductions_minor,
+                total_minor: p.total_minor,
+                status: p.status,
+              })),
+            }),
+          ),
+        'button',
+        'wf-payroll-print',
+      ),
     );
     root.append(actions);
+  }
+  /** A4 print sheet for «Платёжная ведомость» (printed alone via workforce.css @media print). */
+  private printPayroll(sheet: PayrollPrintSheet) {
+    document.querySelector('.sp-print-root')?.remove();
+    const root = el('div', 'sp-print-root');
+    root.dataset.testid = 'sp-print-root';
+    root.append(el('h1', '', sheet.title));
+    for (const line of sheet.meta) root.append(el('p', '', line));
+    const t = el('table', 'costing-sheet');
+    const head = el('thead');
+    const htr = el('tr');
+    for (const h of sheet.headers) htr.append(el('th', '', h));
+    head.append(htr);
+    const body = el('tbody');
+    for (const row of sheet.rows) {
+      const tr = el('tr');
+      for (const c of row) tr.append(el('td', '', c));
+      body.append(tr);
+    }
+    const ftr = el('tr');
+    for (const c of sheet.totals) {
+      const td = el('td');
+      td.append(el('strong', '', c));
+      ftr.append(td);
+    }
+    body.append(ftr);
+    t.append(head, body);
+    root.append(t);
+    root.append(
+      el('p', '', sheet.signatures.map((s) => `${s}: ____________________`).join('     ')),
+    );
+    document.body.append(root);
+    document.documentElement.classList.add('sp-printing');
+    const done = () => {
+      document.documentElement.classList.remove('sp-printing');
+      root.remove();
+    };
+    window.addEventListener('afterprint', done, { once: true });
+    window.print();
+    setTimeout(() => {
+      if (document.documentElement.classList.contains('sp-printing')) done();
+    }, 500);
   }
   private edit(kind: string, record?: WorkRecord | EmployeeRecord, duplicate = false) {
     const p = (record?.payload ?? {}) as Data;
