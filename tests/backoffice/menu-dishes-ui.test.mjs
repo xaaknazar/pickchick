@@ -9,6 +9,7 @@ import { commandPermission } from '../../apps/backoffice/dist/operations-model.j
 import { nomenclatureCard } from '../../apps/backoffice/dist/nomenclature-model.js';
 import { emptyProduct } from '../../apps/backoffice/dist/domain.js';
 import {
+  cellStatusText,
   confirmCommand,
   confirmable,
   dishByLabel,
@@ -17,10 +18,11 @@ import {
   isWrapperName,
   linkCommand,
   menuAddable,
-  menuProduct,
   menuDishes,
   menuDishesAvailable,
+  menuDishesCsv,
   menuDishesEditable,
+  menuProduct,
   pickable,
   rowShown,
 } from '../../apps/backoffice/dist/menu-dishes-model.js';
@@ -304,4 +306,68 @@ test('the nomenclature card carries the hall products of a dish', () => {
   assert.equal(nomenclatureCard(card({ hall }), branch, id).menu.hall[0].in_draft, true);
   for (const bad of [{}, { hall: [{ ...hall[0], published: 'no' }] }, { hall: [{}] }])
     assert.throws(() => nomenclatureCard(card(bad), branch, id), /INVALID_RESPONSE/);
+});
+
+test('menuDishesCsv exports statuses, prices, formula-safe text and no long dashes', () => {
+  const rows = [
+    row(
+      'burger',
+      {
+        hall: cell({ link: link(BURGER, 'import') }),
+        glovo: cell({ menu_price_minor: 300000, suggestion: GLOVO }),
+      },
+      { name_ru: '=СУММ(A1)' },
+    ),
+    row(
+      'burger:sauce:sauce',
+      { hall: cell({ menu_price_minor: 0, link: link(SAUCE, 'manager', true) }) },
+      { name_ru: 'Соус чесночный', product_name_ru: 'Бургер', listed: false },
+    ),
+    row('fries', {
+      hall: cell({
+        menu_price_minor: 120000,
+        link: link(dish('f', 'Картофель', '00050', 'DISH', 100000), 'manager', false),
+      }),
+    }),
+  ];
+  const view = menuDishes(answer(rows), branch);
+  assert.equal(cellStatusText(cell({ sold: false, menu_price_minor: null })), 'не продаётся');
+  assert.equal(cellStatusText(cell()), 'не привязано');
+  assert.equal(cellStatusText(cell({ suggestion: GLOVO })), 'есть предложение');
+  assert.equal(cellStatusText(cell({ link: link(BURGER, 'import') })), 'проверить (импорт)');
+  assert.equal(cellStatusText(cell({ link: link(BURGER, 'manager', false) })), 'цены расходятся');
+  assert.equal(cellStatusText(cell({ link: link(BURGER, 'manager', true) })), 'привязано');
+  const csv = menuDishesCsv(view);
+  assert.deepEqual(csv[0], ['Меню и блюда PickChick', 'Версия 3']);
+  assert.deepEqual(csv[1], ['Позиций в выгрузке', '3']);
+  assert.equal(csv[3].length, 5 + 4 * 4);
+  // First row: formula-safe name, import status in hall, suggestion in Glovo.
+  assert.equal(csv[4][0], "'=СУММ(A1)");
+  assert.equal(csv[4][1], 'Товар');
+  assert.equal(csv[4][4], 'Да');
+  assert.equal(csv[4][5], 'проверить (импорт)');
+  assert.equal(csv[4][6], '2500,00');
+  assert.equal(csv[4][7], 'Синтетический бургер · 00021');
+  assert.equal(csv[4][8], '2500,00');
+  assert.equal(csv[4][9], 'есть предложение');
+  assert.equal(csv[4][10], '3000,00');
+  assert.equal(csv[4][11], 'Предложено: Д Синтетический бургер · 00022');
+  assert.equal(csv[4][12], '');
+  // Second row: option with leading '-' modifier name escaped for spreadsheets.
+  assert.equal(csv[5][1], 'Опция');
+  assert.equal(csv[5][2], 'Бургер');
+  assert.equal(csv[5][3], 'Соус');
+  assert.equal(csv[5][4], 'Скрыта');
+  assert.equal(csv[5][7], "'-синтетический соус · 00031");
+  // Third row: price mismatch status and both prices.
+  assert.equal(csv[6][5], 'цены расходятся');
+  assert.equal(csv[6][6], '1200,00');
+  assert.equal(csv[6][8], '1000,00');
+  // Filtered subset export and no long dashes anywhere.
+  const filtered = menuDishesCsv(view, rows.slice(2));
+  assert.deepEqual(filtered[1], ['Позиций в выгрузке', '1']);
+  assert.equal(filtered.length, 5);
+  for (const line of csv) {
+    for (const value of line) assert.doesNotMatch(value, /[–—]/);
+  }
 });

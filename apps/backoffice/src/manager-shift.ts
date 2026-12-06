@@ -17,6 +17,7 @@ import {
   checkText,
   closeCommand,
   draftCommand,
+  managerShiftPrintModel,
   needsComment,
   newItemCode,
   openCommand,
@@ -30,6 +31,7 @@ import {
   type AnswerStatus,
   type ChecklistItem,
   type ManagerShift,
+  type ManagerShiftPrintSheet,
   type ManagerShiftsView,
   type StoredAnswer,
 } from './manager-shift-model.js';
@@ -78,6 +80,45 @@ function shiftDialog(title: string, sub: string, testId: string) {
   d.showModal();
   d.addEventListener('close', () => d.remove(), { once: true });
   return d;
+}
+
+/** A4 print sheet for «Смена менеджера» (workforce.css @media print, .sp-print-root). */
+function printManagerShift(sheet: ManagerShiftPrintSheet) {
+  document.querySelector('.sp-print-root')?.remove();
+  const root = el('div', 'sp-print-root');
+  root.dataset.testid = 'sp-print-root';
+  root.append(el('h1', '', sheet.title));
+  for (const line of sheet.meta) root.append(el('p', '', line));
+  const table = (title: string, rows: ManagerShiftPrintSheet['opening']) => {
+    root.append(el('h2', '', title));
+    const t = el('table', 'count-sheet');
+    const head = el('tr');
+    for (const h of sheet.headers) head.append(el('th', '', h));
+    t.append(head);
+    for (const r of rows) {
+      const tr = el('tr');
+      for (const cell of [r.label, r.answer, r.comment, r.autoCheck]) tr.append(el('td', '', cell));
+      t.append(tr);
+    }
+    root.append(t);
+  };
+  table('Открытие смены', sheet.opening);
+  if (sheet.closing) {
+    table('Закрытие смены', sheet.closing);
+    root.append(el('h2', '', 'Передача смены'), el('p', '', sheet.handover ?? '-'));
+  }
+  for (const sig of sheet.signatures) root.append(el('p', '', sig));
+  document.body.append(root);
+  document.documentElement.classList.add('sp-printing');
+  const done = () => {
+    document.documentElement.classList.remove('sp-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', done, { once: true });
+  window.print();
+  setTimeout(() => {
+    if (document.documentElement.classList.contains('sp-printing')) done();
+  }, 60000);
 }
 
 /**
@@ -302,6 +343,10 @@ export class ManagerShiftView {
         ),
       );
     }
+    const actions = el('div', 'op-actions');
+    const onPrint = () => printManagerShift(managerShiftPrintModel(s));
+    actions.append(button('Печать', onPrint, 'button subtle', 'ms-print'));
+    d.append(actions);
   }
   /** The answer rows of one phase; `answers` is updated in place, `onChange` after each change. */
   private checklist(

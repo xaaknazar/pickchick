@@ -15,6 +15,7 @@ import {
   ASSIGNMENT_SECTION,
   assignCommand,
   assignmentDayView,
+  assignmentPrintModel,
   assignmentRangeView,
   intervalText,
   monthWindow,
@@ -425,4 +426,54 @@ test('manager shift: «Расстановка заполнена» after the tem
     ),
     [{ code: 'staff_assignment', problem: 'comment' }],
   );
+});
+
+test('assignmentPrintModel builds A4 sheet with stations, free staff, earlier open and no dashes', () => {
+  const v = assignmentDayView(
+    day({
+      manager_shift: {
+        id: randomUUID(),
+        business_date: '2026-11-19',
+        opened_at: '2026-11-19T04:00:00.000Z',
+      },
+      intervals: [
+        ...day().intervals,
+        interval({
+          employee_id: ids.c,
+          employee_name: 'Синтетический раннер',
+          station_code: 'fryer',
+          station_label: 'Жарщик (7)',
+          override_reason: 'Жарщик заболел',
+        }),
+      ],
+    }),
+    branch,
+  );
+  const sheet = assignmentPrintModel(v);
+  assert.equal(sheet.title, 'Расстановка на 19.11.2026');
+  assert.deepEqual(sheet.headers, ['Станция', 'Сейчас на станции', 'Были за день']);
+  assert.equal(sheet.meta.length, 3);
+  assert.match(sheet.meta[1], /Смена менеджера открыта, день смены: 19\.11\.2026\./);
+  assert.equal(sheet.rows.length, 4);
+  assert.deepEqual(sheet.rows[0], ['Кассир (1)', '-', '-']);
+  assert.equal(sheet.rows[1][0], 'Выдача (2)');
+  assert.match(sheet.rows[1][1], /Синтетический сборщик \(с 13:30\)/);
+  assert.equal(sheet.rows[2][0], 'Сборка - зал (стол 1)');
+  assert.match(sheet.rows[2][2], /Синтетический сборщик \(10:00 - 13:30\)/);
+  assert.equal(sheet.rows[3][0], 'Жарщик (7) (выключена)');
+  assert.match(sheet.rows[3][1], /не по должности: Жарщик заболел/);
+  assert.deepEqual(sheet.free, []);
+  assert.equal(sheet.earlier.length, 1);
+  assert.match(sheet.earlier[0], /Синтетический кассир - Кассир \(1\), день 18\.11\.2026/);
+  assert.equal(sheet.signatures.length, 1);
+  const plain = [
+    sheet.title,
+    ...sheet.meta,
+    ...sheet.headers,
+    ...sheet.rows.flat(),
+    ...sheet.free,
+    ...sheet.earlier,
+    ...sheet.signatures,
+  ];
+  for (const text of plain) assert.doesNotMatch(text, LONG_DASH);
 });

@@ -3,6 +3,7 @@ import { ApiError, message } from './api.js';
 import { settle } from './dialog-guard.js';
 import { cards, tenge } from './ui-fixes.js';
 import { dialog, footer } from './nomenclature-editor.js';
+import { salesCsvText } from './sales-report-model.js';
 import {
   CHANNEL_LABELS,
   CHANNEL_SHORT,
@@ -13,6 +14,7 @@ import {
   dishByLabel,
   dishLabel,
   linkCommand,
+  menuDishesCsv,
   pickable,
   rowShown,
   type MenuCell,
@@ -43,6 +45,17 @@ const errorText = (error: unknown) =>
   error instanceof ApiError && error.code === 'CONFLICT'
     ? 'Привязки только что изменили в другом окне. Закройте окно: таблица обновится.'
     : message(error);
+
+function download(name: string, rows: string[][]) {
+  const url = URL.createObjectURL(
+    new Blob([salesCsvText(rows)], { type: 'text/csv;charset=utf-8' }),
+  );
+  const a = el('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export class MenuDishesPage {
   private scopeKey = '';
@@ -133,6 +146,12 @@ export class MenuDishesPage {
       b.setAttribute('aria-pressed', String(this.filter === key));
       tabs.append(b);
     }
+    const shown = () => v.rows.filter((r) => rowShown(r, this.filter, this.query));
+    const onCsv = () => {
+      const file = `pickchick-menu-dishes-v${v.catalog?.version ?? 0}.csv`;
+      download(file, menuDishesCsv(v, shown()));
+    };
+    const csv = button('Скачать CSV', onCsv, 'button subtle', 'md-csv');
     tools.append(
       tabs,
       field(
@@ -144,13 +163,14 @@ export class MenuDishesPage {
         },
         { id: 'md-search', max: 100 },
       ),
+      csv,
     );
     page.append(tools);
-    const shown = () => v.rows.filter((r) => rowShown(r, this.filter, this.query));
     const confirmHost = el('div', 'md-confirm');
     const tableHost = el('div');
     const drawTable = () => {
       const rows = shown();
+      csv.disabled = rows.length === 0;
       confirmHost.replaceChildren();
       const pending = confirmable(rows);
       if (this.canEdit() && pending.length)

@@ -20,6 +20,7 @@ import {
   checkText,
   closeCommand,
   draftCommand,
+  managerShiftPrintModel,
   managerShiftsView,
   needsComment,
   newItemCode,
@@ -395,4 +396,95 @@ test('opening remarks (review BOUI-R8): «пункт - ответ» and the comm
     comment: null,
   });
   assert.equal(remarkLine({ label: 'Пункт', status: 'done', comment: '   ' }).comment, null);
+});
+
+test('managerShiftPrintModel builds A4 sheet for open and closed shifts without long dashes', () => {
+  const openShift = {
+    id: randomUUID(),
+    business_date: '2026-11-19',
+    state: 'open',
+    manager_employee_id: null,
+    manager_name: 'Синтетический менеджер',
+    opened_at: '2026-11-19T04:00:00.000Z',
+    opened_by_name: 'Синтетический управляющий',
+    closed_at: null,
+    closed_by_name: null,
+    template_version: 2,
+    opening: {
+      items: [
+        {
+          code: 'attendance',
+          label: 'Явка по графику: все на месте',
+          status: 'problem',
+          comment: 'Жарщик опоздал на 15 минут',
+          auto: 'attendance',
+          check: { status: 'no_data', facts: {} },
+        },
+      ],
+    },
+    closing: { items: [], handover: 'черновик', draft: true },
+    revision: 1,
+  };
+  const openSheet = managerShiftPrintModel(openShift);
+  assert.equal(openSheet.title, 'Смена открыта · менеджер Синтетический менеджер');
+  assert.equal(openSheet.closing, null);
+  assert.equal(openSheet.handover, null);
+  assert.equal(openSheet.signatures.length, 1);
+  assert.deepEqual(openSheet.opening[0], {
+    label: 'Явка по графику: все на месте',
+    answer: 'Есть проблема',
+    comment: 'Жарщик опоздал на 15 минут',
+    autoCheck: 'На этот день нет опубликованного графика. Подтвердите вручную.',
+  });
+
+  const closedShift = {
+    ...openShift,
+    state: 'closed',
+    closed_at: '2026-11-19T18:30:00.000Z',
+    closed_by_name: 'Синтетический менеджер',
+    closing: {
+      draft: false,
+      handover: 'Касса 1 сдала ровно, утренней смене проверить лёд.',
+      items: [
+        {
+          code: 'cash_shifts',
+          label: 'Кассовые смены закрыты',
+          status: 'done',
+          comment: null,
+          auto: 'cash_shifts',
+          check: {
+            status: 'ok',
+            facts: {
+              total: 2,
+              closed: 2,
+              open: 0,
+              cash_discrepancy_minor: '0',
+              terminal_discrepancy_minor: '0',
+            },
+          },
+        },
+      ],
+    },
+  };
+  const closedSheet = managerShiftPrintModel(closedShift);
+  assert.equal(closedSheet.title, 'Смена закрыта · менеджер Синтетический менеджер');
+  assert.equal(closedSheet.meta.length, 4);
+  assert.match(closedSheet.meta[0], /19\.11\.2026/);
+  assert.match(closedSheet.meta[2], /Закрыта: 19\.11\.2026 23:30/);
+  assert.equal(closedSheet.closing.length, 1);
+  assert.equal(closedSheet.closing[0].answer, 'Готово');
+  assert.equal(closedSheet.closing[0].comment, '-');
+  assert.equal(closedSheet.closing[0].autoCheck, 'Кассовые смены: 2 из 2 закрыты.');
+  assert.equal(closedSheet.handover, 'Касса 1 сдала ровно, утренней смене проверить лёд.');
+  assert.equal(closedSheet.signatures.length, 2);
+  const all = [
+    closedSheet.title,
+    ...closedSheet.meta,
+    ...closedSheet.headers,
+    ...closedSheet.opening.flatMap((r) => [r.label, r.answer, r.comment, r.autoCheck]),
+    ...closedSheet.closing.flatMap((r) => [r.label, r.answer, r.comment, r.autoCheck]),
+    closedSheet.handover,
+    ...closedSheet.signatures,
+  ];
+  for (const text of all) assert.doesNotMatch(text, LONG_DASH);
 });
