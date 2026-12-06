@@ -385,8 +385,10 @@ export const allowed = (method, path) => {
     const date = q.get('date');
     return (
       (search?.length ?? 0) <= 200 &&
-      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes.
-      (q.get('menu') === null || (q.get('menu') === 'dishes' && [...q.keys()].length === 1)) &&
+      // «Меню и блюда» (02.12): menu=dishes alone, the menu against the dishes; «Цены Wolt из
+      // iiko» (06.12): menu=wolt_prices alone.
+      (q.get('menu') === null ||
+        (['dishes', 'wolt_prices'].includes(q.get('menu') ?? '') && [...q.keys()].length === 1)) &&
       // «Акт реализации» (stage 3, 02.12): realization=<day> alone.
       (q.get('realization') === null ||
         (/^\d{4}-\d{2}-\d{2}$/.test(q.get('realization') ?? '') && [...q.keys()].length === 1)) &&
@@ -683,6 +685,9 @@ const assets = new Map([
     'realization',
     'realization-model',
     'menu-add',
+    // «Цены Wolt из iiko» of «Внешнее меню» (06.12, shown only with menu_wolt_prices).
+    'wolt-prices',
+    'wolt-prices-model',
     // «Склад» (stage 3, 03.12, shown only with store_documents).
     'store-documents',
     'store-documents-model',

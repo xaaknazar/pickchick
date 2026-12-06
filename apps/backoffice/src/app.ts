@@ -102,7 +102,9 @@ import {
   navigationIcon,
 } from './dom.js';
 import { openEditor, emptyProduct, type EditorContext } from './editor.js';
-import { renderExternalMenu } from './external-menu.js';
+import { renderExternalMenu, setExternalNotice } from './external-menu.js';
+import { woltPricesDialog } from './wolt-prices.js';
+import { woltPrices, woltPricesAvailable } from './wolt-prices-model.js';
 const root = document.querySelector<HTMLDivElement>('#app')!,
   model = new CatalogModel(transport, window.sessionStorage);
 /**
@@ -1725,6 +1727,28 @@ function render() {
       support: model.state.publication_support,
       disabled: model.busy || Boolean(model.pending),
       apply: (products) => model.updateProducts(products),
+      // «Цены Wolt из iiko» (06.12): the comparison reads the nomenclature (finance.read), the
+      // save is the editor's draft save (records.write); only for the branch of both models.
+      woltFromIiko:
+        woltPricesAvailable(operations.data) &&
+        permitted(operations.data, 'finance.read') &&
+        permitted(operations.data, 'records.write') &&
+        operations.branch === model.state.branch.id
+          ? () =>
+              woltPricesDialog({
+                load: async () => {
+                  const out = await operations.opsView('nomenclature', { menu: 'wolt_prices' });
+                  return woltPrices(out.value, out.branch);
+                },
+                catalog: model,
+                done: (count) => {
+                  setExternalNotice(
+                    `Цены Wolt из iiko записаны в черновик: ${count} поз. Проверьте их, подтвердите проверку содержимого и опубликуйте меню, когда будете готовы.`,
+                  );
+                  render();
+                },
+              })
+          : undefined,
     });
   function rows() {
     tbody.replaceChildren();
