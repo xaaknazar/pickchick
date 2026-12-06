@@ -120,4 +120,32 @@ class UsersKeyTests(unittest.TestCase):
             link = Path(directory)/'link'; link.symlink_to(key)
             with self.assertRaises(RuntimeError): u.users_env(link, st.st_uid, st.st_gid)
 
+class SessionGuardTests(unittest.TestCase):
+    """The portal with the users key answers invites: true; the guard expects exactly what was installed."""
+    def answers(self, session):
+        def http(url):
+            if url.endswith('/auth/session'): return session
+            if url.endswith('/catalog/branches'): return (401, {}, b'')
+            return (200, {}, b'')
+        return patch.object(u.d, 'http', http)
+
+    def test_file_only_portal(self):
+        with self.answers((200, {}, b'{"enabled":true,"authenticated":false}')):
+            self.assertFalse(u.session_invites())
+            u.portal_http(False)
+            with self.assertRaises(RuntimeError): u.portal_http(True)
+
+    def test_portal_with_users_key(self):
+        with self.answers((200, {}, b'{"enabled":true,"authenticated":false,"invites":true}')):
+            self.assertTrue(u.session_invites())
+            u.portal_http(True)
+            with self.assertRaises(RuntimeError): u.portal_http(False)
+
+    def test_other_answers_are_refused(self):
+        for session in [(200, {}, b'{"enabled":true,"authenticated":true}'),
+                        (200, {}, b'{"enabled":true,"authenticated":false,"invites":false}'),
+                        (500, {}, b'{}')]:
+            with self.answers(session):
+                with self.assertRaises(RuntimeError): u.session_invites()
+
 if __name__ == '__main__': unittest.main()
