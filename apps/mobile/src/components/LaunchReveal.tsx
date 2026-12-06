@@ -5,7 +5,7 @@ import { Animated, AppState, Platform, StyleSheet, useWindowDimensions } from 'r
 import { Image } from 'expo-image';
 import * as SplashScreen from 'expo-splash-screen';
 import { assets } from '../assets';
-import { font, themed, tc } from '../theme';
+import { colors, font, themed } from '../theme';
 import { easing, useMotionReady, useReducedMotion } from './Motion';
 
 // Exact background of the supplied logo; avoids a visible square around the artwork.
@@ -127,7 +127,7 @@ export function LaunchReveal({
             {
               top: height / 2 + size * 0.36,
               opacity: progress.interpolate({
-                inputRange: [0, 0.02, 0.09],
+                inputRange: [0, 0.14, 0.36],
                 outputRange: [1, 1, 0],
                 extrapolate: 'clamp',
               }),
@@ -155,7 +155,7 @@ const s = themed(() =>
       fontFamily: font.medium,
       fontSize: 22,
       lineHeight: 30,
-      color: tc('#FFFFFF'),
+      color: colors.pure,
       textAlign: 'center',
     },
   }),

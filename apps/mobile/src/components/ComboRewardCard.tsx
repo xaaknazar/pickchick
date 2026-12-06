@@ -1,10 +1,17 @@
 import { Text } from './LocalizedText';
 import { localize, t, useLocale } from '../i18n';
 import { useState } from 'react';
-import { Platform, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
+import {
+  Platform,
+  ScrollView,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+  type ViewStyle,
+} from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, font, themed, tc } from '../theme';
+import { colors, font, themed } from '../theme';
 import { MotionPressable } from './Motion';
 import { SheetModal } from './MotionSheets';
 import { Body, Button, Heading, Icon, CloseButton } from './UI';
@@ -38,12 +45,15 @@ export function ComboRewardCard({
   useLocale();
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const narrow = width < 368;
   const { count, text: progressText } = comboProgressView(progress, preview);
   const nextStep = comboNextStep(progress, preview);
 
   return (
     <View testID={testID} style={s.card}>
       <MotionPressable
+        feedback="scale"
         testID={`${testID}-details`}
         accessibilityRole="button"
         accessibilityLabel={localize(
@@ -56,12 +66,12 @@ export function ComboRewardCard({
       >
         {/* Owner 22.11.2026: brand orange with a soft light behind our Pick Combo photo
             (cut out), instead of the grey studio photo. Text is dark ink: white on #FF6900
-            is only 2.9:1. */}
+            is only 2.9:1. Colours stay brand-fixed across all themes (never inverted by tc). */}
         <View
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
-            gradient(tc('linear-gradient(120deg, #FF8A3D 0%, #FF6900 60%, #F25500 100%)')),
+            gradient('linear-gradient(120deg, #FF8A3D 0%, #FF6900 60%, #F25500 100%)'),
           ]}
         />
         <View
@@ -69,28 +79,29 @@ export function ComboRewardCard({
           style={[
             StyleSheet.absoluteFill,
             gradient(
-              tc(
-                'radial-gradient(circle at 78% 55%, rgba(255,226,180,0.55) 0%, rgba(255,226,180,0) 55%)',
-              ),
+              'radial-gradient(circle at 78% 55%, rgba(255,226,180,0.55) 0%, rgba(255,226,180,0) 55%)',
             ),
           ]}
         />
         <Image
           source={require('../../assets/campaigns/pick-combo-cutout.png')}
-          style={s.food}
+          style={[s.food, narrow && s.foodNarrow]}
           contentFit="contain"
           contentPosition="right"
           accessible={false}
         />
         <View style={[s.offer, compact && s.offerCompact]}>
-          <Text accessibilityRole="header" style={[s.title, compact && s.titleCompact]}>
+          <Text
+            accessibilityRole="header"
+            style={[s.title, compact && s.titleCompact, narrow && s.titleNarrow]}
+          >
             {t('Купи 6 комбо.')}
             {localize(`\n`)}
             {t('7-е - в подарок!')}
           </Text>
           <View style={s.progress}>
             <View
-              style={s.stamps}
+              style={[s.stamps, narrow && s.stampsNarrow]}
               accessible={false}
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
@@ -107,10 +118,10 @@ export function ComboRewardCard({
                   >
                     {earned ? (
                       <View testID={`${testID}-stamp-${index + 1}-check`}>
-                        <Icon name="checkmark-sharp" size={20} color={INK} />
+                        <Icon name="checkmark-sharp" size={narrow ? 16 : 20} color={INK} />
                       </View>
                     ) : gift ? (
-                      <Icon name="gift-outline" size={17} color={INK} />
+                      <Icon name="gift-outline" size={narrow ? 15 : 17} color={INK} />
                     ) : (
                       <Text style={s.stampNumber} maxFontSizeMultiplier={1.3}>
                         {localize(index + 1)}
@@ -120,7 +131,7 @@ export function ComboRewardCard({
                 );
               })}
             </View>
-            <View style={s.details}>
+            <View style={[s.details, narrow && s.detailsNarrow]}>
               <Text
                 testID={`${testID}-progress`}
                 style={s.detailsText}
@@ -239,8 +250,9 @@ function gradient(value: string) {
 
 const s = themed(() =>
   StyleSheet.create({
-    card: { borderRadius: 20, overflow: 'hidden', backgroundColor: tc('#FF6900') },
+    card: { borderRadius: 20, overflow: 'hidden', backgroundColor: '#FF6900' },
     food: { position: 'absolute', right: -10, top: 4, bottom: -8, width: 176 },
+    foodNarrow: { right: -14, top: 2, bottom: 52, width: 124 },
     ticket: { minHeight: 174 },
     offer: { flex: 1, minWidth: 0, padding: 18, gap: 10, justifyContent: 'space-between' },
     offerCompact: { paddingHorizontal: 16, paddingVertical: 12, gap: 6 },
@@ -253,21 +265,23 @@ const s = themed(() =>
       color: INK,
     },
     titleCompact: { fontFamily: font.heading, fontSize: 20, lineHeight: 24 },
+    titleNarrow: { maxWidth: '64%', fontSize: 20, lineHeight: 25 },
     progress: { gap: 6 },
     stamps: { flexDirection: 'row', gap: 5, maxWidth: '58%' },
+    stampsNarrow: { maxWidth: '100%', gap: 4 },
     stamp: {
       flex: 1,
       minHeight: 30,
       borderRadius: 8,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: tc('#25160924'),
+      backgroundColor: '#25160924',
       borderWidth: 1,
-      borderColor: tc('#25160959'),
+      borderColor: '#25160959',
     },
-    // Same fill as an empty slot; the green check and rim carry the state.
-    earned: { borderColor: INK, backgroundColor: tc('#2516093D') },
-    gift: { backgroundColor: tc('#25160924'), borderColor: INK },
+    // Same fill as an empty slot; the dark check and rim carry the state across every theme.
+    earned: { borderColor: INK, backgroundColor: '#2516093D' },
+    gift: { backgroundColor: '#25160924', borderColor: INK },
     stampNumber: {
       fontFamily: font.bold,
       fontSize: 13,
@@ -282,8 +296,8 @@ const s = themed(() =>
       justifyContent: 'space-between',
       gap: 8,
     },
+    detailsNarrow: { maxWidth: '100%' },
     detailsText: { fontFamily: font.bold, fontSize: 12, lineHeight: 18, color: INK },
-    overlay: { flex: 1, backgroundColor: tc('#00000088'), justifyContent: 'flex-end' },
     sheet: {
       width: '100%',
       maxWidth: 600,

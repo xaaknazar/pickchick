@@ -128,6 +128,7 @@ export function DeleteAccount(props: ScreenProps) {
     <Page props={props} title={t('Удалить аккаунт')}>
       <DialogModal
         visible={deleteConfirmVisible}
+        dim={tc('#00000099')}
         // Android Back is «Оставить аккаунт»: not while the deletion runs (its answer and any
         // error are shown in this dialog), like the disabled button.
         onRequestClose={() => {
@@ -167,7 +168,11 @@ export function DeleteAccount(props: ScreenProps) {
         </ScrollView>
       </DialogModal>
       {Platform.OS === 'web' ? (
-        <DialogModal visible={confirmVisible} onRequestClose={() => setConfirmVisible(false)}>
+        <DialogModal
+          visible={confirmVisible}
+          dim={tc('#00000099')}
+          onRequestClose={() => setConfirmVisible(false)}
+        >
           <ScrollView style={{ flex: 1 }} contentContainerStyle={s.confirmBackdrop}>
             <View testID="local-clear-confirmation" accessibilityViewIsModal style={s.confirmCard}>
               <Heading small>{t('Очистить данные устройства?')}</Heading>
@@ -389,7 +394,7 @@ export function Settings(props: ScreenProps) {
             <Body style={ui.flex}>{THEME_LABELS[option]}</Body>
             <Icon
               name={theme === option ? 'checkmark-circle' : 'ellipse-outline'}
-              color={theme === option ? colors.accent : colors.muted}
+              color={theme === option ? colors.accentIcon : colors.muted}
             />
           </Pressable>
         ))}
@@ -410,7 +415,7 @@ export function Settings(props: ScreenProps) {
             <Body style={ui.flex}>{{ kk: 'Қазақша', ru: 'Русский', en: 'English' }[language]}</Body>
             <Icon
               name={props.model.locale === language ? 'checkmark-circle' : 'ellipse-outline'}
-              color={props.model.locale === language ? colors.accent : colors.muted}
+              color={props.model.locale === language ? colors.accentIcon : colors.muted}
             />
           </Pressable>
         ))}
@@ -584,7 +589,6 @@ const s = themed(() =>
       paddingVertical: 48,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: tc('#000000AA'),
     },
     confirmCard: {
       width: '100%',

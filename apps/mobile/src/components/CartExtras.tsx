@@ -64,6 +64,7 @@ export function CartRecommendations({ props }: { props: ScreenProps }) {
                 </View>
                 <View style={{ flex: 1 }} />
                 <MotionPressable
+                  feedback="scale"
                   style={s.extraAdd}
                   accessibilityRole="button"
                   testID={`cart-recommend-${line.product.id}`}
@@ -194,7 +195,7 @@ const s = themed(() =>
       borderWidth: 1,
       borderColor: tc('#FFFFFF0D'),
     },
-    extraPhoto: { width: '100%', height: 112, borderRadius: 16, backgroundColor: '#FEF9F2' },
+    extraPhoto: { width: '100%', height: 112, borderRadius: 16, backgroundColor: colors.photo },
     extraText: { gap: 2, paddingTop: 10, paddingHorizontal: 6 },
     extraName: {
       fontFamily: font.bold,

@@ -10,6 +10,7 @@ import type { Branch } from '../model';
 import { coverPoint, dgisAppUrl, staticMapPoint } from '../restaurant-map';
 import { hoursStatusText, type RestaurantHoursStatus } from '../restaurant-hours';
 import { colors, font, restaurantColors, themed } from '../theme';
+import { svgDataUri } from '../svg-data-uri';
 import { MotionPressable as Pressable } from './Motion';
 import { Icon } from './UI';
 
@@ -74,7 +75,7 @@ function SelectedCheck() {
   return (
     <Image
       testID="branch-selected-check"
-      source={{ uri: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(checkSvg)}` }}
+      source={{ uri: svgDataUri(checkSvg) }}
       style={s.check}
       contentFit="contain"
       accessibilityElementsHidden

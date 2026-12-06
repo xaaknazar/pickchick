@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MotionPressable as Pressable } from './Motion';
 import { GlassFill, glassBarRim, useGlassBarStyle } from './GlassButton';
+import { glass } from '../glass';
 import { Icon } from './UI';
 import { colors, font, themed, tc } from '../theme';
 import { tabCartGap } from '../tab-bar-metrics';
@@ -26,13 +27,19 @@ export function PaymentResumeBanner({ cartBelow }: { cartBelow: boolean }) {
   useLocale();
   const resume = usePaymentResume();
   const router = useRouter();
-  const glass = useGlassBarStyle();
+  const glassStyle = useGlassBarStyle();
   if (!resume) return null;
   const title = t(PAYMENT_RESUME_TITLE[resume.kind]);
   return (
     <View pointerEvents="box-none" style={[s.dock, !cartBelow && s.last]}>
-      <View testID="payment-resume-banner" style={[s.banner, glass]}>
-        <GlassFill radius={RADIUS + glassBarRim} rim={glassBarRim} place="bar" body={false} />
+      <View testID="payment-resume-banner" style={[s.banner, glassStyle]}>
+        <GlassFill
+          radius={RADIUS + glassBarRim}
+          rim={glassBarRim}
+          place="bar"
+          body={false}
+          tint={glass.bar.liquidTint}
+        />
         <Pressable
           testID="payment-resume-close"
           accessibilityRole="button"
@@ -75,8 +82,8 @@ export function PaymentResumeBanner({ cartBelow }: { cartBelow: boolean }) {
 
 const s = themed(() =>
   StyleSheet.create({
-    // The same column as the cart bar below it (CartShortcut: 24 pt sides, at most 320 pt wide).
-    dock: { paddingTop: 10, paddingHorizontal: 24 },
+    // The same column as the cart bar below it (CartShortcut: 16 pt sides, at most 320 pt wide).
+    dock: { paddingTop: 10, paddingHorizontal: 16 },
     // Without the cart bar under it, the banner keeps the cart bar's gap to the tab capsule.
     last: { paddingBottom: tabCartGap },
     banner: {
@@ -87,8 +94,8 @@ const s = themed(() =>
       borderRadius: RADIUS,
       flexDirection: 'row',
       alignItems: 'stretch',
-      shadowColor: tc('#000000'),
-      shadowOpacity: 0.3,
+      shadowColor: colors.scheme === 'light' ? '#10285A' : '#000000',
+      shadowOpacity: colors.scheme === 'light' ? 0.18 : 0.35,
       shadowOffset: { width: 0, height: 6 },
       shadowRadius: 14,
       elevation: 10,

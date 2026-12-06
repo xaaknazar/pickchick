@@ -18,7 +18,7 @@ import { hasPhotoPilot } from '../product-photo-selection';
 import { useReducedMotion } from '../components/Motion';
 import { useTabScrollToTop } from '../components/useTabScrollToTop';
 import { MotionPressable as Pressable, MotionModal } from '../components/Motion';
-import { RollingText } from '../components/MotionSheets';
+import { DialogModal, RollingText } from '../components/MotionSheets';
 import { usePublishedContent } from '../backoffice/usePublishedContent';
 import { PromotionDialog } from '../backoffice/PromotionDialog';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -103,7 +103,7 @@ export function Welcome(props: ScreenProps) {
   return (
     <View
       testID="screen-M01"
-      style={[ui.page, { paddingTop: insets.top, backgroundColor: tc('#0047BB') }]}
+      style={[ui.page, { paddingTop: insets.top, backgroundColor: '#0047BB' }]}
     >
       <Image
         source={assets.mix}
@@ -118,7 +118,7 @@ export function Welcome(props: ScreenProps) {
           onPress={() => props.navigate('M06')}
           style={{ alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center' }}
         >
-          <Body style={{ color: tc('#FFFFFFAA'), fontFamily: font.medium, fontSize: 15 }}>
+          <Body style={{ color: '#FFFFFFCC', fontFamily: font.medium, fontSize: 15 }}>
             {t('Пропустить')}
           </Body>
         </Pressable>
@@ -127,15 +127,10 @@ export function Welcome(props: ScreenProps) {
           <Heading style={s.welcomeHeading}>
             {t('Куриные фингерсы для тех, кто в движении')}
           </Heading>
-          <Body style={{ color: tc('#FFFFFFBF'), lineHeight: 24 }}>
+          <Body style={{ color: '#FFFFFFDF', lineHeight: 24 }}>
             {t('Один продукт, доведённый до пика вкуса. Своё производство, свои соусы.')}
           </Body>
         </View>
-        <Row style={{ gap: 6, marginBottom: 4 }}>
-          <View style={s.dotActive} />
-          <View style={s.dot} />
-          <View style={s.dot} />
-        </Row>
         <Button
           title={t('Открыть меню')}
           onPress={() => props.navigate('M06')}
@@ -337,11 +332,7 @@ const ProductMenuCard = memo(function ProductMenuCard({
       accessibilityState={{ disabled: product.available === false }}
       disabled={product.available === false}
       onPress={() => openProduct(product)}
-      style={({ pressed }) => [
-        s.product,
-        { width: singleColumn ? '100%' : (width - 46) / 2 },
-        pressed && ui.pressed,
-      ]}
+      style={[s.product, { width: singleColumn ? '100%' : (Math.min(width, 760) - 46) / 2 }]}
     >
       {/* Owner 22.11.2026 (menu redesign): a light window under the food on the dark card, like the
           Apple Store; the menu photos are retouched onto the same cool #EEF2F8.
@@ -504,11 +495,11 @@ export function Menu(props: ScreenProps) {
     },
   });
   // Opaque once collapsed: a translucent bar let product buttons show through behind the row.
-  // Light theme (23.11.2026): the header text is white over the hero video and takes the theme's
-  // text colour once the header turns opaque page colour while scrolling.
+  // Light theme (23.11.2026): keep white header text over the hero video until the header is
+  // mostly opaque (scrollY >= 90), avoiding a mid-fade contrast dip.
   const [headerOverMedia, setHeaderOverMedia] = useState(true);
   useAnimatedReaction(
-    () => scrollY.value < 60,
+    () => scrollY.value < 90,
     (over, previous) => {
       if (over !== previous) runOnJS(setHeaderOverMedia)(over);
     },
@@ -519,17 +510,24 @@ export function Menu(props: ScreenProps) {
   const headerStyle = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(scrollY.value, [0, 120], [pageClear, pageColor]),
   }));
-  const stickyStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: Math.max(headerHeight, categoryTop - scrollY.value) }],
-    opacity: categoryTop ? 1 : 0,
-    backgroundColor: scrollY.value >= categoryTop - headerHeight ? pageColor : 'transparent',
-  }));
+  const stickyStyle = useAnimatedStyle(() => {
+    const dockY = categoryTop - headerHeight;
+    return {
+      transform: [{ translateY: Math.max(headerHeight, categoryTop - scrollY.value) }],
+      opacity: categoryTop ? 1 : 0,
+      backgroundColor: interpolateColor(
+        scrollY.value,
+        [Math.max(0, dockY - 40), Math.max(1, dockY)],
+        [pageClear, pageColor],
+      ),
+    };
+  });
   // Owner 16.11.2026: menu categories keep their plain branded appearance.
   useEffect(() => {
     const layout = chipLayouts.current[category];
     if (layout)
       chips.current?.scrollTo({
-        x: Math.max(0, layout.x - (width - layout.width) / 2),
+        x: Math.max(0, layout.x - (Math.min(width, 760) - layout.width) / 2),
         animated: !reduced,
       });
   }, [category, width, reduced]);
@@ -576,7 +574,7 @@ export function Menu(props: ScreenProps) {
             // Native shared-value writes are scheduled; use the local target for this command.
             scroll.current?.scrollTo({ y: targetY, animated: !reduced });
           }}
-          style={({ pressed }) => [s.category, pressed && ui.pressed]}
+          style={s.category}
         >
           <Body style={[s.categoryText, category === item && s.categoryTextSelected]}>
             {localize(
@@ -891,9 +889,9 @@ export function Cart(props: ScreenProps & { checkout?: CartCheckout }) {
           />
         ) : null}
       </MotionModal>
-      <MotionModal
+      <DialogModal
         visible={clearSnapshot !== null}
-        transparent
+        dim={tc('#00000099')}
         onRequestClose={() => setClearSnapshot(null)}
       >
         <ScrollView
@@ -922,7 +920,7 @@ export function Cart(props: ScreenProps & { checkout?: CartCheckout }) {
             />
           </View>
         </ScrollView>
-      </MotionModal>
+      </DialogModal>
       {removed.map((line) => {
         const canRestore = !!mergeCartLines(props.model.cart, [line], props.model.products);
         return (
@@ -1072,26 +1070,28 @@ export function Cart(props: ScreenProps & { checkout?: CartCheckout }) {
               </View>
             </Animated.View>
           ))}
-          <ComboGiftChoice props={props} />
-          <CartRecommendations props={props} />
-          <CartOffers props={props} />
-          {checkout ? (
-            checkout.comment
-          ) : (
-            <View style={{ gap: 12, paddingVertical: 8 }}>
-              <Heading small style={orderUI.section}>
-                {t('Детали')}
-              </Heading>
-              <SummaryRow
-                label={(() => {
-                  const dishes = props.model.cart.reduce((sum, line) => sum + line.quantity, 0);
-                  return t(dishes === 1 ? 'Блюда · 1 шт.' : 'Блюда · {p0} шт.', { p0: dishes });
-                })()}
-                value={MinorMoney(total)}
-              />
-              <OrderTotal value={MinorMoney(total)} />
-            </View>
-          )}
+          <Animated.View layout={reduced ? undefined : CART_LINE_LAYOUT} style={{ gap: 20 }}>
+            <ComboGiftChoice props={props} />
+            <CartRecommendations props={props} />
+            <CartOffers props={props} />
+            {checkout ? (
+              checkout.comment
+            ) : (
+              <View style={{ gap: 12, paddingVertical: 8 }}>
+                <Heading small style={orderUI.section}>
+                  {t('Детали')}
+                </Heading>
+                <SummaryRow
+                  label={(() => {
+                    const dishes = props.model.cart.reduce((sum, line) => sum + line.quantity, 0);
+                    return t(dishes === 1 ? 'Блюда · 1 шт.' : 'Блюда · {p0} шт.', { p0: dishes });
+                  })()}
+                  value={MinorMoney(total)}
+                />
+                <OrderTotal value={MinorMoney(total)} />
+              </View>
+            )}
+          </Animated.View>
         </>
       )}
     </Page>
@@ -1238,7 +1238,6 @@ const s = themed(() =>
       flexGrow: 1,
       justifyContent: 'center',
       paddingHorizontal: 24,
-      backgroundColor: tc('#00000099'),
     },
     clearCard: {
       width: '100%',
@@ -1249,16 +1248,14 @@ const s = themed(() =>
       gap: 16,
       backgroundColor: colors.surface,
     },
-    welcome: { flexGrow: 1, paddingHorizontal: 26, gap: 14 },
+    welcome: { flexGrow: 1, paddingHorizontal: 24, gap: 14 },
     welcomeHeading: {
       fontFamily: font.display,
       fontSize: 36,
       lineHeight: 39,
       letterSpacing: -0.72,
-      color: colors.white,
+      color: colors.pure,
     },
-    dotActive: { width: 24, height: 4, borderRadius: 4, backgroundColor: colors.accent },
-    dot: { width: 7, height: 4, borderRadius: 4, backgroundColor: tc('#7897CA') },
     hero: { backgroundColor: colors.background, overflow: 'hidden' },
     // The shared header row (AppHeaderBar) carries the gutter and width cap of every tab.
     heroHeader: {
@@ -1272,8 +1269,8 @@ const s = themed(() =>
     },
     heroCaption: {
       position: 'absolute',
-      left: 24,
-      right: 24,
+      left: 18,
+      right: 18,
       gap: 6,
       alignItems: 'center',
       minHeight: 54,
@@ -1290,13 +1287,29 @@ const s = themed(() =>
       textShadowRadius: 18,
     },
     heroSubtitle: { fontSize: 14, lineHeight: 20, color: '#FFFFFFD9', textAlign: 'center' },
-    loyaltyLead: { paddingHorizontal: 24, paddingBottom: 8 },
-    menuBody: { paddingHorizontal: 24, paddingTop: 0, paddingBottom: 12, gap: 16 },
+    loyaltyLead: {
+      width: '100%',
+      maxWidth: 760,
+      alignSelf: 'center',
+      paddingHorizontal: 18,
+      paddingBottom: 8,
+    },
+    menuBody: {
+      width: '100%',
+      maxWidth: 760,
+      alignSelf: 'center',
+      paddingHorizontal: 18,
+      paddingTop: 0,
+      paddingBottom: 12,
+      gap: 16,
+    },
     stickyCategories: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 9 },
     categoryList: {
       gap: 24,
       paddingVertical: 8,
-      paddingHorizontal: 24,
+      paddingHorizontal: 18,
+      maxWidth: 760,
+      alignSelf: 'center',
     },
     category: {
       minHeight: 48,
@@ -1309,7 +1322,13 @@ const s = themed(() =>
       color: tc('#FFFFFFA6'),
     },
     categoryTextSelected: { color: colors.white },
-    catalogSections: { paddingHorizontal: 18, gap: 24 },
+    catalogSections: {
+      width: '100%',
+      maxWidth: 760,
+      alignSelf: 'center',
+      paddingHorizontal: 18,
+      gap: 24,
+    },
     sectionTitle: {
       fontFamily: font.display,
       fontSize: 24,
@@ -1333,7 +1352,7 @@ const s = themed(() =>
       aspectRatio: 1.1,
       borderRadius: 18,
       overflow: 'hidden',
-      backgroundColor: '#EEF2F8',
+      backgroundColor: colors.photo,
     },
     productShowcase: { aspectRatio: SHOWCASE_ASPECT, overflow: 'visible' },
     productShowcaseFood: { position: 'absolute', top: -28, bottom: 6, left: 2, right: 2 },
@@ -1387,33 +1406,14 @@ const s = themed(() =>
       backgroundColor: colors.accent,
     },
     hitText: { color: colors.orangeInk, fontFamily: font.bold, fontSize: 12, lineHeight: 16 },
-    productClose: {
-      position: 'absolute',
-      right: 16,
-      backgroundColor: '#FFFFFFE6',
-      width: 44,
-      height: 44,
-    },
-    detailBody: { paddingVertical: 20, paddingHorizontal: 18, gap: 16 },
-    extraPhoto: { flex: 1, height: 122, borderRadius: 20, overflow: 'hidden' },
-    comboPhoto: { width: '100%', height: 242, borderRadius: 24 },
-    choiceImage: { width: 54, height: 54, borderRadius: 12 },
-    cartFulfilment: {
-      backgroundColor: colors.surface,
-      borderRadius: 16,
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      justifyContent: 'center',
-      gap: 8,
-    },
     cartLine: {
       flexDirection: 'row',
       gap: 14,
       padding: 12,
       borderRadius: 24,
-      backgroundColor: tc('#141B2B'),
+      backgroundColor: colors.surface,
       borderWidth: 1,
-      borderColor: tc('#FFFFFF0F'),
+      borderColor: colors.border,
     },
     cartName: { fontFamily: font.heading, fontSize: 18, lineHeight: 22 },
     cartDescription: {
@@ -1421,13 +1421,12 @@ const s = themed(() =>
       fontSize: 13,
       lineHeight: 18,
       marginTop: 3,
-      color: tc('#A3B4D6'),
+      color: colors.muted,
     },
-    upsell: { width: 130, borderRadius: 18, padding: 10, gap: 8, backgroundColor: colors.surface },
-    cartImage: { width: 84, height: 84, borderRadius: 18, backgroundColor: '#EEF2F8' },
+    cartImage: { width: 84, height: 84, borderRadius: 18, backgroundColor: colors.photo },
     // Drinkit-like separate round glass -/+ (owner 27.10.2026).
     // Owner 28.10.2026: the cart -/+ keep their original filled pill, not glass circles.
-    stepper: { backgroundColor: tc('#1C2538'), borderRadius: 24, alignSelf: 'flex-start', gap: 0 },
+    stepper: { backgroundColor: colors.raised, borderRadius: 24, alignSelf: 'flex-start', gap: 0 },
     largeIcon: {
       width: 94,
       height: 94,

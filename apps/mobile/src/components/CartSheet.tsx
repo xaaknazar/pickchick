@@ -11,12 +11,13 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import type { DiningMode, MobileModel } from '../model';
 import { KASPI_PAY, brandSlotParts, cartPayTitle } from '../cart-payment';
 import { paymentMethodLabel, paymentPayAction, type PaymentMethodId } from '../payment-method';
 import { usePaymentMethod } from '../usePaymentMethod';
 import { bannerAnnouncement } from '../payment-availability';
-import { MotionPressable } from './Motion';
+import { MotionPressable, spring, useReducedMotion } from './Motion';
 import { SheetModal } from './MotionSheets';
 import { PaymentMark, markSpellsName } from './PaymentChoice';
 import { Body, Caption, CloseButton, Heading, Icon, IconButton, type IconName } from './UI';
@@ -98,7 +99,7 @@ export function CartUnavailableBanner({ message }: { message: string | null }) {
       <Text style={s.unavailableText} maxFontSizeMultiplier={1.6}>
         {text}
       </Text>
-      <Icon name="alert-circle-outline" size={24} color={colors.white} />
+      <Icon name="alert-circle-outline" size={24} color={colors.pure} />
     </View>
   );
 }
@@ -119,16 +120,37 @@ export function DiningModePill({
   disabled?: boolean;
 }) {
   useLocale();
+  const reduced = useReducedMotion();
   const { width, fontScale } = useWindowDimensions();
   // 320 pt or large text: the words need the room (Kazakh «Мейрамханада»), icons step aside.
   const icons = width >= 360 && fontScale <= 1.3;
+  const selectedIndex = value === 'takeaway' ? 1 : 0;
+  const [trackWidth, setTrackWidth] = useState(0);
+  const progress = useSharedValue(selectedIndex);
+  useEffect(() => {
+    progress.value = reduced ? selectedIndex : withSpring(selectedIndex, spring.snappy);
+  }, [selectedIndex, reduced, progress]);
+  const thumbWidth = trackWidth > 8 ? (trackWidth - 8) / 2 : 0;
+  const thumbStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: progress.value * thumbWidth }],
+  }));
   return (
     <View
       testID="cart-dining-mode"
       style={s.pill}
+      onLayout={(event) => {
+        const nextWidth = event.nativeEvent.layout.width;
+        if (nextWidth > 0) setTrackWidth(nextWidth);
+      }}
       accessibilityRole="radiogroup"
       accessibilityLabel={t('Способ получения')}
     >
+      {thumbWidth > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[s.segmentThumb, s.segmentSelected, { width: thumbWidth }, thumbStyle]}
+        />
+      ) : null}
       {diningModes.map(({ mode, label, icon }) => {
         const selected = value === mode;
         return (
@@ -141,7 +163,7 @@ export function DiningModePill({
             accessibilityState={{ selected, checked: selected, disabled }}
             disabled={disabled}
             onPress={() => onChange(mode)}
-            style={[s.segment, selected && s.segmentSelected]}
+            style={[s.segment, thumbWidth === 0 && selected && s.segmentSelected]}
           >
             {icons ? (
               <Icon name={icon} size={18} color={selected ? colors.white : colors.muted} />
@@ -483,6 +505,14 @@ const s = themed(() =>
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: tc('#FFFFFF14'),
     },
+    segmentThumb: {
+      position: 'absolute',
+      top: 4,
+      bottom: 4,
+      left: 4,
+      borderRadius: 22,
+      borderWidth: StyleSheet.hairlineWidth * 2,
+    },
     segment: {
       flex: 1,
       minWidth: 0,
@@ -610,8 +640,8 @@ const s = themed(() =>
       paddingLeft: 20,
       paddingRight: 14,
       borderRadius: 24,
-      // Drinkit red, a shade deeper so white text keeps WCAG AA contrast (4.8:1).
-      backgroundColor: tc('#D92D20'),
+      // Drinkit red, a shade deeper so pure white text keeps WCAG AA contrast (4.8:1) in every theme.
+      backgroundColor: '#D92D20',
     },
     unavailableText: {
       flex: 1,
@@ -619,7 +649,7 @@ const s = themed(() =>
       fontFamily: font.medium,
       fontSize: 17,
       lineHeight: 23,
-      color: colors.white,
+      color: colors.pure,
     },
     payText: { fontFamily: font.heading, fontSize: 19, lineHeight: 26, color: colors.background },
     payBrand: { flexDirection: 'row', alignItems: 'center', gap: 8 },

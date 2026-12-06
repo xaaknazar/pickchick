@@ -4,14 +4,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CustomerCommerceOrder } from '@pickchick/contracts';
 import { closePaymentCopy } from '../commerce-presentation';
 import { colors, themed, tc } from '../theme';
-import { MotionModal } from './Motion';
+import { DialogModal } from './MotionSheets';
 import { Body, Button, Heading } from './UI';
 
 /**
  * «Закрыть оплату?» (owner 28.10.2026): asked by the glass X of a payment screen only while the
  * bank may still act on the order (checkout-resume.ts closeNeedsConfirm). Closing never cancels
  * anything at the bank; the copy says what the code guarantees (closePaymentCopy). The same card
- * as «Очистить корзину?»; reduced motion shows it without the fade (MotionModal).
+ * as «Очистить корзину?»; reduced motion shows it without the spring (DialogModal).
  */
 export function PaymentCloseConfirm({
   visible,
@@ -28,7 +28,7 @@ export function PaymentCloseConfirm({
   const insets = useSafeAreaInsets();
   const copy = closePaymentCopy(phase);
   return (
-    <MotionModal visible={visible} transparent onRequestClose={onStay}>
+    <DialogModal visible={visible} dim={tc('#00000099')} onRequestClose={onStay}>
       <ScrollView
         contentContainerStyle={[
           s.backdrop,
@@ -51,7 +51,7 @@ export function PaymentCloseConfirm({
           <Button title={t(copy.stay)} secondary testID="kaspi-close-stay" onPress={onStay} />
         </View>
       </ScrollView>
-    </MotionModal>
+    </DialogModal>
   );
 }
 
@@ -61,7 +61,6 @@ const s = themed(() =>
       flexGrow: 1,
       justifyContent: 'center',
       paddingHorizontal: 24,
-      backgroundColor: tc('#00000099'),
     },
     card: {
       width: '100%',

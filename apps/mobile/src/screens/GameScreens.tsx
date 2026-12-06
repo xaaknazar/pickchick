@@ -48,19 +48,22 @@ export function Events(props: ScreenProps) {
 
         {/* App Store build (owner 29.10.2026): the 6 + 1 card only while the server runs it. */}
         {comboCardShown(progress, undefined, props.preview) ? (
-          <View style={{ marginTop: 20 }}>
-            <ComboRewardCard
-              preview={props.preview}
-              progress={progress}
-              testID="events-combo-reward"
-              onMenu={() => props.navigate('M06')}
-            />
-          </View>
-        ) : null}
-
-        <Heading testID="events-games" style={s.eventSection}>
-          {t('Игры')}
-        </Heading>
+          <>
+            <View style={{ marginTop: 20 }}>
+              <ComboRewardCard
+                preview={props.preview}
+                progress={progress}
+                testID="events-combo-reward"
+                onMenu={() => props.navigate('M06')}
+              />
+            </View>
+            <Heading testID="events-games" style={s.eventSection}>
+              {t('Игры')}
+            </Heading>
+          </>
+        ) : (
+          <View testID="events-games" style={{ height: 12 }} />
+        )}
         {/* Owner 25.11.2026: Pick Blocks, Pick Man, Pick Box, then Magic Sort. */}
         {published.gameEnabled('pick-blocks') ? (
           <PickBlocksCard override={published.poster('pick-blocks')} />
@@ -100,7 +103,7 @@ function UpcomingEvents() {
       <View style={s.upcomingList}>
         {[
           ['gift-outline', 'События недели', 'Условия и награды готовятся'],
-          ['sparkles-outline', 'День рождения', 'Праздничные предложения Pick Chick'],
+          ['ribbon-outline', 'День рождения', 'Праздничные предложения Pick Chick'],
         ].map(([icon, title, detail]) => (
           <Row key={title} style={s.upcomingRow}>
             <View style={s.upcomingIcon}>
@@ -122,7 +125,7 @@ const s = themed(() =>
   StyleSheet.create({
     eventsPage: { flex: 1, minHeight: 0, backgroundColor: colors.background },
     eventsScroll: { flex: 1, minHeight: 0 },
-    eventsContent: { paddingHorizontal: 18, width: '100%', maxWidth: 680, alignSelf: 'center' },
+    eventsContent: { paddingHorizontal: 18, width: '100%', maxWidth: 760, alignSelf: 'center' },
     eventsTitle: { fontFamily: font.display, fontSize: 34, lineHeight: 41, letterSpacing: -0.68 },
     eventsSubtitle: { fontSize: 14, lineHeight: 21, marginTop: 6 },
     eventSection: {

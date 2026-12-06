@@ -20,9 +20,17 @@ import {
   type ViewProps,
 } from 'react-native';
 
+import Reanimated, {
+  Easing as ReEasing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+
 // One live preference for the whole application; no listener per card or button.
-const MotionContext = createContext(true);
+const MotionContext = createContext(false);
 const MotionReadyContext = createContext(false);
+const RE_EASE_OUT = ReEasing.bezier(0.23, 1, 0.32, 1);
 export const motion = {
   // Press feedback lives in the 100-160 ms band (Emil Kowalski, animate-expo §5/§7).
   pressIn: 100,
@@ -94,8 +102,14 @@ export function animatedSpring(response: number, dampingRatio: number) {
   return { stiffness: omega * omega, damping: 2 * dampingRatio * omega, mass: 1 };
 }
 export function MotionProvider({ children }: { children: ReactNode }) {
-  const [reduced, setReduced] = useState(true);
-  const [ready, setReady] = useState(false);
+  const [reduced, setReduced] = useState(() =>
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+  const [ready, setReady] = useState(Platform.OS === 'web');
   useEffect(() => {
     if (Platform.OS === 'web') {
       const query = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -106,7 +120,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
       return () => query.removeEventListener('change', update);
     }
     let mounted = true;
-    // Unknown preference stays conservative, but cannot block launch indefinitely.
+    // Unknown preference cannot block launch indefinitely.
     const timeout = setTimeout(() => {
       if (mounted) setReady(true);
     }, 1000);
@@ -133,7 +147,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
 }
 export const useMotionReady = () => useContext(MotionReadyContext);
 export const useReducedMotion = () => useContext(MotionContext);
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const ReanimatedPressable = Reanimated.createAnimatedComponent(Pressable);
 export function MotionPressable({
   style,
   onPressIn,
@@ -143,63 +157,47 @@ export function MotionPressable({
   ...props
 }: PressableProps & { feedback?: 'opacity' | 'scale' }) {
   const reduced = useReducedMotion();
-  const value = useRef(new Animated.Value(0)).current;
+  const press = useSharedValue(0);
+  const needsPressedState = typeof style === 'function';
   const [pressed, setPressed] = useState(false);
-  const animate = (pressed: boolean) => {
-    value.stopAnimation();
+  const animate = (down: boolean) => {
     // Feedback on press-in, at once; the release is a short ease-out, not a spring: a press is a
     // discrete state change and nothing was thrown (Emil Kowalski, animate-expo §5).
-    Animated.timing(value, {
-      toValue: pressed ? 1 : 0,
-      duration: reduced ? 0 : pressed ? motion.pressIn : motion.pressOut,
-      easing: easing.out,
-      useNativeDriver: true,
-      isInteraction: false,
-    }).start();
+    const duration = reduced ? 0 : down ? motion.pressIn : motion.pressOut;
+    press.value = withTiming(down ? 1 : 0, { duration, easing: RE_EASE_OUT });
   };
   useEffect(() => {
-    value.stopAnimation();
-    value.setValue(0);
-    setPressed(false);
-    return () => value.stopAnimation();
-  }, [disabled, reduced, value]);
+    press.value = 0;
+    if (needsPressedState) setPressed(false);
+  }, [disabled, reduced, press, needsPressedState]);
+  const useScale = feedback === 'scale' && !reduced && !disabled;
+  const useOpacity = !disabled && (feedback !== 'scale' || reduced);
+  const animatedStyle = useAnimatedStyle(() => {
+    if (useScale) return { transform: [{ scale: 1 - press.value * 0.03 }] };
+    if (useOpacity) return { opacity: 1 - press.value * 0.3 };
+    return {};
+  }, [useScale, useOpacity]);
   return (
-    <AnimatedPressable
+    <ReanimatedPressable
       // A finger drifting a little while pressing must not cancel the press.
       pressRetentionOffset={16}
       {...props}
       disabled={disabled}
       onPressIn={(event) => {
         if (!disabled) {
-          setPressed(true);
+          if (needsPressedState) setPressed(true);
           animate(true);
         }
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
-        setPressed(false);
+        if (needsPressedState) setPressed(false);
         animate(false);
         onPressOut?.(event);
       }}
       style={[
         typeof style === 'function' ? style({ pressed: pressed && !disabled }) : style,
-        // A scaled control does not also dim: scale alone reads as physical, and dimming turns the
-        // orange buttons muddy. Plain rows and links keep the iOS highlight.
-        !disabled &&
-          (feedback !== 'scale' || reduced) && {
-            opacity: value.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1, 0.7],
-              extrapolate: 'clamp',
-            }),
-          },
-        feedback === 'scale' &&
-          !reduced &&
-          !disabled && {
-            transform: [
-              { scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.97] }) },
-            ],
-          },
+        animatedStyle,
         Platform.OS === 'web' && { cursor: disabled ? 'auto' : 'pointer' },
       ]}
     />

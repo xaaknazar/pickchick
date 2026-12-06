@@ -294,9 +294,13 @@ export function OrderSheet({
           position,
         ]}
       >
-        {!auth && !blocked ? (
+        {!blocked ? (
           <GestureDetector gesture={pan}>
-            <View testID="sheet-handle" style={s.handleArea} accessible={false}>
+            <View
+              testID="sheet-handle"
+              style={[s.handleArea, auth && s.authHandleArea]}
+              accessible={false}
+            >
               <View style={s.handle} />
             </View>
           </GestureDetector>
@@ -324,7 +328,15 @@ const s = themed(() =>
       borderTopRightRadius: 28,
       backgroundColor: colors.background,
     },
-    handleArea: { height: 28, alignItems: 'center', justifyContent: 'center' },
-    handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.muted },
+    handleArea: { height: 34, alignItems: 'center', justifyContent: 'center' },
+    authHandleArea: {
+      position: 'absolute',
+      top: 0,
+      left: 72,
+      right: 72,
+      height: 36,
+      zIndex: 5,
+    },
+    handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.muted, opacity: 0.7 },
   }),
 );

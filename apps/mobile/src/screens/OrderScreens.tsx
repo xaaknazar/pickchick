@@ -439,7 +439,7 @@ export function Ledger(props: ScreenProps) {
         </>
       ) : (
         <Empty
-          icon="sparkles-outline"
+          icon="receipt-outline"
           title={t('История ещё впереди')}
           detail={t('Начисления, обмен и возвраты будут показаны здесь после запуска Чиков.')}
         />

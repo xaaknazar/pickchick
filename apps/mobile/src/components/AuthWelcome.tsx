@@ -282,7 +282,7 @@ const s = themed(() =>
       borderRadius: 24,
       paddingHorizontal: 18,
       justifyContent: 'center',
-      backgroundColor: '#FFFFFF1A',
+      backgroundColor: tc('#FFFFFF1A'),
       borderColor: tc('#FFFFFF24'),
       borderWidth: 1,
     },
